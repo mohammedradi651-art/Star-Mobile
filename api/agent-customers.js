@@ -321,7 +321,7 @@ export default async function handler(req, res) {
       }
 
       const signUpRes = await fetch(
-        `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts:signUp`,
+        `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts`,
         {
           method: 'POST',
           headers: {
