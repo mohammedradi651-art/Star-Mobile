@@ -1,0 +1,1220 @@
+/**
+ * api/offline-payment.js
+ * معالجة طلبات التسديد بدون إنترنت (عبر رسائل SMS المشفرة بالتوكن الذكي أو كروت الشبكات)
+ * الصيغة المشفرة:
+ *   ##@{hash}@{timestamp}@{phone}@{amount}@{service}@{isPackage}@{isNorth}@{isFawry}@{offerId}
+ * كروت الشبكات:
+ *   CARD*{networkOwnerUid}*{price}[*{targetPhone}]
+ */
+
+import crypto from 'crypto';
+import { dispatchSmsViaAdmin } from './sms-gateway.js';
+import { getFirebaseConfig, getFcmConfig, getStarMobileConfig, getSecrets } from './_env.js';
+import {
+  verifyAdminFirebaseIdToken,
+  verifyFirebaseIdToken,
+} from './_auth.js';
+
+const { baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
+const { telecomUrl: TELECOM_ENDPOINT, apiKey: TELECOM_API_KEY } = getStarMobileConfig();
+const { offlineSmsTokenSecret: TOKEN_SECRET } = getSecrets();
+const FCM_CONFIG = getFcmConfig();
+
+let cachedToken = null;
+let cachedTokenExp = 0;
+let cachedAppConfig = null;
+let cachedAppConfigAt = 0;
+let cachedExtNetworks = null;
+let cachedExtNetworksAt = 0;
+
+async function resolveExternalNetworkName(extUrl, networkId) {
+  try {
+    if (!cachedExtNetworks || Date.now() - cachedExtNetworksAt > 5 * 60 * 1000) {
+      const res = await fetch(extUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${TELECOM_API_KEY}`,
+        },
+        body: JSON.stringify({ action: 'list_networks' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(json.data)) {
+        cachedExtNetworks = json.data;
+        cachedExtNetworksAt = Date.now();
+      }
+    }
+    const hit = (cachedExtNetworks || []).find((n) => String(n?.id) === String(networkId));
+    return hit?.name ? String(hit.name) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function yemenIsoNow() {
+  const yemenMs = Date.now() + 3 * 60 * 60 * 1000;
+  return new Date(yemenMs).toISOString().replace('Z', '+03:00');
+}
+
+function yemenReadableNow() {
+  const yemenMs = Date.now() + 3 * 60 * 60 * 1000;
+  return new Date(yemenMs).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+async function getAppConfigCached(token) {
+  if (cachedAppConfig && Date.now() - cachedAppConfigAt < 60 * 1000) {
+    return cachedAppConfig;
+  }
+  const doc = await fsGetDoc('Lineage/app_config', token);
+  if (doc) {
+    cachedAppConfig = doc;
+    cachedAppConfigAt = Date.now();
+  }
+  return cachedAppConfig || {};
+}
+
+function getRateForService(config, serviceKey, userPhone) {
+  if (!config || typeof config !== 'object') return 0;
+  const phoneDigits = String(userPhone || '').replace(/\D/g, '');
+  const candidateKeys = [serviceKey];
+  if (serviceKey === 'local_networks') {
+    candidateKeys.push('wifi', 'local_networks', 'networks');
+  }
+
+  if (phoneDigits && config.custom_rates && typeof config.custom_rates === 'object') {
+    for (const [rawKey, userRules] of Object.entries(config.custom_rates)) {
+      const keyClean = String(rawKey).replace(/\D/g, '');
+      if (keyClean && phoneDigits.endsWith(keyClean) && userRules && typeof userRules === 'object') {
+        for (const k of candidateKeys) {
+          if (k in userRules && Number(userRules[k]) > 0) {
+            return Number(userRules[k]);
+          }
+        }
+      }
+    }
+  }
+
+  if (phoneDigits && Array.isArray(config.vip_numbers) && config.vip_rates && typeof config.vip_rates === 'object') {
+    const isVip = config.vip_numbers.some((v) => {
+      const vClean = String(v).replace(/\D/g, '');
+      return vClean && phoneDigits.endsWith(vClean);
+    });
+    if (isVip) {
+      for (const k of candidateKeys) {
+        if (k in config.vip_rates && Number(config.vip_rates[k]) > 0) {
+          return Number(config.vip_rates[k]);
+        }
+      }
+    }
+  }
+
+  if (config.rates && typeof config.rates === 'object') {
+    for (const k of candidateKeys) {
+      if (k in config.rates && Number(config.rates[k]) > 0) {
+        return Number(config.rates[k]);
+      }
+    }
+  }
+  return 0;
+}
+
+function resolveRateServiceKey(service) {
+  if (service === 'yemen_north') return 'yemen_mobile_north';
+  if (service === 'yemen') return 'yemen_mobile';
+  if (service === 'yem4g') return 'yemen_4g';
+  if (service === 'post') return 'internet_telephone';
+  return 'yemen_mobile';
+}
+
+async function getAccessToken() {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedToken && now < cachedTokenExp - 300) return cachedToken;
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const data = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({
+    iss: FCM_CONFIG.clientEmail,
+    scope: 'https://www.googleapis.com/auth/datastore',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600,
+    iat: now,
+  })}`;
+  const s = crypto.createSign('RSA-SHA256');
+  s.update(data);
+  const jwt = `${data}.${s.sign(FCM_CONFIG.privateKey, 'base64url')}`;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }),
+  });
+  const json = await res.json();
+  cachedToken = json.access_token;
+  cachedTokenExp = now + (json.expires_in || 3600);
+  return cachedToken;
+}
+
+function toFsValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (typeof val === 'string') return { stringValue: val };
+  if (Array.isArray(val)) return { arrayValue: { values: val.map(toFsValue) } };
+  if (typeof val === 'object') {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFsValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function fromFsValue(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFsValue);
+  if ('mapValue' in v) return fromFsFields(v.mapValue.fields || {});
+  return null;
+}
+
+function fromFsFields(fields = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) out[k] = fromFsValue(v);
+  return out;
+}
+
+async function fsGetDoc(path, token) {
+  const res = await fetch(`${FIRESTORE_BASE}/${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Firestore read failed (${path}): ${res.status} ${await res.text()}`);
+  }
+  const doc = await res.json();
+  return fromFsFields(doc.fields || {});
+}
+
+async function fsSetDoc(path, obj, token, mergeFields = null) {
+  let url = `${FIRESTORE_BASE}/${path}`;
+  if (Array.isArray(mergeFields) && mergeFields.length) {
+    url += '?' + mergeFields.map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&');
+  }
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) fields[k] = toFsValue(v);
+  }
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+  return res.ok;
+}
+
+async function fsCreateDoc(path, obj, token) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) fields[k] = toFsValue(v);
+  }
+  const res = await fetch(`${FIRESTORE_BASE}:commit`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `${FIRESTORE_BASE}/${path}`,
+            fields,
+          },
+          currentDocument: { exists: false },
+        },
+      ],
+    }),
+  });
+  if (res.ok) return true;
+  const error = await res.json().catch(() => ({}));
+  if (
+    res.status === 409 ||
+    error?.error?.status === 'ALREADY_EXISTS' ||
+    error?.error?.status === 'FAILED_PRECONDITION'
+  ) {
+    return false;
+  }
+  throw new Error(
+    `Could not create Firestore lock (${path}): ${res.status} ${JSON.stringify(error)}`
+  );
+}
+
+async function appendUserHistory(uid, entry, token) {
+  try {
+    const histDoc = await fsGetDoc(`users/${uid}/transactions/history`, token);
+    const list = Array.isArray(histDoc?.list) ? [...histDoc.list] : [];
+    list.unshift(entry);
+    await fsSetDoc(
+      `users/${uid}/transactions/history`,
+      {
+        list: list.slice(0, 500),
+        schema: 'compact_v1',
+        lastUpdated: new Date().toISOString(),
+      },
+      token,
+      ['list', 'schema', 'lastUpdated']
+    );
+  } catch (e) {
+    console.error('[offline-payment] appendUserHistory error:', e);
+  }
+}
+
+async function appendAdminOfflineLog(logEntry, token) {
+  try {
+    const logDoc = await fsGetDoc('app_config/offline_payment_logs', token);
+    const list = Array.isArray(logDoc?.list) ? [...logDoc.list] : [];
+    list.unshift(logEntry);
+    await fsSetDoc(
+      'app_config/offline_payment_logs',
+      {
+        list: list.slice(0, 100),
+        updatedAt: new Date().toISOString(),
+      },
+      token,
+      ['list', 'updatedAt']
+    );
+  } catch (e) {
+    console.error('[offline-payment] appendAdminOfflineLog error:', e);
+  }
+}
+
+async function findUserByPhone(phone9, token) {
+  for (const fieldName of ['phoneNumber', 'phone']) {
+    const res = await fetch(FIRESTORE_RUN_QUERY, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: fieldName },
+              op: 'EQUAL',
+              value: { stringValue: phone9 },
+            },
+          },
+          limit: 1,
+        },
+      }),
+    });
+    if (res.ok) {
+      const rows = await res.json();
+      const hit = rows.find((r) => r.document);
+      if (hit) {
+        return {
+          uid: hit.document.name.split('/').pop(),
+          ...fromFsFields(hit.document.fields || {}),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function normalizePhone9(raw) {
+  let d = String(raw || '').replace(/[^\d]/g, '');
+  if (d.startsWith('00967')) d = d.slice(5);
+  else if (d.startsWith('967') && d.length > 9) d = d.slice(3);
+  if (d.startsWith('0') && d.length === 10) d = d.slice(1);
+  return d;
+}
+
+function formatOfflineAmount(amount) {
+  return amount === Math.floor(amount) ? String(amount) : amount.toFixed(2);
+}
+
+function signOfflinePayload(fields) {
+  return crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(fields.join('@'))
+    .digest('hex');
+}
+
+async function issueOfflineToken(authUser, request, token) {
+  const user = await fsGetDoc(`users/${authUser.uid}`, token);
+  if (!user) {
+    return { status: 404, body: { success: false, error: 'User not found' } };
+  }
+  if (user.isSuspended === true || user.status === 'suspended') {
+    return { status: 403, body: { success: false, error: 'Account suspended' } };
+  }
+
+  const senderPhone = normalizePhone9(user.phoneNumber || user.phone || '');
+  if (senderPhone.length < 8) {
+    return {
+      status: 400,
+      body: { success: false, error: 'A registered account phone is required' },
+    };
+  }
+
+  const timestamp = Date.now();
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const amount = Number(request.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { status: 400, body: { success: false, error: 'Invalid amount' } };
+  }
+  const cleanAmount = formatOfflineAmount(amount);
+
+  if (request.kind === 'card') {
+    const target = String(request.targetPhone || '').replace(/[^\d]/g, '');
+    const extFlag = request.isExternal === true ? 'Y' : 'N';
+    const networkId = String(request.networkId || '')
+      .trim()
+      .replace(/^local_/, '');
+    const classId = String(request.classId || '').trim();
+    if (!networkId || !classId || /[@*]/.test(networkId + classId)) {
+      return { status: 400, body: { success: false, error: 'Invalid card data' } };
+    }
+
+    const fields = [
+      String(timestamp),
+      target,
+      cleanAmount,
+      'CARD',
+      extFlag,
+      networkId,
+      classId,
+      senderPhone,
+      nonce,
+    ];
+    const code = `##@${signOfflinePayload(fields)}@${fields.join('@')}`;
+    return { status: 200, body: { success: true, code } };
+  }
+
+  if (request.kind !== 'telecom') {
+    return { status: 400, body: { success: false, error: 'Invalid token type' } };
+  }
+  const target = String(request.phone || '').replace(/[^\d]/g, '');
+  const service = String(request.service || '').toUpperCase();
+  if (!target || !['YM', '4G', 'NET'].includes(service)) {
+    return { status: 400, body: { success: false, error: 'Invalid service data' } };
+  }
+  const pkgFlag = request.isPackage === true ? 'Y' : 'N';
+  const northFlag = request.isNorth === true ? 'Y' : 'N';
+  const fawryFlag = request.isFawry === true ? 'Y' : 'N';
+  const offerId = String(request.offerId || '').trim();
+  if (/@/.test(offerId)) {
+    return { status: 400, body: { success: false, error: 'Invalid offer' } };
+  }
+
+  const fields = [
+    String(timestamp),
+    target,
+    cleanAmount,
+    service,
+    pkgFlag,
+    northFlag,
+    fawryFlag,
+    offerId,
+    senderPhone,
+    nonce,
+  ];
+  const code = `##@${signOfflinePayload(fields)}@${fields.join('@')}`;
+  return { status: 200, body: { success: true, code } };
+}
+
+/**
+ * فك وفحص التوكن البنكي المشفر أو كود الشبكات
+ * الصيغة المشفرة:
+ *   ##@{hash}@{timestamp}@{phone}@{amount}@{service}@{isPackage}@{isNorth}[@{isFawry}@{offerId}]
+ * كروت الشبكات:
+ *   CARD*{networkOwnerUid}*{price}[*{targetPhone}]
+ */
+function parseOfflinePayload(raw) {
+  const text = String(raw || '').trim();
+  // التوكن الموقّع من الخادم (اتصالات أو كروت شبكات).
+  if (text.startsWith('##@')) {
+    const parts = text.split('@');
+    if (parts.length >= 8) {
+      const hash = parts[1];
+      const timestamp = Number(parts[2]);
+      const rawTarget = String(parts[3] || '');
+      const target = normalizePhone9(rawTarget);
+      const amount = Number(parts[4]);
+      const serviceKey = String(parts[5] || '').toUpperCase();
+
+      // توكن كروت الشبكات المحصّن: ##@{hash}@{ts}@{target}@{price}@CARD@{isExternal}@{networkId}@{classId}
+      if (serviceKey === 'CARD' && parts.length >= 11) {
+        const extFlag = parts[6] === 'Y' ? 'Y' : 'N';
+        const networkId = String(parts[7] || '').trim().replace(/^local_/, '');
+        const classId = String(parts[8] || '').trim();
+        const cleanTarget = rawTarget.replace(/[^\d]/g, '');
+        const senderPhone = normalizePhone9(parts[9]);
+        const nonce = String(parts[10] || '');
+        const signedFields = parts.slice(2);
+        const expectedHash = signOfflinePayload(signedFields);
+        if (
+          !/^[a-f0-9]{64}$/i.test(hash) ||
+          !crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(expectedHash, 'hex'))
+        ) {
+          return { error: 'invalid_signature' };
+        }
+        if (!networkId || !classId || senderPhone.length < 8 || !nonce ||
+          !Number.isFinite(amount) || amount <= 0) return null;
+        return {
+          kind: 'card',
+          isExternal: extFlag === 'Y',
+          networkId,
+          classId,
+          amount,
+          target,
+          label: 'شراء كرت شبكة',
+          timestamp,
+          senderPhone,
+          nonce,
+        };
+      }
+
+      const isPackage = parts[6] === 'Y';
+      const isNorth = parts[7] === 'Y';
+      const isFawry = parts[8] === 'Y';
+      const offerId = String(parts[9] || '').trim();
+
+      // منع YOU عبر الرسائل نهائياً
+      if (serviceKey === 'YOU') {
+        return { error: 'disabled_service' };
+      }
+
+      const pkgFlag = isPackage ? 'Y' : 'N';
+      const northFlag = isNorth ? 'Y' : 'N';
+      const fawryFlag = isFawry ? 'Y' : 'N';
+      if (parts.length < 12) return { error: 'invalid_signature' };
+      const senderPhone = normalizePhone9(parts[10]);
+      const nonce = String(parts[11] || '');
+      const expectedHash = signOfflinePayload(parts.slice(2));
+      if (
+        !/^[a-f0-9]{64}$/i.test(hash) ||
+        !crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(expectedHash, 'hex'))
+      ) {
+        return { error: 'invalid_signature' };
+      }
+      if (senderPhone.length < 8 || !nonce) return null;
+
+      let label = 'يمن موبايل';
+      let itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      let service = 'yemen';
+      if (serviceKey === 'YM') {
+        service = isNorth ? 'yemen_north' : 'yemen';
+        label = isNorth ? 'يمن موبايل (بوابة الشمال)' : 'يمن موبايل';
+      } else if (serviceKey === '4G') {
+        service = 'yem4g';
+        label = 'يمن فورجي';
+        itemCategory = isPackage ? 'باقة' : 'رصيد';
+      } else if (serviceKey === 'NET') {
+        service = 'post';
+        label = 'الإنترنت الأرضي';
+        itemCategory = 'سداد فاتورة';
+      } else {
+        return null;
+      }
+
+      return {
+        kind: 'telecom',
+        service,
+        label,
+        itemCategory,
+        target,
+        amount,
+        isPackage,
+        isNorth,
+        isFawry,
+        offerId,
+        timestamp,
+        senderPhone,
+        nonce,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * فحص سلفة يمن موبايل لحظياً عبر API الاتصالات (يدعم الجنوب والشمال)
+ */
+async function queryYemenMobileSolfa(mobile, serviceName = 'yemen') {
+  try {
+    const res = await fetch(TELECOM_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': TELECOM_API_KEY,
+        Authorization: `Bearer ${TELECOM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        apiKey: TELECOM_API_KEY,
+        service: serviceName,
+        action: 'query',
+        mobile: mobile.trim(),
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    const rawDesc = String(json.resultDesc || json.message || '').toLowerCase();
+    const loanAmt = json.loan_amount ?? json.loanAmount ?? json.solfa_amount ?? json.solfa;
+    if (loanAmt && Number(loanAmt) > 0) {
+      return Number(loanAmt);
+    }
+    const match = rawDesc.match(/(?:سلفة|مبلغ)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
+    if (match && match[1] && (rawDesc.includes('متسلف') || rawDesc.includes('سلفة')) && !rawDesc.includes('غير متسلف')) {
+      return Number(match[1]);
+    }
+    return 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token }) {
+  const basePrice = Number(parsed.amount);
+  const appConfig = await getAppConfigCached(token);
+  const rate = getRateForService(appConfig, 'local_networks', senderPhone);
+  const price = rate > 0 ? Math.round(basePrice * rate * 100) / 100 : basePrice;
+  const prevBalance = Number(user.balance || 0);
+  const transid = `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const netDoc = parsed.isExternal
+    ? null
+    : await fsGetDoc(`users/${parsed.networkId}/local_networks/${parsed.networkId}`, token);
+  const networkName = String(netDoc?.name || netDoc?.networkName || (parsed.isExternal ? 'شبكة المزود' : 'شبكة محلية'));
+  const netClasses = Array.isArray(netDoc?.classes) ? netDoc.classes : (Array.isArray(netDoc?.categories) ? netDoc.categories : []);
+  const matchedClassObj = netClasses.find((cl) =>
+    (parsed.classId && String(cl?.id || '') === parsed.classId) || Number(cl?.price ?? 0) === basePrice
+  );
+  const defaultClassName = String(matchedClassObj?.name || `فئة ${basePrice}`);
+  const matchingClassIds = new Set([
+    ...(parsed.classId ? [parsed.classId] : []),
+    ...netClasses
+      .filter((cl) => Number(cl?.price ?? 0) === basePrice)
+      .map((cl) => String(cl?.id || cl?.name || '').trim())
+      .filter(Boolean),
+  ]);
+
+  if (prevBalance < price || prevBalance <= 0) {
+    const msg = `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ لشراء بطاقة ${networkName} بقيمة ${price} ر.ي.`;
+    await appendUserHistory(user.uid, {
+      id: transid,
+      t: 'شراء كرت شبكة',
+      a: price,
+      pb: prevBalance,
+      nb: prevBalance,
+      d: yemenIsoNow(),
+      s: 'failed',
+      r: 'غير جاهز',
+      net: networkName,
+      cat: defaultClassName,
+      ph: parsed.target || senderPhone,
+      note: `${networkName} - ${defaultClassName} (فشل: الرصيد غير كافٍ)`,
+    }, token);
+    await appendAdminOfflineLog({
+      senderPhone,
+      rawCode,
+      service: `${networkName} - ${defaultClassName}`,
+      target: parsed.target || senderPhone,
+      amount: price,
+      success: false,
+      reason: 'الرصيد غير كافٍ',
+      time: yemenReadableNow(),
+      transid,
+    }, token);
+    await dispatchSmsViaAdmin({
+      templateKey: 'insufficient_balance',
+      phone: senderPhone,
+      customMessage: msg,
+    }).catch(() => null);
+    return { status: 200, body: { success: false, reason: 'insufficient_balance' } };
+  }
+
+  if (parsed.isExternal) {
+    const newBalance = Math.round((prevBalance - price) * 100) / 100;
+    await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+
+    const extUrl = new URL('/api/external/v1/networks', TELECOM_ENDPOINT).toString();
+    let extOk = false;
+    let extCardNo = '';
+    let extNetName = (await resolveExternalNetworkName(extUrl, parsed.networkId)) || networkName;
+    let extClassName = defaultClassName;
+    let extErrMsg = '';
+    try {
+      const extRes = await fetch(extUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${TELECOM_API_KEY}`,
+        },
+        body: JSON.stringify({
+          action: 'order',
+          networkId: parsed.networkId,
+          classId: parsed.classId,
+          mobile: senderPhone,
+        }),
+      });
+      const extJson = await extRes.json().catch(() => ({}));
+      extOk = extRes.ok && extJson.success === true && Boolean(extJson.data?.cardNumber);
+      if (extOk) {
+        extCardNo = String(extJson.data.cardNumber);
+        if (extJson.data?.networkName) extNetName = String(extJson.data.networkName);
+        if (extJson.data?.className) extClassName = String(extJson.data.className);
+      } else {
+        extErrMsg = String(extJson.message || extJson.error || 'تعذر شراء الكرت من المزود');
+      }
+    } catch (e) {
+      extErrMsg = e.message || 'network_error';
+    }
+
+    if (!extOk) {
+      await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
+      await appendUserHistory(user.uid, {
+        id: transid,
+        t: 'شراء كرت شبكة',
+        a: price,
+        pb: prevBalance,
+        nb: prevBalance,
+        d: yemenIsoNow(),
+        s: 'failed',
+        r: 'غير جاهز',
+        net: extNetName,
+        cat: extClassName,
+        ph: parsed.target || senderPhone,
+        note: `${extNetName} - ${extClassName} (${extErrMsg})`,
+      }, token);
+      await appendAdminOfflineLog({
+        senderPhone,
+        rawCode,
+        service: `${extNetName} - ${extClassName}`,
+        target: parsed.target || senderPhone,
+        amount: price,
+        success: false,
+        reason: extErrMsg,
+        time: yemenReadableNow(),
+        transid,
+      }, token);
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_failed',
+        phone: senderPhone,
+        customMessage: `تعذر شراء كرت شبكة (${extClassName}). ${extErrMsg} (تم إرجاع المبلغ لرصيدك).`,
+      }).catch(() => null);
+      return { status: 200, body: { success: false, refunded: true, error: extErrMsg } };
+    }
+
+    await appendUserHistory(user.uid, {
+      id: transid,
+      t: 'شراء كرت شبكة',
+      a: price,
+      pb: prevBalance,
+      nb: newBalance,
+      d: yemenIsoNow(),
+      s: 'completed',
+      r: 'جاهز',
+      net: extNetName,
+      cat: extClassName,
+      card: extCardNo,
+      ph: parsed.target || senderPhone,
+      note: `${extNetName} - ${extClassName}`,
+    }, token);
+    await appendAdminOfflineLog({
+      senderPhone,
+      rawCode,
+      service: `${extNetName} - ${extClassName}`,
+      target: parsed.target || senderPhone,
+      amount: price,
+      success: true,
+      pending: false,
+      reason: `تم تسليم الكرت: ${extCardNo}`,
+      time: yemenReadableNow(),
+      newBalance,
+      transid,
+    }, token);
+    const smsRecipient = parsed.target || senderPhone;
+    await dispatchSmsViaAdmin({
+      templateKey: 'network_card',
+      phone: smsRecipient,
+      vars: {
+        network: extNetName,
+        card: extCardNo,
+        amount: price,
+        balance: newBalance,
+      },
+    }).catch(() => null);
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        transid,
+        service: extNetName,
+        target: smsRecipient,
+        amount: price,
+        cardNumber: extCardNo,
+        newBalance,
+      },
+    };
+  }
+
+  const cardsDocPath = `users/${parsed.networkId}/local_networks/${parsed.networkId}/cards_data/cards`;
+  const cardsDoc = await fsGetDoc(cardsDocPath, token);
+  const cards = Array.isArray(cardsDoc?.cards) ? [...cardsDoc.cards] : [];
+
+  const idx = cards.findIndex((c) => {
+    if (!c || typeof c !== 'object') return false;
+    const isAvail = c.u !== true && c.isUsed !== true;
+    if (!isAvail) return false;
+    const cPrice = Number(c.p ?? c.price ?? 0);
+    if (cPrice === basePrice) return true;
+    const cCat = String(c.cat ?? c.categoryId ?? c.categoryName ?? '').trim();
+    return cCat && matchingClassIds.has(cCat);
+  });
+
+  if (idx === -1) {
+    await appendUserHistory(user.uid, {
+      id: transid,
+      t: 'شراء كرت شبكة',
+      a: price,
+      pb: prevBalance,
+      nb: prevBalance,
+      d: yemenIsoNow(),
+      s: 'failed',
+      r: 'غير جاهز',
+      net: networkName,
+      cat: defaultClassName,
+      ph: parsed.target || senderPhone,
+      note: `${networkName} - ${defaultClassName} (نفذت الكروت)`,
+    }, token);
+    await appendAdminOfflineLog({
+      senderPhone,
+      rawCode,
+      service: `${networkName} - ${defaultClassName}`,
+      target: parsed.target || senderPhone,
+      amount: price,
+      success: false,
+      reason: 'نفذت الكروت من هذه الفئة',
+      time: yemenReadableNow(),
+      transid,
+    }, token);
+    await dispatchSmsViaAdmin({
+      templateKey: 'offline_failed',
+      phone: senderPhone,
+      customMessage: `عذراً، نفذت كروت شبكة ${networkName} (${defaultClassName}) حالياً.`,
+    }).catch(() => null);
+    return { status: 200, body: { success: false, reason: 'out_of_stock' } };
+  }
+
+  const card = { ...cards[idx] };
+  const cardNo = String(card.c ?? card.cardNo ?? '');
+  const className = String(card.categoryName ?? card.name ?? defaultClassName);
+  card.u = true;
+  card.isUsed = true;
+  card.soldAt = yemenIsoNow();
+  cards[idx] = card;
+
+  const newBalance = Math.round((prevBalance - price) * 100) / 100;
+  await fsSetDoc(cardsDocPath, { cards, updatedAt: new Date().toISOString() }, token, ['cards', 'updatedAt']);
+  await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+
+  await appendUserHistory(user.uid, {
+    id: transid,
+    t: 'شراء كرت شبكة',
+    a: price,
+    pb: prevBalance,
+    nb: newBalance,
+    d: yemenIsoNow(),
+    s: 'completed',
+    r: 'جاهز',
+    net: networkName,
+    cat: className,
+    card: cardNo,
+    ph: parsed.target || senderPhone,
+    note: `${networkName} - ${className}`,
+  }, token);
+  await appendAdminOfflineLog({
+    senderPhone,
+    rawCode,
+    service: `${networkName} - ${className}`,
+    target: parsed.target || senderPhone,
+    amount: price,
+    success: true,
+    pending: false,
+    reason: `تم تسليم الكرت: ${cardNo}`,
+    time: yemenReadableNow(),
+    newBalance,
+    transid,
+  }, token);
+
+  const smsRecipient = parsed.target || senderPhone;
+  await dispatchSmsViaAdmin({
+    templateKey: 'network_card',
+    phone: smsRecipient,
+    vars: {
+      network: networkName,
+      card: cardNo,
+      amount: price,
+      balance: newBalance,
+    },
+  }).catch(() => null);
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      transid,
+      service: networkName,
+      target: smsRecipient,
+      amount: price,
+      cardNumber: cardNo,
+      newBalance,
+    },
+  };
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ success: false });
+
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    if (body.action === 'issue_token') {
+      const authUser = await verifyFirebaseIdToken(req);
+      if (!authUser?.uid) {
+        return res.status(401).json({ success: false, error: 'Unauthorized' });
+      }
+      const token = await getAccessToken();
+      const result = await issueOfflineToken(authUser, body, token);
+      return res.status(result.status).json(result.body);
+    }
+
+    if (!await verifyAdminFirebaseIdToken(req)) {
+      return res.status(401).json({ success: false, error: 'Unauthorized' });
+    }
+
+    const senderPhone = normalizePhone9(body.senderPhone || '');
+    const rawCode = String(body.code || '').trim();
+    const smsTimestampMs = Number(body.smsTimestampMs || 0);
+
+    if (!senderPhone || senderPhone.length < 8 || !rawCode) {
+      return res.status(400).json({ success: false, error: 'Invalid input' });
+    }
+
+    const parsed = parseOfflinePayload(rawCode);
+    if (!parsed) {
+      return res.status(200).json({ success: false, reason: 'unsupported_code' });
+    }
+    if (parsed.error === 'disabled_service') {
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_failed',
+        phone: senderPhone,
+        customMessage: 'عذراً، خدمة التسديد بدون إنترنت غير متاحة لشركة YOU حالياً.',
+      }).catch(() => null);
+      return res.status(200).json({ success: false, reason: 'disabled_service' });
+    }
+    if (parsed.error === 'invalid_signature') {
+      return res.status(200).json({ success: false, reason: 'invalid_signature' });
+    }
+    if (parsed.senderPhone !== senderPhone) {
+      return res.status(200).json({ success: false, reason: 'sender_mismatch' });
+    }
+
+    if (parsed.timestamp) {
+      const tokenTime = parsed.timestamp || smsTimestampMs || Date.now();
+      if (Date.now() - tokenTime > 5 * 60 * 1000) {
+        await dispatchSmsViaAdmin({
+          templateKey: 'offline_expired',
+          phone: senderPhone,
+          customMessage:
+            'عذراً، انتهت صلاحية طلب التسديد بدون إنترنت لتأخر وصول الرسالة، يرجى المحاولة مجدداً.',
+        }).catch(() => null);
+        return res.status(200).json({ success: false, reason: 'stale_token' });
+      }
+    }
+
+    const token = await getAccessToken();
+
+    // منع التكرار تماماً
+    const lockId = crypto
+      .createHash('sha256')
+      .update(`${senderPhone}_${rawCode}`)
+      .digest('hex');
+    const lockCreated = await fsCreateDoc(
+      `offline_sms_locks/${lockId}`,
+      { senderPhone, rawCode, createdAtMs: Date.now() },
+      token
+    );
+    if (!lockCreated) {
+      return res.status(200).json({ success: false, reason: 'duplicate_request' });
+    }
+
+    const user = await findUserByPhone(senderPhone, token);
+    if (!user) {
+      return res.status(200).json({ success: false, reason: 'unregistered_phone' });
+    }
+
+    if (parsed.kind === 'card') {
+      const cardResult = await handleNetworkCardSms({
+        parsed,
+        user,
+        senderPhone,
+        rawCode,
+        token,
+      });
+      return res.status(cardResult.status).json(cardResult.body);
+    }
+
+    // التحقق من توفر offerId عند طلب باقة يمن موبايل
+    if (parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north') && !parsed.offerId) {
+      const prevBal = Number(user.balance || 0);
+      await appendUserHistory(user.uid, {
+        id: `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`,
+        t: `${parsed.label} (بدون نت)`,
+        a: parsed.amount,
+        pb: prevBal,
+        nb: prevBal,
+        d: yemenIsoNow(),
+        s: 'failed',
+        r: 'غير جاهز',
+        net: parsed.label,
+        ph: parsed.target,
+        note: 'فشل التسديد بالرسائل: معرّف الباقة غير متوفر في الطلب',
+      }, token);
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_failed',
+        phone: senderPhone,
+        customMessage: `تعذر تسديد ${parsed.label} للرقم ${parsed.target}. معرّف الباقة غير متوفر، يرجى تحديث التطبيق والمحاولة مجدداً.`,
+      }).catch(() => null);
+      return res.status(200).json({ success: false, reason: 'missing_offer_id' });
+    }
+
+    // فحص السلفة الحية آلياً إذا كانت باقة يمن موبايل (جنوب أو شمال)
+    let liveSolfa = 0;
+    if (parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north')) {
+      liveSolfa = await queryYemenMobileSolfa(parsed.target, parsed.service);
+    }
+
+    const baseAmount = parsed.amount;
+    const appConfig = await getAppConfigCached(token);
+    const rateKey = resolveRateServiceKey(parsed.service);
+    const rate = getRateForService(appConfig, rateKey, senderPhone);
+    const calculatedBase =
+      rate > 0 ? Math.round(baseAmount * rate * 100) / 100 : baseAmount;
+    const effectiveSolfa =
+      parsed.isNorth && rate > 0
+        ? Math.round(liveSolfa * rate * 100) / 100
+        : liveSolfa;
+    const totalRequiredAmount =
+      Math.round((calculatedBase + effectiveSolfa) * 100) / 100;
+    const prevBalance = Number(user.balance || 0);
+    const transid = `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
+
+    if (prevBalance < totalRequiredAmount || prevBalance <= 0) {
+      const msg = effectiveSolfa > 0
+        ? `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ. المطلوب لتفعيل الباقة مع السلفة (${totalRequiredAmount} ر.ي = باقة ${calculatedBase} + سلفة ${effectiveSolfa}).`
+        : `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ لإتمام العملية بمبلغ ${calculatedBase} ر.ي.`;
+      await appendUserHistory(user.uid, {
+        id: transid,
+        t: `${parsed.label} (بدون نت)`,
+        a: totalRequiredAmount,
+        pb: prevBalance,
+        nb: prevBalance,
+        d: yemenIsoNow(),
+        s: 'failed',
+        r: 'غير جاهز',
+        net: parsed.label,
+        ph: parsed.target,
+        note: 'فشل التسديد بالرسائل: الرصيد غير كافٍ',
+      }, token);
+      await dispatchSmsViaAdmin({
+        templateKey: 'insufficient_balance',
+        phone: senderPhone,
+        customMessage: msg,
+      }).catch(() => null);
+      return res.status(200).json({ success: false, reason: 'insufficient_balance' });
+    }
+
+    // خصم الرصيد الإجمالي
+    const newBalance = Math.round((prevBalance - totalRequiredAmount) * 100) / 100;
+    await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+
+    // بناء حمولة المزود مطابقة تماماً للتسديد بالإنترنت (TelecomApiService)
+    const payload = {
+      apiKey: TELECOM_API_KEY,
+      service: parsed.service,
+      mobile: parsed.target,
+      transid,
+      backurl: `https://wefaq2.vercel.app/api/webhook?userId=${user.uid}&uid=${user.uid}&transid=${transid}`,
+    };
+
+    if (parsed.service === 'yemen' || parsed.service === 'yemen_north') {
+      if (parsed.isPackage) {
+        payload.action = 'billoffer';
+        payload.packageid = parsed.offerId;
+        payload.offerid = parsed.offerId;
+        payload.offertype = parsed.offerId;
+        payload.solfa = liveSolfa > 0 ? 'Y' : 'N';
+      } else {
+        payload.action = 'bill';
+        payload.amount = String(baseAmount);
+        if (parsed.isFawry) {
+          payload.israsid = '1';
+        }
+      }
+    } else if (parsed.service === 'yem4g') {
+      payload.action = 'bill';
+      payload.type = parsed.isPackage ? '1' : '2';
+      payload.amount = String(baseAmount);
+    } else {
+      payload.action = 'bill';
+      payload.amount = String(baseAmount);
+    }
+
+    let providerOk = false;
+    let providerPending = false;
+    let providerDesc = '';
+    try {
+      const provRes = await fetch(TELECOM_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': TELECOM_API_KEY,
+          Authorization: `Bearer ${TELECOM_API_KEY}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const provJson = await provRes.json().catch(() => ({}));
+      const code = String(provJson.resultCode ?? '');
+      providerDesc = String(provJson.resultDesc || provJson.message || '');
+      providerOk = code === '0';
+      providerPending = code === '1' || code === '2' || code === '100' || providerDesc.includes('قيد');
+    } catch (e) {
+      providerDesc = e.message || 'network_error';
+    }
+
+    const itemCat = parsed.itemCategory || (parsed.isPackage ? 'باقة' : 'رصيد');
+    const opTitle = 'سداد فاتورة';
+
+    if (!providerOk && !providerPending) {
+      // إرجاع الرصيد كاملاً وتسجيل العملية كفاشلة في كشف الحساب
+      await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
+      await appendUserHistory(user.uid, {
+        id: transid,
+        t: opTitle,
+        op: parsed.label,
+        net: parsed.label,
+        cat: itemCat,
+        a: totalRequiredAmount,
+        pb: prevBalance,
+        nb: prevBalance,
+        d: yemenIsoNow(),
+        s: 'failed',
+        r: 'غير جاهز',
+        ph: parsed.target,
+        note: `${parsed.label} - ${itemCat} - ${parsed.target} (${providerDesc || 'فشل التنفيذ'})`,
+      }, token);
+      await appendAdminOfflineLog({
+        senderPhone,
+        rawCode,
+        service: `${parsed.label} - ${itemCat}`,
+        target: parsed.target,
+        amount: totalRequiredAmount,
+        success: false,
+        pending: false,
+        reason: providerDesc || 'فشل من المزود (تم إرجاع المبلغ)',
+        time: yemenReadableNow(),
+        transid,
+      }, token);
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_failed',
+        phone: senderPhone,
+        customMessage: `تعذر تسديد ${parsed.label} للرقم ${parsed.target}. ${providerDesc} (تم إرجاع المبلغ لرصيدك).`,
+      }).catch(() => null);
+      return res.status(200).json({ success: false, refunded: true, error: providerDesc });
+    }
+
+    const txStatus = providerPending ? 'pending' : 'completed';
+    const txReadiness = providerPending ? 'قيد الانتظار' : 'جاهز';
+
+    await appendUserHistory(user.uid, {
+      id: transid,
+      transid,
+      t: opTitle,
+      op: parsed.label,
+      net: parsed.label,
+      cat: itemCat,
+      a: totalRequiredAmount,
+      pb: prevBalance,
+      nb: newBalance,
+      d: yemenIsoNow(),
+      s: txStatus,
+      r: txReadiness,
+      readiness: txReadiness,
+      ph: parsed.target,
+      solfaAmount: effectiveSolfa > 0 ? effectiveSolfa : null,
+      note: `${parsed.label} - ${itemCat} - ${parsed.target}`,
+    }, token);
+    await appendAdminOfflineLog({
+      senderPhone,
+      rawCode,
+      service: `${parsed.label} - ${itemCat}`,
+      target: parsed.target,
+      amount: totalRequiredAmount,
+      success: true,
+      pending: providerPending,
+      reason: providerPending ? 'قيد الانتظار' : 'تم التسديد بنجاح',
+      time: yemenReadableNow(),
+      newBalance,
+      transid,
+    }, token);
+
+    if (providerPending) {
+      await dispatchSmsViaAdmin({
+        templateKey: 'telecom_payment',
+        phone: senderPhone,
+        customMessage: `وفاق موبايل | طلبك قيد التنفيذ لمبلغ ${totalRequiredAmount} ريال للرقم ${parsed.target}. رصيدك الحالي: ${newBalance} ريال.`,
+      }).catch(() => null);
+    } else {
+      const successSms = effectiveSolfa > 0
+        ? `وفاق موبايل | تم تسديد باقة بمبلغ ${calculatedBase} ريال + سلفة ${effectiveSolfa} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
+        : `وفاق موبايل | تم تسديد مبلغ ${totalRequiredAmount} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`;
+      await dispatchSmsViaAdmin({
+        templateKey: 'telecom_payment',
+        phone: senderPhone,
+        customMessage: successSms,
+        vars: {
+          amount: totalRequiredAmount,
+          phone: parsed.target,
+          balance: newBalance,
+        },
+      }).catch(() => null);
+    }
+
+    return res.status(200).json({
+      success: true,
+      pending: providerPending,
+      transid,
+      service: parsed.label,
+      target: parsed.target,
+      amount: totalRequiredAmount,
+      solfa: liveSolfa,
+      newBalance,
+    });
+  } catch (err) {
+    console.error('[offline-payment] Error:', err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}

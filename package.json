@@ -1,0 +1,17 @@
+{
+  "name": "alqahoum-webhook",
+  "version": "1.0.0",
+  "description": "سيرفر استقبال إشعارات وتحديثات العمليات من ستار موبايل لتطبيق وفاق",
+  "main": "api/index.js",
+  "scripts": {
+    "start": "node api/index.js"
+  },
+  "keywords": [
+    "alqahoum",
+    "webhook",
+    "starmobile"
+  ],
+  "author": "AlQahoum",
+  "license": "ISC"
+}
+

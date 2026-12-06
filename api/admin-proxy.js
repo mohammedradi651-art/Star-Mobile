@@ -1,14 +1,9 @@
-const crypto = require('crypto');
+import crypto from 'crypto';
 
 function getSessionSecret() {
-  return (
-    process.env.ADMIN_WEBHOOK_SECRET ||
-    process.env.BANK_WEBHOOK_SECRET ||
-    crypto
-      .createHash('sha256')
-      .update(process.env.FIREBASE_PRIVATE_KEY || 'fallback_not_for_prod')
-      .digest('hex')
-  );
+  const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
+  if (!secret) throw new Error('ADMIN_WEBHOOK_SECRET is not configured in Vercel');
+  return secret;
 }
 
 function signAdminSession(payload) {
@@ -91,7 +86,7 @@ async function getGoogleAccessTokenServer(scope) {
   return { access_token: json.access_token, expires_in: json.expires_in || 3600 };
 }
 
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-session');

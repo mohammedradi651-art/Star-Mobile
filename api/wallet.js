@@ -1,0 +1,921 @@
+/**
+ * api/wallet.js - بوابة العمليات المالية الآمنة (خصم، استرجاع، تحويل بين المشتركين)
+ * يتم التحقق من هوية العميل عبر Firebase ID Token وتنفيذ العمليات ذرياً عبر Firestore REST API
+ *
+ * الرابط على Vercel:
+ * https://wefaq2.vercel.app/api/wallet
+ */
+
+import crypto from 'crypto';
+import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { verifyFirebaseIdToken } from './_auth.js';
+
+const FIREBASE_CONFIG = getFirebaseConfig();
+const FCM_CONFIG = getFcmConfig();
+
+let cachedToken = null;
+let cachedTokenExpiry = 0;
+
+async function getDatastoreAccessToken() {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedToken && now < cachedTokenExpiry - 300) {
+    return cachedToken;
+  }
+
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const claim = {
+    iss: FCM_CONFIG.clientEmail,
+    scope: 'https://www.googleapis.com/auth/datastore',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600,
+    iat: now,
+  };
+
+  const b64url = (obj) =>
+    Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)).toString(
+      'base64url'
+    );
+  const data = `${b64url(header)}.${b64url(claim)}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(data);
+  const jwt = `${data}.${signer.sign(FCM_CONFIG.privateKey, 'base64url')}`;
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }),
+  });
+
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`Failed to get OAuth token: ${res.status} ${txt}`);
+  }
+
+  const tokenData = await res.json();
+  cachedToken = tokenData.access_token;
+  cachedTokenExpiry = now + (tokenData.expires_in || 3600);
+  return cachedToken;
+}
+
+function toFirestoreValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (typeof val === 'string') return { stringValue: val };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map(toFirestoreValue) } };
+  }
+  if (typeof val === 'object') {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function fromFirestoreValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('stringValue' in val) return val.stringValue;
+  if ('arrayValue' in val) {
+    return (val.arrayValue?.values || []).map(fromFirestoreValue);
+  }
+  if ('mapValue' in val) {
+    return fromFirestoreFields(val.mapValue?.fields || {});
+  }
+  return null;
+}
+
+function fromFirestoreFields(fields = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out;
+}
+
+function roundMoney(n) {
+  return Math.round(Number(n) * 100) / 100;
+}
+
+function yemenIsoNow() {
+  const yemenMs = Date.now() + 3 * 60 * 60 * 1000;
+  return new Date(yemenMs).toISOString().replace('Z', '+03:00');
+}
+
+function isSuspendedUser(data) {
+  return data?.isSuspended === true || data?.status === 'suspended';
+}
+
+function docName(docPath) {
+  return `projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${docPath}`;
+}
+
+function walletOperationPath(uid, action, operationId) {
+  const key = crypto
+    .createHash('sha256')
+    .update(`${action}:${operationId}`)
+    .digest('hex');
+  return `users/${uid}/wallet_operations/${key}`;
+}
+
+async function beginTransaction(accessToken) {
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}:beginTransaction`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ options: { readWrite: {} } }),
+  });
+  if (!res.ok) {
+    throw new Error(`beginTransaction failed: ${res.status} ${await res.text()}`);
+  }
+  const data = await res.json();
+  return data.transaction;
+}
+
+async function rollbackTransaction(accessToken, transaction) {
+  if (!transaction) return;
+  try {
+    await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ transaction }),
+    });
+  } catch (_) {}
+}
+
+async function getDocInTx(accessToken, docPath, transaction) {
+  const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}?transaction=${encodeURIComponent(transaction)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`getDoc failed (${docPath}): ${res.status} ${await res.text()}`);
+  }
+  const json = await res.json();
+  return fromFirestoreFields(json.fields || {});
+}
+
+async function commitTx(accessToken, transaction, writes) {
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}:commit`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ transaction, writes }),
+  });
+  if (res.status === 409) {
+    const err = new Error('TRANSACTION_CONFLICT');
+    err.isConflict = true;
+    throw err;
+  }
+  if (!res.ok) {
+    throw new Error(`commit failed: ${res.status} ${await res.text()}`);
+  }
+  return res.json();
+}
+
+async function runFirestoreTransaction(work) {
+  const accessToken = await getDatastoreAccessToken();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tx = await beginTransaction(accessToken);
+    try {
+      const result = await work(accessToken, tx);
+      if (result.writes && result.writes.length > 0) {
+        await commitTx(accessToken, tx, result.writes);
+      } else {
+        await rollbackTransaction(accessToken, tx);
+      }
+      return result.response;
+    } catch (err) {
+      await rollbackTransaction(accessToken, tx);
+      if (err?.isConflict && attempt < 2) {
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function buildHistoryEntry({
+  txId,
+  transactionType,
+  amount,
+  previousBalance,
+  newBalance,
+  extraData = {},
+}) {
+  const status = String(extraData.status || 'completed');
+  const readiness = String(
+    extraData.readiness ||
+      (status === 'completed' || status === 'جاهز'
+        ? 'جاهز'
+        : status === 'pending'
+          ? 'قيد الانتظار'
+          : 'غير جاهز')
+  );
+
+  const entry = {
+    id: txId,
+    t: transactionType,
+    a: amount,
+    pb: previousBalance,
+    nb: newBalance,
+    d: yemenIsoNow(),
+    s: status,
+    r: readiness,
+  };
+
+  const setIfNonEmpty = (key, val) => {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      entry[key] = String(val);
+    }
+  };
+
+  setIfNonEmpty('recipientName', extraData.recipientName);
+  setIfNonEmpty('subscriberName', extraData.subscriberName);
+  setIfNonEmpty('recipientAccount', extraData.recipientAccount);
+  setIfNonEmpty('senderName', extraData.senderName);
+  setIfNonEmpty(
+    'op',
+    extraData.operationType ?? extraData.operatorName
+  );
+  setIfNonEmpty('net', extraData.networkName ?? extraData.network);
+  setIfNonEmpty(
+    'cat',
+    extraData.itemType ?? extraData.className ?? extraData.category
+  );
+  setIfNonEmpty('card', extraData.cardNumber ?? extraData.card);
+  setIfNonEmpty(
+    'pwd',
+    extraData.cardPassword ?? extraData.pwd ?? extraData.password
+  );
+  setIfNonEmpty(
+    'ph',
+    extraData.phone ??
+      extraData.targetPhone ??
+      extraData.targetNumber ??
+      extraData.recipientPhoneNumber
+  );
+  setIfNonEmpty('note', extraData.notes ?? extraData.note);
+  if (
+    extraData.receiptNumber !== undefined &&
+    extraData.receiptNumber !== null &&
+    String(extraData.receiptNumber).trim() !== '' &&
+    String(extraData.receiptNumber) !== txId
+  ) {
+    entry.rcpt = String(extraData.receiptNumber);
+  }
+  setIfNonEmpty('transid', extraData.transid);
+
+  return entry;
+}
+
+async function handleDeduct(uid, body) {
+  const amt = Number(body.amount);
+  const transactionType = String(body.transactionType || '').trim();
+  const extraData =
+    body.extraData && typeof body.extraData === 'object' ? body.extraData : {};
+  const operationId = String(
+    extraData.transactionId || extraData.operationId || ''
+  ).trim();
+
+  if (!Number.isFinite(amt) || amt <= 0) {
+    throw new HttpError(400, 'مبلغ العملية غير صالح.');
+  }
+  if (!transactionType) {
+    throw new HttpError(400, 'نوع العملية مطلوب.');
+  }
+  if (!operationId) {
+    throw new HttpError(400, 'معرّف العملية مطلوب لمنع تكرار الخصم.');
+  }
+  if (operationId.length > 128) {
+    throw new HttpError(400, 'معرّف العملية غير صالح.');
+  }
+
+  return runFirestoreTransaction(async (accessToken, tx) => {
+    const userPath = `users/${uid}`;
+    const historyPath = `users/${uid}/transactions/history`;
+    const operationPath = walletOperationPath(uid, 'deduct', operationId);
+
+    const [userData, operationData] = await Promise.all([
+      getDocInTx(accessToken, userPath, tx),
+      getDocInTx(accessToken, operationPath, tx),
+    ]);
+    if (operationData) {
+      if (
+        operationData.action !== 'deduct' ||
+        operationData.operationId !== operationId ||
+        Number(operationData.amount) !== amt ||
+        operationData.transactionType !== transactionType ||
+        !operationData.response ||
+        typeof operationData.response !== 'object'
+      ) {
+        throw new HttpError(409, 'معرّف العملية مستخدم لطلب مختلف.');
+      }
+      return {
+        writes: [],
+        response: { ...operationData.response, duplicate: true },
+      };
+    }
+    if (!userData) {
+      throw new HttpError(404, 'بيانات الحساب غير موجودة.');
+    }
+    if (isSuspendedUser(userData)) {
+      throw new HttpError(403, 'هذا الحساب موقوف مؤقتاً ولا يمكنه تنفيذ عمليات مالية.');
+    }
+
+    const currentBalance = Number(userData.balance || 0);
+    if (currentBalance < amt || currentBalance <= 0) {
+      throw new HttpError(
+        400,
+        `رصيدك الحالي (${currentBalance.toFixed(2)} ريال) لا يكفي لتنفيذ العملية بقيمة (${amt.toFixed(2)} ريال). يرجى شحن الرصيد أولاً.`
+      );
+    }
+
+    const newBalance = roundMoney(currentBalance - amt);
+    const txId = operationId;
+
+    const historyEntry = buildHistoryEntry({
+      txId,
+      transactionType,
+      amount: amt,
+      previousBalance: currentBalance,
+      newBalance,
+      extraData,
+    });
+
+    const historyData = await getDocInTx(accessToken, historyPath, tx);
+    const list = Array.isArray(historyData?.list) ? [...historyData.list] : [];
+    const priorHistoryEntry = list.find(
+      (item) => String(item?.id || '') === operationId
+    );
+    if (priorHistoryEntry) {
+      if (
+        Number(priorHistoryEntry.a) !== amt ||
+        String(priorHistoryEntry.t || '') !== transactionType
+      ) {
+        throw new HttpError(409, 'معرّف العملية مستخدم لعملية سابقة مختلفة.');
+      }
+      const previousBalance = Number(priorHistoryEntry.pb);
+      const newBalance = Number(priorHistoryEntry.nb);
+      if (!Number.isFinite(previousBalance) || !Number.isFinite(newBalance)) {
+        throw new HttpError(409, 'سجل العملية السابقة غير مكتمل.');
+      }
+      const response = {
+        ok: true,
+        txId: operationId,
+        previousBalance,
+        newBalance,
+        duplicate: true,
+      };
+      return {
+        writes: [
+          {
+            update: {
+              name: docName(operationPath),
+              fields: {
+                action: toFirestoreValue('deduct'),
+                operationId: toFirestoreValue(operationId),
+                amount: toFirestoreValue(amt),
+                transactionType: toFirestoreValue(transactionType),
+                response: toFirestoreValue(response),
+                createdAt: toFirestoreValue(new Date()),
+              },
+            },
+            currentDocument: { exists: false },
+          },
+        ],
+        response,
+      };
+    }
+    list.push(historyEntry);
+
+    const response = {
+      ok: true,
+      txId,
+      previousBalance: currentBalance,
+      newBalance,
+    };
+    const writes = [
+      {
+        update: {
+          name: docName(userPath),
+          fields: {
+            balance: toFirestoreValue(newBalance),
+          },
+        },
+        updateMask: { fieldPaths: ['balance'] },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: docName(historyPath),
+          fields: {
+            lastUpdated: toFirestoreValue(new Date()),
+            schema: toFirestoreValue('compact_v1'),
+            list: toFirestoreValue(list),
+          },
+        },
+        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+      },
+      {
+        update: {
+          name: docName(operationPath),
+          fields: {
+            action: toFirestoreValue('deduct'),
+            operationId: toFirestoreValue(operationId),
+            amount: toFirestoreValue(amt),
+            transactionType: toFirestoreValue(transactionType),
+            response: toFirestoreValue(response),
+            createdAt: toFirestoreValue(new Date()),
+          },
+        },
+        currentDocument: { exists: false },
+      },
+    ];
+
+    return {
+      writes,
+      response,
+    };
+  });
+}
+
+async function handleRefund(uid, body) {
+  const transId = String(body.transId || '').trim();
+  const opId = String(body.operationId || transId).trim();
+  const reason = String(body.reason || 'تعذر تنفيذ العملية').trim();
+  const requestedAmt = Number(body.amount);
+
+  if (!opId && !transId) {
+    throw new HttpError(400, 'معرّف العملية مطلوب للاسترجاع.');
+  }
+  if (!Number.isFinite(requestedAmt) || requestedAmt <= 0) {
+    throw new HttpError(400, 'مبلغ الاسترجاع غير صالح.');
+  }
+
+  return runFirestoreTransaction(async (accessToken, tx) => {
+    const userPath = `users/${uid}`;
+    const historyPath = `users/${uid}/transactions/history`;
+
+    const userData = await getDocInTx(accessToken, userPath, tx);
+    if (!userData) {
+      throw new HttpError(404, 'بيانات الحساب غير موجودة.');
+    }
+
+    const historyData = await getDocInTx(accessToken, historyPath, tx);
+    if (!historyData || !Array.isArray(historyData.list)) {
+      throw new HttpError(404, 'سجل العمليات غير موجود.');
+    }
+
+    const list = [...historyData.list];
+    let foundIdx = -1;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '');
+      const rcpt = String(item.rcpt || '');
+      const tid = String(item.transid || '');
+      if (
+        id === opId ||
+        id === transId ||
+        rcpt === opId ||
+        rcpt === transId ||
+        (tid && tid === transId)
+      ) {
+        foundIdx = i;
+        break;
+      }
+    }
+
+    if (foundIdx === -1) {
+      throw new HttpError(404, 'لم يتم العثور على العملية المطلوبة للاسترجاع.');
+    }
+
+    const item = { ...list[foundIdx] };
+    const currentBalance = Number(userData.balance || 0);
+
+    // منع تكرار الاسترجاع لنفس العملية
+    if (String(item.s || '') === 'failed') {
+      return {
+        writes: [],
+        response: {
+          ok: true,
+          alreadyRefunded: true,
+          newBalance: currentBalance,
+          serviceName: String(body.serviceName || item.t || 'عملية سداد'),
+        },
+      };
+    }
+
+    const originalAmt = Number(item.a || 0);
+    const refundAmt =
+      originalAmt > 0 && requestedAmt > originalAmt ? originalAmt : requestedAmt;
+    const newBalance = roundMoney(currentBalance + refundAmt);
+
+    const oldNote = String(item.note || '');
+    item.s = 'failed';
+    item.r = 'غير جاهز';
+    item.note = oldNote
+      ? `${oldNote} - تعذر التنفيذ: ${reason}`
+      : `تعذر التنفيذ: ${reason}`;
+    item.nb = newBalance;
+    list[foundIdx] = item;
+
+    const writes = [
+      {
+        update: {
+          name: docName(userPath),
+          fields: {
+            balance: toFirestoreValue(newBalance),
+          },
+        },
+        updateMask: { fieldPaths: ['balance'] },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: docName(historyPath),
+          fields: {
+            lastUpdated: toFirestoreValue(new Date()),
+            list: toFirestoreValue(list),
+          },
+        },
+        updateMask: { fieldPaths: ['lastUpdated', 'list'] },
+        currentDocument: { exists: true },
+      },
+    ];
+
+    return {
+      writes,
+      response: {
+        ok: true,
+        alreadyRefunded: false,
+        refundedAmount: refundAmt,
+        newBalance,
+        serviceName: String(body.serviceName || item.t || 'عملية سداد'),
+      },
+    };
+  });
+}
+
+async function handleTransfer(uid, body) {
+  const amt = Number(body.amount);
+  const recipientUid = String(body.recipientUid || '').trim();
+  const note = String(body.note || '').trim();
+  const opId = String(body.opId || '').trim();
+
+  if (!Number.isFinite(amt) || amt <= 0) {
+    throw new HttpError(400, 'مبلغ التحويل غير صالح.');
+  }
+  if (!recipientUid) {
+    throw new HttpError(400, 'معرّف المستلم مطلوب.');
+  }
+  if (!opId) {
+    throw new HttpError(400, 'معرّف العملية مطلوب لمنع تكرار التحويل.');
+  }
+  if (opId.length > 128) {
+    throw new HttpError(400, 'معرّف العملية غير صالح.');
+  }
+  if (recipientUid === uid) {
+    throw new HttpError(400, 'لا يمكنك التحويل إلى نفس حسابك.');
+  }
+
+  return runFirestoreTransaction(async (accessToken, tx) => {
+    const senderPath = `users/${uid}`;
+    const senderHistoryPath = `users/${uid}/transactions/history`;
+    const recipientPath = `users/${recipientUid}`;
+    const recipientHistoryPath = `users/${recipientUid}/transactions/history`;
+    const operationPath = walletOperationPath(uid, 'transfer', opId);
+
+    const [
+      senderData,
+      recipientData,
+      senderHistory,
+      recipientHistory,
+      operationData,
+    ] = await Promise.all([
+      getDocInTx(accessToken, senderPath, tx),
+      getDocInTx(accessToken, recipientPath, tx),
+      getDocInTx(accessToken, senderHistoryPath, tx),
+      getDocInTx(accessToken, recipientHistoryPath, tx),
+      getDocInTx(accessToken, operationPath, tx),
+    ]);
+
+    if (operationData) {
+      if (
+        operationData.action !== 'transfer' ||
+        operationData.operationId !== opId ||
+        Number(operationData.amount) !== amt ||
+        operationData.recipientUid !== recipientUid ||
+        !operationData.response ||
+        typeof operationData.response !== 'object'
+      ) {
+        throw new HttpError(409, 'معرّف العملية مستخدم لطلب مختلف.');
+      }
+      return {
+        writes: [],
+        response: { ...operationData.response, duplicate: true },
+      };
+    }
+
+    if (!senderData) {
+      throw new HttpError(404, 'بيانات حساب المرسل غير موجودة.');
+    }
+    if (!recipientData) {
+      throw new HttpError(404, 'بيانات حساب المستلم غير موجودة.');
+    }
+
+    const senderList = Array.isArray(senderHistory?.list) ? senderHistory.list : [];
+    const recipientList = Array.isArray(recipientHistory?.list)
+      ? recipientHistory.list
+      : [];
+    const priorSenderEntry = senderList.find(
+      (item) => String(item?.id || '') === opId
+    );
+    const priorRecipientEntry = recipientList.find(
+      (item) => String(item?.id || '') === `${opId}-IN`
+    );
+    if (priorSenderEntry || priorRecipientEntry) {
+      if (
+        !priorSenderEntry ||
+        !priorRecipientEntry ||
+        Number(priorSenderEntry.a) !== amt ||
+        Number(priorRecipientEntry.a) !== amt ||
+        String(priorSenderEntry.t || '') !== 'تحويل لمشترك' ||
+        String(priorRecipientEntry.t || '') !== 'استلام حوالة من مشترك'
+      ) {
+        throw new HttpError(409, 'معرّف العملية مستخدم لعملية تحويل سابقة مختلفة.');
+      }
+      const senderNewBalanceFromHistory = Number(priorSenderEntry.nb);
+      const recipientNewBalanceFromHistory = Number(priorRecipientEntry.nb);
+      if (
+        !Number.isFinite(senderNewBalanceFromHistory) ||
+        !Number.isFinite(recipientNewBalanceFromHistory)
+      ) {
+        throw new HttpError(409, 'سجل التحويل السابق غير مكتمل.');
+      }
+      const response = {
+        ok: true,
+        opId,
+        senderNewBalance: senderNewBalanceFromHistory,
+        recipientNewBalance: recipientNewBalanceFromHistory,
+        fetchedRecipientPhone: String(
+          body.recipientPhone ||
+            recipientData.phoneNumber ||
+            recipientData.phone ||
+            ''
+        ),
+        senderName: String(
+          senderData.fullName || senderData.name || 'مشترك'
+        ),
+        duplicate: true,
+      };
+      return {
+        writes: [
+          {
+            update: {
+              name: docName(operationPath),
+              fields: {
+                action: toFirestoreValue('transfer'),
+                operationId: toFirestoreValue(opId),
+                amount: toFirestoreValue(amt),
+                recipientUid: toFirestoreValue(recipientUid),
+                response: toFirestoreValue(response),
+                createdAt: toFirestoreValue(new Date()),
+              },
+            },
+            currentDocument: { exists: false },
+          },
+        ],
+        response,
+      };
+    }
+
+    if (isSuspendedUser(senderData)) {
+      throw new HttpError(403, 'هذا الحساب موقوف مؤقتاً ولا يمكنه تنفيذ تحويلات.');
+    }
+    if (isSuspendedUser(recipientData)) {
+      throw new HttpError(403, 'حساب المستلم موقوف ولا يمكن التحويل إليه.');
+    }
+
+    const senderBalance = Number(senderData.balance || 0);
+    if (senderBalance < amt || senderBalance <= 0) {
+      throw new HttpError(
+        400,
+        `رصيدك الحالي (${senderBalance.toFixed(2)} ريال) لا يكفي لتنفيذ التحويل بقيمة (${amt.toFixed(2)} ريال).`
+      );
+    }
+
+    const senderNewBalance = roundMoney(senderBalance - amt);
+    const recipientBalance = Number(recipientData.balance || 0);
+    const recipientNewBalance = roundMoney(recipientBalance + amt);
+
+    const senderName = String(
+      senderData.fullName || senderData.name || 'مشترك'
+    );
+    const senderAccount = String(senderData.accountNumber || '');
+    const resolvedRecipientName = String(
+      body.recipientName ||
+        recipientData.fullName ||
+        recipientData.name ||
+        'مشترك'
+    );
+    const resolvedRecipientAccount = String(
+      body.recipientAccount || recipientData.accountNumber || ''
+    );
+    const fetchedRecipientPhone = String(
+      body.recipientPhone ||
+        recipientData.phoneNumber ||
+        recipientData.phone ||
+        ''
+    );
+
+    const senderEntry = buildHistoryEntry({
+      txId: opId,
+      transactionType: 'تحويل لمشترك',
+      amount: amt,
+      previousBalance: senderBalance,
+      newBalance: senderNewBalance,
+      extraData: {
+        status: 'completed',
+        readiness: 'جاهز',
+        recipientName: resolvedRecipientName,
+        recipientAccount: resolvedRecipientAccount,
+        phone: fetchedRecipientPhone,
+        note,
+      },
+    });
+
+    const recipientEntry = buildHistoryEntry({
+      txId: `${opId}-IN`,
+      transactionType: 'استلام حوالة من مشترك',
+      amount: amt,
+      previousBalance: recipientBalance,
+      newBalance: recipientNewBalance,
+      extraData: {
+        status: 'completed',
+        readiness: 'جاهز',
+        senderName,
+        recipientAccount: senderAccount,
+        note,
+      },
+    });
+
+    const nextSenderList = [...senderList, senderEntry];
+    const nextRecipientList = [...recipientList, recipientEntry];
+
+    const response = {
+      ok: true,
+      opId,
+      senderNewBalance,
+      recipientNewBalance,
+      fetchedRecipientPhone,
+      senderName,
+    };
+    const nowDate = new Date();
+    const writes = [
+      {
+        update: {
+          name: docName(senderPath),
+          fields: { balance: toFirestoreValue(senderNewBalance) },
+        },
+        updateMask: { fieldPaths: ['balance'] },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: docName(senderHistoryPath),
+          fields: {
+            lastUpdated: toFirestoreValue(nowDate),
+            schema: toFirestoreValue('compact_v1'),
+            list: toFirestoreValue(nextSenderList),
+          },
+        },
+        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+      },
+      {
+        update: {
+          name: docName(recipientPath),
+          fields: { balance: toFirestoreValue(recipientNewBalance) },
+        },
+        updateMask: { fieldPaths: ['balance'] },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: docName(recipientHistoryPath),
+          fields: {
+            lastUpdated: toFirestoreValue(nowDate),
+            schema: toFirestoreValue('compact_v1'),
+            list: toFirestoreValue(nextRecipientList),
+          },
+        },
+        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+      },
+      {
+        update: {
+          name: docName(operationPath),
+          fields: {
+            action: toFirestoreValue('transfer'),
+            operationId: toFirestoreValue(opId),
+            amount: toFirestoreValue(amt),
+            recipientUid: toFirestoreValue(recipientUid),
+            response: toFirestoreValue(response),
+            createdAt: toFirestoreValue(nowDate),
+          },
+        },
+        currentDocument: { exists: false },
+      },
+    ];
+
+    return {
+      writes,
+      response,
+    };
+  });
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization'
+  );
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+  if (req.method !== 'POST') {
+    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+  }
+
+  try {
+    const authUser = await verifyFirebaseIdToken(req);
+    if (!authUser?.uid) {
+      return res.status(401).json({
+        ok: false,
+        error: 'غير مصرح. يرجى تسجيل الدخول لتنفيذ العملية.',
+      });
+    }
+
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    const action = String(body.action || '').trim();
+
+    if (action === 'deduct') {
+      const result = await handleDeduct(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'refund') {
+      const result = await handleRefund(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'transfer') {
+      const result = await handleTransfer(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+
+    return res.status(400).json({
+      ok: false,
+      error: 'نوع العملية غير مدعوم.',
+    });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.status).json({ ok: false, error: err.message });
+    }
+    console.error('wallet handler error:', err);
+    return res.status(500).json({
+      ok: false,
+      error: 'حدث خطأ داخلي في الخادم أثناء تنفيذ العملية المالية.',
+    });
+  }
+}
