@@ -144,10 +144,13 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   }
 
   if (action === 'solfa' && rawCode === '0') {
+    const hasLoan = String(raw.status ?? '0').trim() === '1';
     return {
       ...raw,
       resultCode: '0',
-      solfa: String(raw.status ?? '0') === '1' ? '1' : '0',
+      isLoan: hasLoan,
+      solfa: hasLoan ? String(raw.loan_amount || '1') : '0',
+      loan_amount: hasLoan ? String(raw.loan_amount || '0') : '0',
       transid: raw.transid || transid,
     };
   }
