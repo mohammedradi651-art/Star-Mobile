@@ -166,10 +166,15 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
     normalizedCode = '1';
   }
 
+  let finalDesc = rawDesc || (normalizedCode === '0' ? 'success' : 'فشلت العملية');
+  if (normalizedCode === '-1' && finalDesc && !/[\u0600-\u06FF]/.test(finalDesc)) {
+    finalDesc = `رد المزود: ${finalDesc}`;
+  }
+
   return {
     ...raw,
     resultCode: normalizedCode,
-    resultDesc: rawDesc || (normalizedCode === '0' ? 'success' : 'فشلت العملية'),
+    resultDesc: finalDesc,
     transid: raw.transid || transid,
   };
 }
