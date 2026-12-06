@@ -393,13 +393,14 @@ export async function handleYrbsoTelecom(body = {}) {
   }
 
   // 7. الهاتف الثابت والإنترنت الأرضي (Yemen Post)
-  if (service === 'post') {
+  if (service === 'post' || service === 'adsl' || service === 'line') {
+    const postType = body.type || (service === 'line' ? 'line' : 'adsl');
     if (action === 'query') {
       const { httpStatus, data } = await yrbsoRequest('/post', {
         action: 'query',
         mobile,
         transid,
-        type: body.type || 'adsl',
+        type: postType,
       });
       return { httpStatus, data: normalizeYrbsoResponse(data, 'query', transid) };
     }
@@ -408,7 +409,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       amount: body.amount,
-      type: body.type || 'adsl',
+      type: postType,
       backurl: WEBHOOK_BACKURL,
       backpass,
     });
