@@ -38,6 +38,18 @@ export function getYrbsoConfig() {
   };
 }
 
+export function getYrbsoNorthConfig() {
+  return {
+    baseUrl: (process.env.NORTH_PROVIDER_BASE_URL || 'https://zawadrasidak.yrbso.app/api/yr').trim().replace(/\/+$/, ''),
+    fallbackUrl: (process.env.NORTH_PROVIDER_FALLBACK_URL || 'https://apiext.yemoney.net/bsr/zawadrasidak.yrbso.app').trim().replace(/\/+$/, ''),
+    domain: (process.env.NORTH_PROVIDER_DOMAIN || 'zawadrasidak.yrbso.app').trim(),
+    userid: requireEnv('NORTH_PROVIDER_USERID'),
+    username: requireEnv('NORTH_PROVIDER_USERNAME'),
+    password: requireEnv('NORTH_PROVIDER_PASSWORD'),
+    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'wefaq_yrbso_backpass_2026',
+  };
+}
+
 export function getSecrets() {
   return {
     bankWebhookSecret: requireEnv('BANK_WEBHOOK_SECRET'),

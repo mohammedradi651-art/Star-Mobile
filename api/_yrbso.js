@@ -1,10 +1,9 @@
 import crypto from 'crypto';
-import { getYrbsoConfig } from './_env.js';
+import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
 const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
 
-let preferredBaseUrl = '';
-let preferredBaseSetAt = 0;
+const preferredBaseCache = new Map();
 const PREFERRED_TTL_MS = 5 * 60 * 1000;
 
 function md5(str) {
@@ -43,8 +42,7 @@ async function fetchWithTimeout(url, timeoutMs) {
   }
 }
 
-export async function yrbsoRequest(endpointPath, paramsObj = {}) {
-  const cfg = getYrbsoConfig();
+export async function yrbsoRequest(endpointPath, paramsObj = {}, cfg = getYrbsoConfig()) {
   const transid = String(paramsObj.transid || Date.now().toString().slice(-8)).trim();
   const mobile = String(paramsObj.mobile || cfg.username).trim();
   const token = generateYrbsoToken(transid, mobile, cfg);
@@ -64,9 +62,12 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}) {
   const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
   const queryString = search.toString();
 
+  const cacheKey = `${cfg.userid}:${cfg.baseUrl}`;
+  const cachedEntry = preferredBaseCache.get(cacheKey);
   const useFallbackFirst =
-    preferredBaseUrl === cfg.fallbackUrl &&
-    Date.now() - preferredBaseSetAt < PREFERRED_TTL_MS &&
+    cachedEntry &&
+    cachedEntry.url === cfg.fallbackUrl &&
+    Date.now() - cachedEntry.at < PREFERRED_TTL_MS &&
     cfg.fallbackUrl;
 
   const candidates = useFallbackFirst
@@ -87,10 +88,7 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}) {
         parsed = JSON.parse(text);
       } catch (_) {}
       if (parsed && typeof parsed === 'object') {
-        if (base !== preferredBaseUrl) {
-          preferredBaseUrl = base;
-          preferredBaseSetAt = Date.now();
-        }
+        preferredBaseCache.set(cacheKey, { url: base, at: Date.now() });
         return { httpStatus: res.status, data: parsed };
       }
       lastErr = new Error(`Non-JSON response from ${base}: ${res.status}`);
@@ -196,29 +194,56 @@ export async function handleYrbsoTelecom(body = {}) {
   }
 
   if (action === 'status') {
-    const { httpStatus, data } = await yrbsoRequest('/info', {
-      action: 'status',
-      mobile: mobile || getYrbsoConfig().username,
-      transid,
-    });
-    return { httpStatus, data: normalizeYrbsoResponse(data, 'status', transid) };
+    const cfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
+    const { httpStatus, data } = await yrbsoRequest(
+      '/info',
+      {
+        action: 'status',
+        mobile: mobile || cfg.username,
+        transid,
+      },
+      cfg
+    );
+    const norm = normalizeYrbsoResponse(data, 'status', transid);
+    if (service !== 'yemen_north' && norm.resultCode === '-1' && process.env.NORTH_PROVIDER_USERID) {
+      try {
+        const northCfg = getYrbsoNorthConfig();
+        const northRes = await yrbsoRequest(
+          '/info',
+          { action: 'status', mobile: mobile || northCfg.username, transid },
+          northCfg
+        );
+        if (String(northRes.data?.resultCode ?? '') === '0') {
+          return {
+            httpStatus: northRes.httpStatus,
+            data: normalizeYrbsoResponse(northRes.data, 'status', transid),
+          };
+        }
+      } catch (_) {}
+    }
+    return { httpStatus, data: norm };
   }
 
-  // 1. يمن موبايل
+  // 1. يمن موبايل (الجنوب: إشحن لي | بوابة الشمال: مزود الشمال المستقل)
   if (service === 'yemen' || service === 'yemen_north') {
+    const ymCfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
     if (action === 'query' || action === 'queryoffer' || action === 'solfa') {
-      const { httpStatus, data } = await yrbsoRequest('/yem', { action, mobile, transid });
+      const { httpStatus, data } = await yrbsoRequest('/yem', { action, mobile, transid }, ymCfg);
       return { httpStatus, data: normalizeYrbsoResponse(data, action, transid) };
     }
     if (action === 'bill') {
-      const { httpStatus, data } = await yrbsoRequest('/yem', {
-        action: 'bill',
-        mobile,
-        transid,
-        amount: body.amount,
-        backurl: WEBHOOK_BACKURL,
-        backpass,
-      });
+      const { httpStatus, data } = await yrbsoRequest(
+        '/yem',
+        {
+          action: 'bill',
+          mobile,
+          transid,
+          amount: body.amount,
+          backurl: WEBHOOK_BACKURL,
+          backpass,
+        },
+        ymCfg
+      );
       return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
     }
     if (action === 'billoffer') {
@@ -228,27 +253,35 @@ export async function handleYrbsoTelecom(body = {}) {
         body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
       if (hasSolfa) {
         const solfaFlag = String(body.solfa).trim().toUpperCase() === 'Y' ? 'Y' : 'N';
-        const { httpStatus, data } = await yrbsoRequest('/offeryem', {
+        const { httpStatus, data } = await yrbsoRequest(
+          '/offeryem',
+          {
+            action: 'billoffer',
+            mobile,
+            transid,
+            offerkey: offerCode,
+            method,
+            solfa: solfaFlag,
+            backurl: WEBHOOK_BACKURL,
+            backpass,
+          },
+          ymCfg
+        );
+        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+      }
+      const { httpStatus, data } = await yrbsoRequest(
+        '/yem',
+        {
           action: 'billoffer',
           mobile,
           transid,
-          offerkey: offerCode,
+          offerid: offerCode,
           method,
-          solfa: solfaFlag,
           backurl: WEBHOOK_BACKURL,
           backpass,
-        });
-        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
-      }
-      const { httpStatus, data } = await yrbsoRequest('/yem', {
-        action: 'billoffer',
-        mobile,
-        transid,
-        offerid: offerCode,
-        method,
-        backurl: WEBHOOK_BACKURL,
-        backpass,
-      });
+        },
+        ymCfg
+      );
       return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
     }
   }
