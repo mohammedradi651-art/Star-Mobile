@@ -1,0 +1,578 @@
+import crypto from 'crypto';
+import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { verifyFirebaseIdToken } from './_auth.js';
+import { dispatchSmsViaAdmin } from './sms-gateway.js';
+
+const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
+const FCM_CONFIG = getFcmConfig();
+
+let cachedToken = null;
+let cachedTokenExp = 0;
+
+async function getAdminAccessToken() {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedToken && now < cachedTokenExp - 300) {
+    return cachedToken;
+  }
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const claim = {
+    iss: FCM_CONFIG.clientEmail,
+    scope:
+      'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600,
+    iat: now,
+  };
+  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const data = `${b64(header)}.${b64(claim)}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(data);
+  const sig = signer.sign(FCM_CONFIG.privateKey, 'base64url');
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${data}.${sig}`,
+    }),
+  });
+  const json = await res.json();
+  if (!json.access_token) {
+    throw new Error('Failed to get admin access token');
+  }
+  cachedToken = json.access_token;
+  cachedTokenExp = now + (json.expires_in || 3600);
+  return cachedToken;
+}
+
+function fromFsValue(v) {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFsValue);
+  if ('mapValue' in v) {
+    const out = {};
+    for (const [k, val] of Object.entries(v.mapValue.fields || {})) {
+      out[k] = fromFsValue(val);
+    }
+    return out;
+  }
+  return null;
+}
+
+function toFsValue(val) {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map(toFsValue) } };
+  }
+  if (typeof val === 'object') {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) fields[k] = toFsValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function docToJs(doc) {
+  const out = {};
+  for (const [k, v] of Object.entries(doc?.fields || {})) {
+    out[k] = fromFsValue(v);
+  }
+  if (doc?.name) {
+    out.uid = doc.name.split('/').pop();
+  }
+  return out;
+}
+
+async function getUserDoc(uid, token) {
+  const res = await fetch(`${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const doc = await res.json();
+  return docToJs(doc);
+}
+
+async function patchUserDoc(uid, fieldsObj, token) {
+  const maskParams = Object.keys(fieldsObj)
+    .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+    .join('&');
+  const fields = {};
+  for (const [k, v] of Object.entries(fieldsObj)) {
+    fields[k] = toFsValue(v);
+  }
+  const res = await fetch(`${FIRESTORE_BASE}/users/${encodeURIComponent(uid)}?${maskParams}`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Firestore patch failed: ${res.status} ${errText}`);
+  }
+  return res.json();
+}
+
+function normalizePermissions(rawPerms) {
+  const p = rawPerms && typeof rawPerms === 'object' ? rawPerms : {};
+  return {
+    canViewLoginName: p.canViewLoginName !== false,
+    canFundCustomer: p.canFundCustomer !== false,
+    canViewCustomerReport: p.canViewCustomerReport !== false,
+    canResetCustomerPassword: p.canResetCustomerPassword !== false,
+    canManageCustomerDevices: p.canManageCustomerDevices !== false,
+    canToggleCustomerStatus: p.canToggleCustomerStatus !== false,
+    canCreateCustomer: p.canCreateCustomer !== false,
+  };
+}
+
+function normalizePhone(raw) {
+  let d = String(raw || '').replace(/[^\d]/g, '');
+  if (d.startsWith('00967')) d = d.slice(5);
+  else if (d.startsWith('967') && d.length > 9) d = d.slice(3);
+  if (d.startsWith('0') && d.length === 10) d = d.slice(1);
+  return d;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') {
+    return res.status(405).json({ success: false, message: 'Method Not Allowed' });
+  }
+
+  try {
+    const decoded = await verifyFirebaseIdToken(req);
+    const agentUid = decoded?.uid ? String(decoded.uid) : '';
+    if (!agentUid) {
+      return res.status(401).json({ success: false, message: 'يرجى تسجيل الدخول أولاً.' });
+    }
+
+    const token = await getAdminAccessToken();
+    const agentDoc = await getUserDoc(agentUid, token);
+    const isAgent = agentDoc?.agentEnabled === true || agentDoc?.isAgent === true;
+    if (!isAgent) {
+      return res.status(403).json({
+        success: false,
+        code: 'NOT_AGENT',
+        message: 'ليس لديك صلاحية ! راجع الإدارة بخصوص ذالك',
+      });
+    }
+
+    const perms = normalizePermissions(agentDoc?.agentPermissions);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || '').trim();
+
+    if (action === 'list') {
+      const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'parentAgentId' },
+                op: 'EQUAL',
+                value: { stringValue: agentUid },
+              },
+            },
+            limit: 500,
+          },
+        }),
+      });
+      const rows = await qRes.json();
+      const customers = [];
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          if (!r.document) continue;
+          const u = docToJs(r.document);
+          customers.push({
+            uid: u.uid,
+            name: u.name || u.fullName || '',
+            phoneNumber: u.phoneNumber || '',
+            accountNumber: u.accountNumber || u.clientNumber || '',
+            balance: Number(u.balance || 0),
+            isDisabled: u.isDisabled === true,
+            mustVerifyAccount: u.mustVerifyAccount === true,
+            createdAt: u.createdAt || '',
+          });
+        }
+      }
+      return res.status(200).json({
+        success: true,
+        permissions: perms,
+        customers,
+      });
+    }
+
+    if (action === 'children_transactions') {
+      const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'parentAgentId' },
+                op: 'EQUAL',
+                value: { stringValue: agentUid },
+              },
+            },
+            limit: 500,
+          },
+        }),
+      });
+      const rows = await qRes.json();
+      const childUids = [];
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          if (r.document?.name) childUids.push(r.document.name.split('/').pop());
+        }
+      }
+      const allLists = await Promise.all(
+        childUids.map(async (cUid) => {
+          const histRes = await fetch(
+            `${FIRESTORE_BASE}/users/${encodeURIComponent(cUid)}/transactions/history`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          if (!histRes.ok) return [];
+          const histJson = await histRes.json();
+          const parsed = fromFsValue(histJson.fields?.list);
+          return Array.isArray(parsed) ? parsed : [];
+        })
+      );
+      return res.status(200).json({
+        success: true,
+        transactions: allLists.flat(),
+      });
+    }
+
+    if (action === 'create_customer') {
+      if (!perms.canCreateCustomer) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية إنشاء حساب عميل ! راجع الإدارة بخصوص ذالك',
+        });
+      }
+      const fullName = String(body.fullName || '').trim();
+      const phone = normalizePhone(body.phoneNumber);
+      const password = String(body.password || '').trim();
+      const governorate = String(body.governorate || '').trim();
+      const district = String(body.district || '').trim();
+
+      if (fullName.length < 3) {
+        return res.status(400).json({ success: false, message: 'يرجى إدخال اسم العميل الثلاثي بشكل صحيح.' });
+      }
+      if (phone.length !== 9) {
+        return res.status(400).json({ success: false, message: 'يرجى إدخال رقم جوال يمني صحيح مكون من 9 أرقام.' });
+      }
+      if (password.length < 6) {
+        return res.status(400).json({ success: false, message: 'يجب أن تكون كلمة السر 6 أحرف أو أرقام على الأقل.' });
+      }
+
+      const email = `${phone}@wefaq.com`;
+      const dupRes = await fetch(FIRESTORE_RUN_QUERY, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'phoneNumber' },
+                op: 'EQUAL',
+                value: { stringValue: phone },
+              },
+            },
+            limit: 1,
+          },
+        }),
+      });
+      const dupRows = await dupRes.json();
+      if (Array.isArray(dupRows) && dupRows.some((r) => Boolean(r.document))) {
+        return res.status(409).json({ success: false, message: 'رقم الجوال مسجل مسبقاً في النظام.' });
+      }
+
+      const signUpRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts:signUp`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email,
+            password,
+            displayName: fullName,
+            emailVerified: false,
+          }),
+        }
+      );
+      const signUpData = await signUpRes.json().catch(() => ({}));
+      if (!signUpRes.ok || !signUpData.localId) {
+        const msg = String(signUpData?.error?.message || '');
+        if (msg.includes('EMAIL_EXISTS')) {
+          return res.status(409).json({ success: false, message: 'هذا الحساب مسجل مسبقاً.' });
+        }
+        return res.status(400).json({
+          success: false,
+          message: `تعذر إنشاء الحساب: ${msg || signUpRes.status}`,
+        });
+      }
+
+      const newUid = String(signUpData.localId);
+      const accountNumber = `16${Math.floor(1000000 + Math.random() * 9000000)}`;
+      const nowIso = new Date().toISOString();
+
+      await patchUserDoc(
+        newUid,
+        {
+          uid: newUid,
+          accountNumber,
+          clientNumber: accountNumber,
+          name: fullName,
+          fullName,
+          email,
+          phoneNumber: phone,
+          governorate,
+          district,
+          city: district || governorate,
+          accountType: 'user',
+          balance: 0,
+          parentAgentId: agentUid,
+          agentUid,
+          agentName: agentDoc?.name || agentDoc?.fullName || '',
+          mustVerifyAccount: true,
+          isDisabled: false,
+          createdAt: nowIso,
+        },
+        token
+      );
+
+      return res.status(200).json({
+        success: true,
+        message: 'تم إنشاء حساب العميل بنجاح',
+        customer: {
+          uid: newUid,
+          name: fullName,
+          phoneNumber: phone,
+          accountNumber,
+          balance: 0,
+          isDisabled: false,
+        },
+      });
+    }
+
+    const customerUid = String(body.customerUid || '').trim();
+    if (!customerUid) {
+      return res.status(400).json({ success: false, message: 'معرف العميل مطلوب.' });
+    }
+    const customerDoc = await getUserDoc(customerUid, token);
+    if (!customerDoc || String(customerDoc.parentAgentId || '') !== agentUid) {
+      return res.status(403).json({ success: false, message: 'هذا العميل غير تابع لحسابك.' });
+    }
+
+    if (action === 'customer_statement') {
+      if (!perms.canViewCustomerReport) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية عرض تقرير حساب العميل',
+        });
+      }
+      const histRes = await fetch(
+        `${FIRESTORE_BASE}/users/${encodeURIComponent(customerUid)}/transactions/history`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      let list = [];
+      if (histRes.ok) {
+        const histJson = await histRes.json();
+        const parsed = fromFsValue(histJson.fields?.list);
+        if (Array.isArray(parsed)) list = parsed;
+      }
+      return res.status(200).json({
+        success: true,
+        customer: {
+          uid: customerUid,
+          name: customerDoc.name || customerDoc.fullName || '',
+          phoneNumber: customerDoc.phoneNumber || '',
+          accountNumber: customerDoc.accountNumber || '',
+          balance: Number(customerDoc.balance || 0),
+        },
+        transactions: list,
+      });
+    }
+
+    if (action === 'reset_password') {
+      if (!perms.canResetCustomerPassword) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية استعادة كلمة السر للعميل',
+        });
+      }
+      const newPassword = String(Math.floor(100000 + Math.random() * 900000));
+      const updRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts:update`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            localId: customerUid,
+            password: newPassword,
+          }),
+        }
+      );
+      const updData = await updRes.json().catch(() => ({}));
+      if (!updRes.ok) {
+        return res.status(500).json({
+          success: false,
+          message: `تعذر تحديث كلمة السر: ${updData?.error?.message || updRes.status}`,
+        });
+      }
+
+      await patchUserDoc(customerUid, { mustVerifyAccount: true }, token);
+
+      const phone = normalizePhone(customerDoc.phoneNumber);
+      const smsMsg = `كلمة السر الجديدة لحسابك في وفاق موبايل هي: ${newPassword}\nيرجى تسجيل الدخول وتأكيد الحساب`;
+      const smsRes = await dispatchSmsViaAdmin({
+        templateKey: 'agent_reset_password',
+        phone,
+        customMessage: smsMsg,
+        accessToken: token,
+      });
+
+      return res.status(200).json({
+        success: true,
+        smsDispatched: Boolean(smsRes?.success),
+        message: 'تم إرسال كلمة السر الجديدة إلى جوال العميل بنجاح',
+      });
+    }
+
+    if (action === 'devices_list') {
+      if (!perms.canManageCustomerDevices) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية تأكيد أجهزة العميل',
+        });
+      }
+      const devRes = await fetch(
+        `${FIRESTORE_BASE}/users/${encodeURIComponent(customerUid)}/user_devices/${encodeURIComponent(customerUid)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      let devices = [];
+      if (devRes.ok) {
+        const devJson = await devRes.json();
+        const parsed = fromFsValue(devJson.fields?.devices);
+        if (Array.isArray(parsed)) devices = parsed;
+      }
+      return res.status(200).json({ success: true, devices });
+    }
+
+    if (action === 'devices_save') {
+      if (!perms.canManageCustomerDevices) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية تأكيد أجهزة العميل',
+        });
+      }
+      const incoming = Array.isArray(body.devices) ? body.devices : [];
+      const sanitized = incoming
+        .filter((d) => d && typeof d === 'object' && String(d.deviceId || '').trim())
+        .map((d, idx) => ({
+          deviceId: String(d.deviceId).trim(),
+          hardwareId: String(d.hardwareId || d.deviceId).trim(),
+          model: String(d.model || 'جهاز معتمد من الوكيل').trim(),
+          status: 'approved',
+          isPrimary: d.isPrimary === true || idx === 0,
+          updatedAt: String(d.updatedAt || new Date().toISOString()),
+        }));
+
+      const devUrl = `${FIRESTORE_BASE}/users/${encodeURIComponent(customerUid)}/user_devices/${encodeURIComponent(customerUid)}?updateMask.fieldPaths=devices&updateMask.fieldPaths=userId`;
+      const saveRes = await fetch(devUrl, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            userId: { stringValue: customerUid },
+            devices: toFsValue(sanitized),
+          },
+        }),
+      });
+      if (!saveRes.ok) {
+        return res.status(500).json({ success: false, message: 'تعذر حفظ الأجهزة المرخصة.' });
+      }
+      return res.status(200).json({ success: true, devices: sanitized });
+    }
+
+    if (action === 'toggle_status') {
+      if (!perms.canToggleCustomerStatus) {
+        return res.status(403).json({
+          success: false,
+          message: 'ليس لديك صلاحية تفعيل أو إلغاء تفعيل حساب العميل',
+        });
+      }
+      const nextDisabled = body.isDisabled === true;
+      await fetch(
+        `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts:update`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            localId: customerUid,
+            disableUser: nextDisabled,
+          }),
+        }
+      );
+      await patchUserDoc(customerUid, { isDisabled: nextDisabled }, token);
+      return res.status(200).json({
+        success: true,
+        isDisabled: nextDisabled,
+        message: nextDisabled ? 'تم إلغاء تفعيل حساب العميل بنجاح' : 'تم تفعيل حساب العميل بنجاح',
+      });
+    }
+
+    return res.status(400).json({ success: false, message: `Unsupported action: ${action}` });
+  } catch (err) {
+    console.error('agent-customers error:', err);
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Internal Server Error',
+    });
+  }
+}

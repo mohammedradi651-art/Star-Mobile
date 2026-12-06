@@ -3614,8 +3614,11 @@ class AppController {
           <td style="padding:10px; text-align:center; font-weight:700;">${details.totalDailyCollection.toLocaleString()}</td>
           <td style="padding:10px; text-align:center; font-weight:800; color:#B20443;">${details.totalDailyCommission.toLocaleString()}</td>
           <td style="padding:10px; text-align:center;">
-            <button type="button" class="btn-primary" style="padding:6px 12px; font-size:12px; border-radius:8px;" onclick="app.openAdvCustomerDetails('${uid}')">
+            <button type="button" class="btn-primary" style="padding:6px 10px; font-size:12px; border-radius:8px; margin-left:4px;" onclick="app.openAdvCustomerDetails('${uid}')">
               <i class="fa-solid fa-eye"></i> اليومية والشهرية
+            </button>
+            <button type="button" class="btn-secondary" style="padding:6px 10px; font-size:12px; border-radius:8px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe;" onclick="app.openAgentPermissionsModal('${uid}')">
+              <i class="fa-solid fa-user-shield"></i> صلاحيات الوكيل
             </button>
           </td>
         </tr>
@@ -3630,6 +3633,75 @@ class AppController {
     if (comEl) comEl.textContent = `${Math.round(enabledComSum * 10000) / 10000} ر.ي`;
 
     tbody.innerHTML = rowsHtml.join('');
+  }
+
+  openAgentPermissionsModal(uid) {
+    const cust = (this.engine.getState().customers || []).find(c => String(c.uid || c.id) === String(uid));
+    if (!cust) return;
+    const p = cust.agentPermissions && typeof cust.agentPermissions === 'object' ? cust.agentPermissions : {};
+    const permItems = [
+      { key: 'canViewLoginName', label: 'عرض اسم الدخول' },
+      { key: 'canFundCustomer', label: 'تغذية حساب العميل' },
+      { key: 'canViewCustomerReport', label: 'تقرير حساب العميل (كشف الحساب)' },
+      { key: 'canResetCustomerPassword', label: 'طلب كلمة سر جديدة للعميل' },
+      { key: 'canManageCustomerDevices', label: 'تأكيد الأجهزة وحذفها' },
+      { key: 'canToggleCustomerStatus', label: 'إلغاء تفعيل / تشغيل حساب العميل' },
+      { key: 'canCreateCustomer', label: 'إنشاء حساب عميل جديد (+)' }
+    ];
+
+    const oldModal = document.getElementById('agentPermissionsModal');
+    if (oldModal) oldModal.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'agentPermissionsModal';
+    modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;';
+    modal.innerHTML = `
+      <div style="background:#fff; width:100%; max-width:440px; border-radius:16px; padding:22px; box-shadow:0 20px 50px rgba(0,0,0,0.25); direction:rtl;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">
+            <i class="fa-solid fa-user-shield" style="color:#B20443;"></i> صلاحيات الوكيل: ${cust.name || cust.fullName || ''}
+          </h3>
+          <button type="button" onclick="document.getElementById('agentPermissionsModal').remove()" style="border:none; background:#f1f5f9; width:30px; height:30px; border-radius:8px; cursor:pointer; font-weight:800;">✕</button>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:18px;">
+          ${permItems.map(item => {
+            const checked = p[item.key] !== false ? 'checked' : '';
+            return `
+              <label style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; cursor:pointer; background:#f8fafc;">
+                <span style="font-size:13.5px; font-weight:700; color:#1e293b;">${item.label}</span>
+                <input type="checkbox" data-agent-perm="${item.key}" ${checked} style="width:18px; height:18px; accent-color:#B20443; cursor:pointer;" />
+              </label>
+            `;
+          }).join('')}
+        </div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn-secondary" onclick="document.getElementById('agentPermissionsModal').remove()" style="padding:9px 16px; border-radius:10px;">إلغاء</button>
+          <button type="button" class="btn-primary" id="saveAgentPermsBtn" onclick="app.saveAgentPermissionsFromModal('${uid}')" style="background:#B20443; border-color:#B20443; padding:9px 20px; border-radius:10px; font-weight:700;">حفظ الصلاحيات</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  async saveAgentPermissionsFromModal(uid) {
+    const modal = document.getElementById('agentPermissionsModal');
+    if (!modal) return;
+    const btn = document.getElementById('saveAgentPermsBtn');
+    if (btn) btn.disabled = true;
+
+    const perms = {};
+    modal.querySelectorAll('input[data-agent-perm]').forEach(cb => {
+      perms[cb.getAttribute('data-agent-perm')] = cb.checked;
+    });
+
+    try {
+      await this.firebase.saveAgentPermissions(uid, perms);
+      modal.remove();
+      window.showToast('تم حفظ صلاحيات الوكيل بنجاح', 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حفظ الصلاحيات', 'error');
+      if (btn) btn.disabled = false;
+    }
   }
 
   async toggleAgentPermission(uid, nextEnabled) {

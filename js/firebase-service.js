@@ -146,6 +146,8 @@ class FirebaseService {
         const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
         const agentEnabled = (f.agentEnabled?.booleanValue === true) || (f.isAgent?.booleanValue === true);
         const agentActivatedAt = String(f.agentActivatedAt?.stringValue || '').trim();
+        const parentAgentId = String(f.parentAgentId?.stringValue || '').trim();
+        const agentPermissions = this._fromFirestoreValue(f.agentPermissions) || {};
 
         customers.push({
           id: uid,
@@ -157,6 +159,8 @@ class FirebaseService {
           fcmToken: fcmToken,
           agentEnabled: agentEnabled,
           agentActivatedAt: agentActivatedAt,
+          parentAgentId: parentAgentId,
+          agentPermissions: agentPermissions,
           balance: balance,
           totalDeposits: 0.0,
           totalRecharge: 0.0,
@@ -2298,23 +2302,23 @@ class FirebaseService {
    */
   async fetchAdvancedCommissionsConfig() {
     const defaultRates = [
-      { service: 'تسديد رصيد يمن موبايل', rate: 0.02 },
-      { service: 'باقات يمن موبايل', rate: 0.02 },
-      { service: 'شحن فوري يمن موبايل', rate: 0.02 },
-      { service: 'شحن فوري يو', rate: 0.04 },
-      { service: 'شحن فوري سبأفون', rate: 0.03 },
-      { service: 'شحن فوري واي', rate: 0.05 },
-      { service: 'رصيد يو', rate: 0.04 },
-      { service: 'باقات يو', rate: 0.04 },
-      { service: 'باقات يو الموحدة جنوب', rate: 0.015 },
-      { service: 'رصيد سبأفون', rate: 0.03 },
-      { service: 'باقات سبأفون', rate: 0.03 },
-      { service: 'الإنترنت الأرضي', rate: 0.02 },
-      { service: 'الهاتف الثابت', rate: 0.02 },
+      { service: 'يمن موبايل - رصيد', rate: 0.02 },
+      { service: 'يمن موبايل - فوري', rate: 0.02 },
+      { service: 'يمن موبايل - باقات', rate: 0.02 },
+      { service: 'الشبكات', rate: 0.02 },
+      { service: 'باقات الربط الموحد', rate: 0.015 },
+      { service: 'يو - رصيد', rate: 0.04 },
+      { service: 'يو - فوري', rate: 0.04 },
+      { service: 'يو - باقات', rate: 0.04 },
       { service: 'عدن نت', rate: 0.02 },
       { service: 'يمن فورجي', rate: 0.02 },
-      { service: 'شدات ببجي موبايل', rate: 0.03 },
-      { service: 'جواهر فري فاير', rate: 0.03 }
+      { service: 'الهاتف الثابت', rate: 0.02 },
+      { service: 'الإنترنت الأرضي', rate: 0.02 },
+      { service: 'منظومة الوادي', rate: 0.02 },
+      { service: 'الكهرباء', rate: 0.02 },
+      { service: 'الماء', rate: 0.02 },
+      { service: 'ببجي موبايل', rate: 0.03 },
+      { service: 'فري فاير', rate: 0.03 }
     ];
     try {
       const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
@@ -2362,43 +2366,68 @@ class FirebaseService {
   }
 
   _matchCommissionRate(tx, rates) {
-    const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.net || ''} ${tx.cat || ''} ${tx.note || ''} ${tx.networkName || ''}`.toLowerCase();
-    for (const item of rates) {
-      if (text.includes(item.service.toLowerCase())) {
-        return item;
-      }
-    }
-    const hasCard = String(tx.cardNumber || '').trim().length > 0 || String(tx.networkName || '').trim().length > 0;
-    if (hasCard || text.includes('كرت') || text.includes('كروت') || text.includes('شبك') || text.includes('وايرلس') || text.includes('واي فاي') || text.includes('wifi')) {
-      const cardMatch = rates.find(r => {
+    const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.operationType || ''} ${tx.net || ''} ${tx.network || ''} ${tx.cat || ''} ${tx.category || ''} ${tx.itemType || ''} ${tx.serviceName || ''} ${tx.note || ''} ${tx.notes || ''} ${tx.networkName || ''}`.toLowerCase();
+    const findByKeywords = (mustAll) =>
+      rates.find(r => {
         const s = String(r.service || '').toLowerCase();
-        return s.includes('شبك') || s.includes('كرت') || s.includes('كروت');
-      });
+        return mustAll.every(k => s.includes(k));
+      }) || null;
+
+    for (const item of rates) {
+      const svc = String(item.service || '').trim().toLowerCase();
+      if (svc && text.includes(svc)) return item;
+    }
+
+    const hasCard = String(tx.cardNumber || '').trim().length > 0 || String(tx.networkName || '').trim().length > 0;
+    if (
+      !text.includes('الوادي') &&
+      (hasCard || text.includes('كرت') || text.includes('كروت') || text.includes('شبك') || text.includes('وايرلس') || text.includes('واي فاي') || text.includes('wifi'))
+    ) {
+      const cardMatch = findByKeywords(['شبك']) || findByKeywords(['كرت']);
       if (cardMatch) return cardMatch;
     }
-    const netOp = `${tx.net || ''} ${tx.op || ''} ${tx.operatorName || ''}`.toLowerCase();
-    let kw = null;
-    if (netOp.includes('يمن فورجي') || netOp.includes('يمن 4g') || text.includes('يمن فورجي') || text.includes('يمن 4g')) {
-      kw = 'فورجي';
-    } else if (text.includes('موبايل') || text.includes('yemen')) {
-      if (text.includes('فوري')) kw = 'فوري';
-      else if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || '').trim().length > 0) kw = 'باقات يمن موبايل';
-      else kw = 'يمن موبايل';
-    } else if (text.includes('فورجي') || text.includes('4g')) kw = 'فورجي';
-    else if (text.includes('سبأ') || text.includes('سبا')) kw = 'سبأفون';
-    else if (text.includes('يو') || text.includes('you')) kw = 'يو';
-    else if (text.includes('واي') || text.includes('why')) kw = 'واي';
-    else if (text.includes('عدن') || text.includes('aden')) kw = 'عدن نت';
-    else if (text.includes('انترنت') || text.includes('adsl')) kw = 'الإنترنت';
-    else if (text.includes('ثابت') || text.includes('هاتف')) kw = 'الثابت';
-    else if (text.includes('ببجي') || text.includes('pubg')) kw = 'ببجي';
-    else if (text.includes('فري فاير') || text.includes('freefire')) kw = 'فري فاير';
-    if (kw) {
-      const found = rates.find(r => r.service.toLowerCase().includes(kw.toLowerCase()));
-      if (found) return found;
-      if (text.includes('موبايل') || text.includes('yemen')) {
-        return rates.find(r => r.service.toLowerCase().includes('موبايل')) || null;
+
+    if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('فورجي') || text.includes('4g')) {
+      return findByKeywords(['فورجي']) || findByKeywords(['4g']);
+    }
+    if (text.includes('عدن نت') || text.includes('عدن') || text.includes('aden')) {
+      return findByKeywords(['عدن']);
+    }
+    if (text.includes('منظومة الوادي') || text.includes('الوادي')) {
+      return findByKeywords(['الوادي']);
+    }
+    if (text.includes('كهرباء')) {
+      return findByKeywords(['كهرباء']);
+    }
+    if (text.includes('مياه') || text.includes('ماء')) {
+      return findByKeywords(['ماء']) || findByKeywords(['مياه']);
+    }
+    if (text.includes('ببجي') || text.includes('pubg')) {
+      return findByKeywords(['ببجي']);
+    }
+    if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
+      return findByKeywords(['فري فاير']);
+    }
+    if (text.includes('موبايل') || text.includes('yemen')) {
+      if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
+      if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
+        return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
       }
+      return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
+    }
+    if (text.includes('الربط الموحد') || text.includes('الموحد') || text.includes('موحدة')) {
+      return findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
+    }
+    if (text.includes('يو') || text.includes('you') || text.includes('mtn')) {
+      if (text.includes('فوري')) return findByKeywords(['يو', 'فوري']) || findByKeywords(['يو']);
+      if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
+      return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
+    }
+    if (text.includes('انترنت') || text.includes('إنترنت') || text.includes('adsl')) {
+      return findByKeywords(['الإنترنت']) || findByKeywords(['انترنت']);
+    }
+    if (text.includes('ثابت') || text.includes('هاتف')) {
+      return findByKeywords(['الثابت']);
     }
     return null;
   }
@@ -2415,6 +2444,41 @@ class FirebaseService {
     const data = await res.json();
     const list = this._fromFirestoreValue(data.fields?.list);
     return Array.isArray(list) ? list : [];
+  }
+
+  async _fetchAgentWithChildrenHistoryList(uid) {
+    const allCustomers = this.engine?.getState?.()?.customers || [];
+    const childUids = allCustomers
+      .filter(c => String(c.parentAgentId || '') === String(uid))
+      .map(c => c.uid || c.id)
+      .filter(Boolean);
+    const targetUids = [uid, ...childUids];
+    const lists = await Promise.all(targetUids.map(id => this._fetchUserHistoryList(id)));
+    return lists.flat();
+  }
+
+  async saveAgentPermissions(uid, permissions) {
+    const url = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=agentPermissions&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          agentPermissions: this._toFirestoreValue(permissions || {})
+        }
+      })
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`فشل حفظ صلاحيات الوكيل (${res.status}): ${txt}`);
+    }
+    const st = this.engine?.getState?.();
+    const cust = (st?.customers || []).find(c => String(c.uid || c.id) === String(uid));
+    if (cust) {
+      cust.agentPermissions = permissions || {};
+      this.engine.saveState(st);
+    }
+    return permissions;
   }
 
   _isTxCompletedStrict(tx) {
@@ -2447,7 +2511,7 @@ class FirebaseService {
   }
 
   async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates, agentActivatedAt = '') {
-    const list = await this._fetchUserHistoryList(uid);
+    const list = await this._fetchAgentWithChildrenHistoryList(uid);
     const svcMap = {};
     let totalCollection = 0;
     let totalCommission = 0;
@@ -2713,7 +2777,7 @@ class FirebaseService {
       if (Array.isArray(rawApp)) approvedMonthly = rawApp;
     }
 
-    const list = await this._fetchUserHistoryList(uid);
+    const list = await this._fetchAgentWithChildrenHistoryList(uid);
     const dayMap = {};
 
     for (const tx of list) {
