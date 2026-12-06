@@ -29,7 +29,6 @@ export function getFcmConfig() {
 export function getYrbsoConfig() {
   return {
     baseUrl: (process.env.PROVIDER_BASE_URL || 'https://echehanly.yrbso.net/api/yr').trim().replace(/\/+$/, ''),
-    fallbackUrl: (process.env.PROVIDER_FALLBACK_URL || 'https://apiext.yemoney.net/bsr/echehanly.yrbso.net').trim().replace(/\/+$/, ''),
     domain: (process.env.PROVIDER_DOMAIN || 'echehanlyw.yrbso.net').trim(),
     userid: requireEnv('PROVIDER_USERID'),
     username: requireEnv('PROVIDER_USERNAME'),
@@ -41,7 +40,6 @@ export function getYrbsoConfig() {
 export function getYrbsoNorthConfig() {
   return {
     baseUrl: (process.env.NORTH_PROVIDER_BASE_URL || 'https://zawadrasidak.yrbso.app/api/yr').trim().replace(/\/+$/, ''),
-    fallbackUrl: (process.env.NORTH_PROVIDER_FALLBACK_URL || 'https://apiext.yemoney.net/bsr/zawadrasidak.yrbso.app').trim().replace(/\/+$/, ''),
     domain: (process.env.NORTH_PROVIDER_DOMAIN || 'zawadrasidak.yrbso.app').trim(),
     userid: requireEnv('NORTH_PROVIDER_USERID'),
     username: requireEnv('NORTH_PROVIDER_USERNAME'),

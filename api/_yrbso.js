@@ -3,9 +3,6 @@ import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
 const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
 
-const preferredBaseCache = new Map();
-const PREFERRED_TTL_MS = 5 * 60 * 1000;
-
 function md5(str) {
   return crypto.createHash('md5').update(String(str)).digest('hex');
 }
@@ -60,43 +57,18 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}, cfg = getYrbsoC
   }
 
   const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
-  const queryString = search.toString();
+  const fullUrl = `${cfg.baseUrl}${cleanPath}?${search.toString()}`;
 
-  const cacheKey = `${cfg.userid}:${cfg.baseUrl}`;
-  const cachedEntry = preferredBaseCache.get(cacheKey);
-  const useFallbackFirst =
-    cachedEntry &&
-    cachedEntry.url === cfg.fallbackUrl &&
-    Date.now() - cachedEntry.at < PREFERRED_TTL_MS &&
-    cfg.fallbackUrl;
-
-  const candidates = useFallbackFirst
-    ? [cfg.fallbackUrl, cfg.baseUrl]
-    : [cfg.baseUrl, cfg.fallbackUrl].filter(Boolean);
-
-  let lastErr = null;
-  for (let i = 0; i < candidates.length; i++) {
-    const base = candidates[i];
-    const isPrimaryFastProbe = i === 0 && candidates.length > 1 && base === cfg.baseUrl;
-    const timeoutMs = isPrimaryFastProbe ? 3500 : 20000;
-    const fullUrl = `${base}${cleanPath}?${queryString}`;
-    try {
-      const res = await fetchWithTimeout(fullUrl, timeoutMs);
-      const text = await res.text();
-      let parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch (_) {}
-      if (parsed && typeof parsed === 'object') {
-        preferredBaseCache.set(cacheKey, { url: base, at: Date.now() });
-        return { httpStatus: res.status, data: parsed };
-      }
-      lastErr = new Error(`Non-JSON response from ${base}: ${res.status}`);
-    } catch (err) {
-      lastErr = err;
-    }
+  const res = await fetchWithTimeout(fullUrl, 20000);
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch (_) {}
+  if (parsed && typeof parsed === 'object') {
+    return { httpStatus: res.status, data: parsed };
   }
-  throw lastErr || new Error('Failed to reach provider');
+  throw new Error(`Non-JSON response from ${cfg.baseUrl}: ${res.status}`);
 }
 
 export function normalizeYrbsoResponse(raw, action = '', transid = '') {
