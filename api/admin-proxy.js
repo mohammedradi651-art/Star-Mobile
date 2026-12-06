@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { handleYrbsoTelecom } from './_yrbso.js';
+import { getYrbsoConfig } from './_env.js';
 
 function getSessionSecret() {
   const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
@@ -151,38 +153,32 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, ...tokenResult });
     }
 
-    if (action === 'starmobile_proxy') {
-      const base = (process.env.STAR_MOBILE_BASE_URL || 'https://star26.vercel.app')
-        .trim()
-        .replace(/\/+$/, '');
-      const apiKey = (process.env.STAR_MOBILE_API_KEY || '').trim();
-      if (!apiKey) {
-        return res.status(500).json({
-          success: false,
-          message: 'STAR_MOBILE_API_KEY is not configured in Vercel',
-        });
-      }
+    if (action === 'starmobile_proxy' || action === 'provider_proxy') {
       const cleanEndpoint = String(body.endpoint || '')
         .replace(/^\/+/, '')
         .replace(/^api\/external\/v1\//, '');
-      const method = String(body.method || 'GET').toUpperCase();
-      const targetUrl = `${base}/api/external/v1/${cleanEndpoint}`;
 
-      const fetchOpts = {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-      };
-      if (method !== 'GET' && method !== 'HEAD' && body.body !== undefined) {
-        fetchOpts.body = JSON.stringify(body.body);
+      if (cleanEndpoint === 'balance' || cleanEndpoint.startsWith('balance?')) {
+        const yRes = await handleYrbsoTelecom({ action: 'balance' });
+        const d = yRes?.data || {};
+        const ok = String(d.resultCode ?? '') === '0';
+        return res.status(ok ? 200 : 502).json({
+          success: ok,
+          data: ok
+            ? {
+                balance: Number(d.balance ?? 0),
+                currency: 'YER',
+                user: getYrbsoConfig().username,
+              }
+            : null,
+          message: d.resultDesc || (ok ? 'success' : 'تعذر جلب رصيد المزود'),
+        });
       }
-      const upstream = await fetch(targetUrl, fetchOpts);
-      const data = await upstream.json().catch(() => null);
-      return res.status(upstream.status).json(
-        data || { success: false, message: `Upstream ${upstream.status}` }
-      );
+
+      return res.status(200).json({
+        success: false,
+        message: 'هذه الخدمة غير مرتبطة حالياً بالمزود الجديد.',
+      });
     }
 
     return res.status(400).json({ success: false, message: 'Unknown action' });

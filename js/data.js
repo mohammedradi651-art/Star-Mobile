@@ -33,8 +33,8 @@ const DEFAULT_STATE = {
 
     // تفاصيل وتكوين المزود
     providerConfig: {
-      providerName: 'Star Mobile External Provider',
-      apiUrl: 'https://star26.vercel.app/api/external/v1',
+      providerName: 'إشحن لي أونلاين (Yrbso API)',
+      apiUrl: 'https://echehanly.yrbso.net/api/yr',
       apiKey: '',
       connectionStatus: 'connected',
       lastSync: new Date().toISOString(),

@@ -9,15 +9,14 @@
 
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
-import { getFirebaseConfig, getFcmConfig, getStarMobileConfig, getSecrets } from './_env.js';
-import { isYrbsoTelecomBody, handleYrbsoTelecom } from './_yrbso.js';
+import { getFirebaseConfig, getFcmConfig, getSecrets } from './_env.js';
+import { handleYrbsoTelecom } from './_yrbso.js';
 import {
   verifyAdminFirebaseIdToken,
   verifyFirebaseIdToken,
 } from './_auth.js';
 
 const { baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
-const { telecomUrl: TELECOM_ENDPOINT, apiKey: TELECOM_API_KEY } = getStarMobileConfig();
 const { offlineSmsTokenSecret: TOKEN_SECRET } = getSecrets();
 const FCM_CONFIG = getFcmConfig();
 
@@ -25,32 +24,6 @@ let cachedToken = null;
 let cachedTokenExp = 0;
 let cachedAppConfig = null;
 let cachedAppConfigAt = 0;
-let cachedExtNetworks = null;
-let cachedExtNetworksAt = 0;
-
-async function resolveExternalNetworkName(extUrl, networkId) {
-  try {
-    if (!cachedExtNetworks || Date.now() - cachedExtNetworksAt > 5 * 60 * 1000) {
-      const res = await fetch(extUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${TELECOM_API_KEY}`,
-        },
-        body: JSON.stringify({ action: 'list_networks' }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && Array.isArray(json.data)) {
-        cachedExtNetworks = json.data;
-        cachedExtNetworksAt = Date.now();
-      }
-    }
-    const hit = (cachedExtNetworks || []).find((n) => String(n?.id) === String(networkId));
-    return hit?.name ? String(hit.name) : '';
-  } catch (_) {
-    return '';
-  }
-}
 
 function yemenIsoNow() {
   const yemenMs = Date.now() + 3 * 60 * 60 * 1000;
@@ -552,29 +525,16 @@ function parseOfflinePayload(raw) {
  */
 async function queryYemenMobileSolfa(mobile, serviceName = 'yemen') {
   try {
-    const res = await fetch(TELECOM_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': TELECOM_API_KEY,
-        Authorization: `Bearer ${TELECOM_API_KEY}`,
-      },
-      body: JSON.stringify({
-        apiKey: TELECOM_API_KEY,
-        service: serviceName,
-        action: 'query',
-        mobile: mobile.trim(),
-      }),
+    const res = await handleYrbsoTelecom({
+      service: serviceName,
+      action: 'solfa',
+      mobile: mobile.trim(),
     });
-    const json = await res.json().catch(() => ({}));
-    const rawDesc = String(json.resultDesc || json.message || '').toLowerCase();
+    const json = res?.data || {};
+    if (json.isLoan === false) return 0;
     const loanAmt = json.loan_amount ?? json.loanAmount ?? json.solfa_amount ?? json.solfa;
-    if (loanAmt && Number(loanAmt) > 0) {
+    if (json.isLoan === true && loanAmt && Number(loanAmt) > 0) {
       return Number(loanAmt);
-    }
-    const match = rawDesc.match(/(?:سلفة|مبلغ)?\s*[:=]?\s*(\d+(?:\.\d+)?)/);
-    if (match && match[1] && (rawDesc.includes('متسلف') || rawDesc.includes('سلفة')) && !rawDesc.includes('غير متسلف')) {
-      return Number(match[1]);
     }
     return 0;
   } catch (_) {
@@ -643,41 +603,11 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   }
 
   if (parsed.isExternal) {
-    const newBalance = Math.round((prevBalance - price) * 100) / 100;
-    await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
-
-    const extUrl = new URL('/api/external/v1/networks', TELECOM_ENDPOINT).toString();
     let extOk = false;
     let extCardNo = '';
-    let extNetName = (await resolveExternalNetworkName(extUrl, parsed.networkId)) || networkName;
+    let extNetName = networkName;
     let extClassName = defaultClassName;
-    let extErrMsg = '';
-    try {
-      const extRes = await fetch(extUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${TELECOM_API_KEY}`,
-        },
-        body: JSON.stringify({
-          action: 'order',
-          networkId: parsed.networkId,
-          classId: parsed.classId,
-          mobile: senderPhone,
-        }),
-      });
-      const extJson = await extRes.json().catch(() => ({}));
-      extOk = extRes.ok && extJson.success === true && Boolean(extJson.data?.cardNumber);
-      if (extOk) {
-        extCardNo = String(extJson.data.cardNumber);
-        if (extJson.data?.networkName) extNetName = String(extJson.data.networkName);
-        if (extJson.data?.className) extClassName = String(extJson.data.className);
-      } else {
-        extErrMsg = String(extJson.message || extJson.error || 'تعذر شراء الكرت من المزود');
-      }
-    } catch (e) {
-      extErrMsg = e.message || 'network_error';
-    }
+    let extErrMsg = 'خدمة كروت الشبكات الخارجية غير متاحة حالياً.';
 
     if (!extOk) {
       await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
@@ -1054,7 +984,6 @@ export default async function handler(req, res) {
 
     // بناء حمولة المزود مطابقة تماماً للتسديد بالإنترنت (TelecomApiService)
     const payload = {
-      apiKey: TELECOM_API_KEY,
       service: parsed.service,
       mobile: parsed.target,
       transid,
@@ -1088,22 +1017,8 @@ export default async function handler(req, res) {
     let providerPending = false;
     let providerDesc = '';
     try {
-      let provJson = {};
-      if (isYrbsoTelecomBody(payload)) {
-        const yRes = await handleYrbsoTelecom(payload);
-        provJson = yRes.data || {};
-      } else {
-        const provRes = await fetch(TELECOM_ENDPOINT, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': TELECOM_API_KEY,
-            Authorization: `Bearer ${TELECOM_API_KEY}`,
-          },
-          body: JSON.stringify(payload),
-        });
-        provJson = await provRes.json().catch(() => ({}));
-      }
+      const yRes = await handleYrbsoTelecom(payload);
+      const provJson = yRes?.data || {};
       const code = String(provJson.resultCode ?? '');
       providerDesc = String(provJson.resultDesc || provJson.message || '');
       providerOk = code === '0';

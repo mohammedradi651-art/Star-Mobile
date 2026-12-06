@@ -6,7 +6,7 @@
 class ProviderService {
   constructor(engine) {
     this.engine = engine;
-    this.defaultBaseUrl = 'https://star26.vercel.app/api/external/v1';
+    this.defaultBaseUrl = 'https://echehanly.yrbso.net/api/yr';
     this.defaultApiKey = '';
   }
 
@@ -14,7 +14,7 @@ class ProviderService {
     const state = this.engine.getState();
     return (
       state.accounts.providerConfig || {
-        providerName: 'Star Mobile External Provider',
+        providerName: 'إشحن لي أونلاين (Yrbso API)',
         apiUrl: this.defaultBaseUrl,
         apiKey: this.defaultApiKey,
         connectionStatus: 'connected',

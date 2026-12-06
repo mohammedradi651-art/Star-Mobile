@@ -26,15 +26,6 @@ export function getFcmConfig() {
   };
 }
 
-export function getStarMobileConfig() {
-  return {
-    baseUrl: process.env.STAR_MOBILE_BASE_URL || 'https://star26.vercel.app',
-    telecomUrl:
-      process.env.STAR_MOBILE_TELECOM_URL || 'https://star26.vercel.app/api/telecom',
-    apiKey: requireEnv('STAR_MOBILE_API_KEY'),
-  };
-}
-
 export function getYrbsoConfig() {
   return {
     baseUrl: (process.env.PROVIDER_BASE_URL || 'https://echehanly.yrbso.net/api/yr').trim().replace(/\/+$/, ''),

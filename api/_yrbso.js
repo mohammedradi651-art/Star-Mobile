@@ -158,7 +158,11 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   let normalizedCode = '-1';
   if (rawCode === '0') {
     normalizedCode = '0';
-  } else if (rawCode === '-2' || descLower.includes('under process') || descLower.includes('under proccess')) {
+  } else if (
+    rawCode === '-2' ||
+    descLower.includes('under process') ||
+    descLower.includes('under proccess')
+  ) {
     normalizedCode = '1';
   }
 
@@ -170,21 +174,12 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   };
 }
 
-export function isYrbsoTelecomBody(body = {}) {
-  const service = String(body.service || '').trim().toLowerCase();
-  const action = String(body.action || '').trim().toLowerCase();
-  return (
-    service === 'yemen' ||
-    service === 'yemen_north' ||
-    action === 'status' ||
-    action === 'balance'
-  );
-}
-
 export async function handleYrbsoTelecom(body = {}) {
+  const service = String(body.service || '').trim().toLowerCase();
   const action = String(body.action || '').trim().toLowerCase();
   const mobile = String(body.mobile || '').trim();
   const transid = String(body.transid || Date.now().toString().slice(-8)).trim();
+  const backpass = signBackpass(transid);
 
   if (action === 'balance') {
     const { httpStatus, data } = await yrbsoRequest('/info', {
@@ -204,58 +199,215 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, 'status', transid) };
   }
 
-  if (action === 'query' || action === 'queryoffer' || action === 'solfa') {
-    const { httpStatus, data } = await yrbsoRequest('/yem', {
-      action,
-      mobile,
-      transid,
-    });
-    return { httpStatus, data: normalizeYrbsoResponse(data, action, transid) };
+  // 1. يمن موبايل
+  if (service === 'yemen' || service === 'yemen_north') {
+    if (action === 'query' || action === 'queryoffer' || action === 'solfa') {
+      const { httpStatus, data } = await yrbsoRequest('/yem', { action, mobile, transid });
+      return { httpStatus, data: normalizeYrbsoResponse(data, action, transid) };
+    }
+    if (action === 'bill') {
+      const { httpStatus, data } = await yrbsoRequest('/yem', {
+        action: 'bill',
+        mobile,
+        transid,
+        amount: body.amount,
+        backurl: WEBHOOK_BACKURL,
+        backpass,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+    }
+    if (action === 'billoffer') {
+      const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
+      const method = String(body.method || 'New').trim();
+      const hasSolfa =
+        body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
+      if (hasSolfa) {
+        const solfaFlag = String(body.solfa).trim().toUpperCase() === 'Y' ? 'Y' : 'N';
+        const { httpStatus, data } = await yrbsoRequest('/offeryem', {
+          action: 'billoffer',
+          mobile,
+          transid,
+          offerkey: offerCode,
+          method,
+          solfa: solfaFlag,
+          backurl: WEBHOOK_BACKURL,
+          backpass,
+        });
+        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+      }
+      const { httpStatus, data } = await yrbsoRequest('/yem', {
+        action: 'billoffer',
+        mobile,
+        transid,
+        offerid: offerCode,
+        method,
+        backurl: WEBHOOK_BACKURL,
+        backpass,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+    }
   }
 
-  if (action === 'bill') {
-    const { httpStatus, data } = await yrbsoRequest('/yem', {
+  // 2. يو (YOU / MTN)
+  if (service === 'you' || service === 'mtn') {
+    if (action === 'billoffer') {
+      const num = String(body.num || body.packageid || body.offerid || '').trim();
+      const { httpStatus, data } = await yrbsoRequest('/mtnoffer', {
+        mobile,
+        transid,
+        num,
+        backurl: WEBHOOK_BACKURL,
+        backpass,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+    }
+    const num = String(body.num || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/mtn', {
       action: 'bill',
       mobile,
       transid,
-      amount: body.amount,
+      num,
+      type: body.type || 'prepaid',
+      israsid: body.israsid,
       backurl: WEBHOOK_BACKURL,
-      backpass: signBackpass(transid),
+      backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
   }
 
-  if (action === 'billoffer') {
-    const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
-    const method = String(body.method || 'New').trim();
-    const hasSolfa = body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
-
-    if (hasSolfa) {
-      const solfaFlag = String(body.solfa).trim().toUpperCase() === 'Y' ? 'Y' : 'N';
-      const { httpStatus, data } = await yrbsoRequest('/offeryem', {
-        action: 'billoffer',
-        mobile,
-        transid,
-        offerkey: offerCode,
-        method,
-        solfa: solfaFlag,
-        backurl: WEBHOOK_BACKURL,
-        backpass: signBackpass(transid),
-      });
-      return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
-    }
-
-    const { httpStatus, data } = await yrbsoRequest('/yem', {
-      action: 'billoffer',
+  // 3. سبأفون (شمال / جنوب / باقات / وحدات)
+  if (service === 'sabaphone') {
+    const num = String(body.num || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/sabaphone', {
+      action: 'bill',
       mobile,
       transid,
-      offerid: offerCode,
-      method,
+      num,
       backurl: WEBHOOK_BACKURL,
-      backpass: signBackpass(transid),
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  if (service === 'sabaoffer') {
+    const num = String(body.num || body.packageid || body.offerid || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/sabaoffer', {
+      mobile,
+      transid,
+      num,
+      backurl: WEBHOOK_BACKURL,
+      backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
   }
 
-  throw new Error(`Unsupported Yemen Mobile action: ${action}`);
+  if (service === 'sbay') {
+    const num = String(body.num || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/sbay', {
+      action: 'bill',
+      mobile,
+      transid,
+      num,
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  if (service === 'sabaunits') {
+    const num = String(body.num || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/sabaunits', {
+      mobile,
+      transid,
+      num,
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  // 4. واي (Why)
+  if (service === 'why') {
+    const num = String(body.num || body.packageid || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/why', {
+      action: 'bill',
+      mobile,
+      transid,
+      num,
+      rasid: body.rasid,
+      packageid: body.packageid,
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, action || 'bill', transid) };
+  }
+
+  // 5. عدن نت (Aden Net)
+  if (service === 'adenet' || service === 'aden_net') {
+    if (action === 'query') {
+      const { httpStatus, data } = await yrbsoRequest('/adenet', {
+        action: 'query',
+        mobile,
+        transid,
+        num: body.num,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'query', transid) };
+    }
+    const num = String(body.num || body.packageid || body.offerid || body.amount || '').trim();
+    const { httpStatus, data } = await yrbsoRequest('/adenet', {
+      action: 'bill',
+      mobile,
+      transid,
+      num,
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  // 6. يمن فورجي (Yemen 4G)
+  if (service === 'yem4g') {
+    if (action === 'query') {
+      const { httpStatus, data } = await yrbsoRequest('/yem4g', {
+        action: 'query',
+        mobile,
+        transid,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'query', transid) };
+    }
+    const { httpStatus, data } = await yrbsoRequest('/yem4g', {
+      action: 'bill',
+      mobile,
+      transid,
+      amount: body.amount,
+      type: body.type || '1',
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  // 7. الهاتف الثابت والإنترنت الأرضي (Yemen Post)
+  if (service === 'post') {
+    if (action === 'query') {
+      const { httpStatus, data } = await yrbsoRequest('/post', {
+        action: 'query',
+        mobile,
+        transid,
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'query', transid) };
+    }
+    const { httpStatus, data } = await yrbsoRequest('/post', {
+      action: 'bill',
+      mobile,
+      transid,
+      amount: body.amount,
+      type: body.type || 'adsl',
+      backurl: WEBHOOK_BACKURL,
+      backpass,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  throw new Error(`Unsupported telecom service/action: ${service}/${action}`);
 }
