@@ -7,17 +7,17 @@
  */
 
 import crypto from 'crypto';
-import { getFirebaseConfig, getFcmConfig, getStarMobileConfig } from './_env.js';
+import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import {
   verifyFirebaseIdToken,
   verifyAdminFirebaseIdToken,
   isAdminAuthorized,
   verifyOtpResetToken,
 } from './_auth.js';
+import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
-const STAR_MOBILE_CONFIG = getStarMobileConfig();
 
 let cachedFcmToken = null;
 let cachedFcmTokenExpiry = 0;
@@ -925,6 +925,17 @@ export default async function handler(req, res) {
     const message = String(payload.message || query.message || payload.providerMessage || '').trim();
     let serviceName = String(payload.service || query.service || payload.op || 'عملية إلكترونية').trim();
 
+    // دعم تحديثات مزود إشحن لي (Yrbso) عبر GET: ?action=done|ban&backpass=...&transid=...&message=...
+    if (action === 'done' || action === 'ban') {
+      const backpass = String(query.backpass || payload.backpass || '').trim();
+      if (!verifyBackpass(transid, backpass)) {
+        console.warn(`[Yrbso Webhook] Invalid backpass for transid=${transid}`);
+        return res.status(401).send('Unauthorized (Invalid backpass)');
+      }
+      status = action === 'done' ? 'success' : 'failed';
+      readiness = action === 'done' ? 'جاهز' : 'فاشلة';
+    }
+
     // حظر واستبعاد عمليات الإيداع وتغذية الحساب تماماً من الويب هوك (تعتمد حصرياً وبشكل يدوي من تطبيق الإدارة)
     if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit') ||
         String(payload.t || query.t || '').includes('تغذية') || String(payload.t || query.t || '').includes('إيداع')) {
@@ -941,29 +952,20 @@ export default async function handler(req, res) {
       targetUid = '';
     }
 
-    // إذا لم تتوفر حالة صريحة في الطلب، نستعلم عن الحالة من ستار موبايل مباشرة
+    // إذا لم تتوفر حالة صريحة في الطلب، نستعلم عن الحالة من مزود إشحن لي مباشرة
     if ((!status && !readiness) && transid) {
       try {
-        const starRes = await fetch(STAR_MOBILE_CONFIG.telecomUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            apiKey: STAR_MOBILE_CONFIG.apiKey,
-            action: 'status',
-            transid: transid
-          })
+        const { data: statusData } = await yrbsoRequest('/info', {
+          action: 'status',
+          transid,
+          mobile,
         });
-        if (starRes.ok) {
-          const starData = await starRes.json();
-          if (starData) {
-            status = String(starData.status || (starData.resultCode === '0' ? 'success' : (starData.resultCode === '-1' ? 'failed' : 'pending'))).toLowerCase();
-            readiness = String(starData.readiness || (starData.resultCode === '0' ? 'جاهز' : (starData.resultCode === '-1' ? 'فاشلة' : 'قيد الانتظار')));
-            if (!amount && starData.amount) amount = Number(starData.amount);
-            if (!serviceName || serviceName === 'عملية إلكترونية') serviceName = starData.service || serviceName;
-          }
-        }
+        const norm = normalizeYrbsoResponse(statusData, 'status', transid);
+        status = String(norm.status || '').toLowerCase();
+        readiness = String(norm.readiness || '');
+        if (!amount && norm.price) amount = Number(norm.price);
       } catch (e) {
-        console.warn('Error querying Star Mobile status in webhook:', e);
+        console.warn('Error querying Yrbso status in webhook:', e);
       }
     }
 

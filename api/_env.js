@@ -35,6 +35,18 @@ export function getStarMobileConfig() {
   };
 }
 
+export function getYrbsoConfig() {
+  return {
+    baseUrl: (process.env.PROVIDER_BASE_URL || 'https://echehanly.yrbso.net/api/yr').trim().replace(/\/+$/, ''),
+    fallbackUrl: (process.env.PROVIDER_FALLBACK_URL || 'https://apiext.yemoney.net/bsr/echehanly.yrbso.net').trim().replace(/\/+$/, ''),
+    domain: (process.env.PROVIDER_DOMAIN || 'echehanlyw.yrbso.net').trim(),
+    userid: requireEnv('PROVIDER_USERID'),
+    username: requireEnv('PROVIDER_USERNAME'),
+    password: requireEnv('PROVIDER_PASSWORD'),
+    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'wefaq_yrbso_backpass_2026',
+  };
+}
+
 export function getSecrets() {
   return {
     bankWebhookSecret: requireEnv('BANK_WEBHOOK_SECRET'),

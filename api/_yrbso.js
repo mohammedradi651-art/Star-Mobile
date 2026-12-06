@@ -1,0 +1,258 @@
+import crypto from 'crypto';
+import { getYrbsoConfig } from './_env.js';
+
+const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
+
+let preferredBaseUrl = '';
+let preferredBaseSetAt = 0;
+const PREFERRED_TTL_MS = 5 * 60 * 1000;
+
+function md5(str) {
+  return crypto.createHash('md5').update(String(str)).digest('hex');
+}
+
+export function generateYrbsoToken(transid, mobile, cfg = getYrbsoConfig()) {
+  const hashPassword = md5(cfg.password);
+  return md5(`${hashPassword}${transid}${cfg.username}${mobile}`);
+}
+
+export function signBackpass(transid) {
+  const { backpassSecret } = getYrbsoConfig();
+  return crypto
+    .createHmac('sha256', backpassSecret)
+    .update(String(transid || '').trim())
+    .digest('hex')
+    .slice(0, 16);
+}
+
+export function verifyBackpass(transid, backpass) {
+  if (!transid || !backpass) return false;
+  const expected = signBackpass(transid);
+  const actual = String(backpass).trim();
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual));
+}
+
+async function fetchWithTimeout(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { method: 'GET', signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function yrbsoRequest(endpointPath, paramsObj = {}) {
+  const cfg = getYrbsoConfig();
+  const transid = String(paramsObj.transid || Date.now().toString().slice(-8)).trim();
+  const mobile = String(paramsObj.mobile || cfg.username).trim();
+  const token = generateYrbsoToken(transid, mobile, cfg);
+
+  const search = new URLSearchParams();
+  search.set('userid', cfg.userid);
+  search.set('mobile', mobile);
+  search.set('transid', transid);
+  search.set('token', token);
+  for (const [k, v] of Object.entries(paramsObj)) {
+    if (k === 'userid' || k === 'mobile' || k === 'transid' || k === 'token') continue;
+    if (v !== undefined && v !== null && String(v) !== '') {
+      search.set(k, String(v));
+    }
+  }
+
+  const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
+  const queryString = search.toString();
+
+  const useFallbackFirst =
+    preferredBaseUrl === cfg.fallbackUrl &&
+    Date.now() - preferredBaseSetAt < PREFERRED_TTL_MS &&
+    cfg.fallbackUrl;
+
+  const candidates = useFallbackFirst
+    ? [cfg.fallbackUrl, cfg.baseUrl]
+    : [cfg.baseUrl, cfg.fallbackUrl].filter(Boolean);
+
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const base = candidates[i];
+    const isPrimaryFastProbe = i === 0 && candidates.length > 1 && base === cfg.baseUrl;
+    const timeoutMs = isPrimaryFastProbe ? 3500 : 20000;
+    const fullUrl = `${base}${cleanPath}?${queryString}`;
+    try {
+      const res = await fetchWithTimeout(fullUrl, timeoutMs);
+      const text = await res.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch (_) {}
+      if (parsed && typeof parsed === 'object') {
+        if (base !== preferredBaseUrl) {
+          preferredBaseUrl = base;
+          preferredBaseSetAt = Date.now();
+        }
+        return { httpStatus: res.status, data: parsed };
+      }
+      lastErr = new Error(`Non-JSON response from ${base}: ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Failed to reach provider');
+}
+
+export function normalizeYrbsoResponse(raw, action = '', transid = '') {
+  if (!raw || typeof raw !== 'object') {
+    return { resultCode: '-1', resultDesc: 'استجابة غير صالحة من المزود', transid };
+  }
+
+  const rawCode = String(raw.resultCode ?? '').trim();
+  const rawDesc = String(raw.resultDesc ?? raw.message ?? '').trim();
+  const descLower = rawDesc.toLowerCase();
+
+  if (action === 'status' && rawCode === '0') {
+    const isDone = String(raw.isDone ?? '') === '1';
+    const isBan = String(raw.isBan ?? '') === '1';
+    if (isDone) {
+      return {
+        ...raw,
+        resultCode: '0',
+        status: 'success',
+        readiness: 'جاهز',
+        resultDesc: rawDesc || 'success',
+        transid: raw.transid || transid,
+      };
+    }
+    if (isBan) {
+      return {
+        ...raw,
+        resultCode: '-1',
+        status: 'failed',
+        readiness: 'فاشلة',
+        resultDesc: String(raw.reason || rawDesc || 'تم إلغاء العملية من المزود'),
+        transid: raw.transid || transid,
+      };
+    }
+    return {
+      ...raw,
+      resultCode: '1',
+      status: 'pending',
+      readiness: 'قيد الانتظار',
+      resultDesc: rawDesc || 'قيد المعالجة',
+      transid: raw.transid || transid,
+    };
+  }
+
+  if (action === 'solfa' && rawCode === '0') {
+    return {
+      ...raw,
+      resultCode: '0',
+      solfa: String(raw.status ?? '0') === '1' ? '1' : '0',
+      transid: raw.transid || transid,
+    };
+  }
+
+  let normalizedCode = '-1';
+  if (rawCode === '0') {
+    normalizedCode = '0';
+  } else if (rawCode === '-2' || descLower.includes('under process') || descLower.includes('under proccess')) {
+    normalizedCode = '1';
+  }
+
+  return {
+    ...raw,
+    resultCode: normalizedCode,
+    resultDesc: rawDesc || (normalizedCode === '0' ? 'success' : 'فشلت العملية'),
+    transid: raw.transid || transid,
+  };
+}
+
+export function isYrbsoTelecomBody(body = {}) {
+  const service = String(body.service || '').trim().toLowerCase();
+  const action = String(body.action || '').trim().toLowerCase();
+  return (
+    service === 'yemen' ||
+    service === 'yemen_north' ||
+    action === 'status' ||
+    action === 'balance'
+  );
+}
+
+export async function handleYrbsoTelecom(body = {}) {
+  const action = String(body.action || '').trim().toLowerCase();
+  const mobile = String(body.mobile || '').trim();
+  const transid = String(body.transid || Date.now().toString().slice(-8)).trim();
+
+  if (action === 'balance') {
+    const { httpStatus, data } = await yrbsoRequest('/info', {
+      action: 'balance',
+      mobile: mobile || getYrbsoConfig().username,
+      transid,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'balance', transid) };
+  }
+
+  if (action === 'status') {
+    const { httpStatus, data } = await yrbsoRequest('/info', {
+      action: 'status',
+      mobile: mobile || getYrbsoConfig().username,
+      transid,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'status', transid) };
+  }
+
+  if (action === 'query' || action === 'queryoffer' || action === 'solfa') {
+    const { httpStatus, data } = await yrbsoRequest('/yem', {
+      action,
+      mobile,
+      transid,
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, action, transid) };
+  }
+
+  if (action === 'bill') {
+    const { httpStatus, data } = await yrbsoRequest('/yem', {
+      action: 'bill',
+      mobile,
+      transid,
+      amount: body.amount,
+      backurl: WEBHOOK_BACKURL,
+      backpass: signBackpass(transid),
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
+  }
+
+  if (action === 'billoffer') {
+    const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
+    const method = String(body.method || 'New').trim();
+    const hasSolfa = body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
+
+    if (hasSolfa) {
+      const solfaFlag = String(body.solfa).trim().toUpperCase() === 'Y' ? 'Y' : 'N';
+      const { httpStatus, data } = await yrbsoRequest('/offeryem', {
+        action: 'billoffer',
+        mobile,
+        transid,
+        offerkey: offerCode,
+        method,
+        solfa: solfaFlag,
+        backurl: WEBHOOK_BACKURL,
+        backpass: signBackpass(transid),
+      });
+      return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+    }
+
+    const { httpStatus, data } = await yrbsoRequest('/yem', {
+      action: 'billoffer',
+      mobile,
+      transid,
+      offerid: offerCode,
+      method,
+      backurl: WEBHOOK_BACKURL,
+      backpass: signBackpass(transid),
+    });
+    return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+  }
+
+  throw new Error(`Unsupported Yemen Mobile action: ${action}`);
+}

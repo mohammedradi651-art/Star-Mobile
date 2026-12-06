@@ -10,6 +10,7 @@
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig, getStarMobileConfig, getSecrets } from './_env.js';
+import { isYrbsoTelecomBody, handleYrbsoTelecom } from './_yrbso.js';
 import {
   verifyAdminFirebaseIdToken,
   verifyFirebaseIdToken,
@@ -1087,16 +1088,22 @@ export default async function handler(req, res) {
     let providerPending = false;
     let providerDesc = '';
     try {
-      const provRes = await fetch(TELECOM_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': TELECOM_API_KEY,
-          Authorization: `Bearer ${TELECOM_API_KEY}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const provJson = await provRes.json().catch(() => ({}));
+      let provJson = {};
+      if (isYrbsoTelecomBody(payload)) {
+        const yRes = await handleYrbsoTelecom(payload);
+        provJson = yRes.data || {};
+      } else {
+        const provRes = await fetch(TELECOM_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': TELECOM_API_KEY,
+            Authorization: `Bearer ${TELECOM_API_KEY}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        provJson = await provRes.json().catch(() => ({}));
+      }
       const code = String(provJson.resultCode ?? '');
       providerDesc = String(provJson.resultDesc || provJson.message || '');
       providerOk = code === '0';

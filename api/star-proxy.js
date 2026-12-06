@@ -1,5 +1,6 @@
 import { getStarMobileConfig } from './_env.js';
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
+import { isYrbsoTelecomBody, handleYrbsoTelecom } from './_yrbso.js';
 
 const ALLOWED_PATH_PREFIXES = [
   '/api/telecom',
@@ -37,13 +38,19 @@ export default async function handler(req, res) {
 
     const target = String(reqBody.target || 'external').trim();
     const method = String(reqBody.method || 'POST').toUpperCase();
-    const starCfg = getStarMobileConfig();
 
     let targetUrl = '';
     const upstreamHeaders = {
       'Content-Type': 'application/json',
     };
     let upstreamBody = reqBody.body;
+
+    if (target === 'telecom' && isYrbsoTelecomBody(upstreamBody)) {
+      const result = await handleYrbsoTelecom(upstreamBody);
+      return res.status(result.httpStatus).json(result.data);
+    }
+
+    const starCfg = getStarMobileConfig();
 
     if (target === 'telecom') {
       targetUrl = starCfg.telecomUrl;
