@@ -394,6 +394,7 @@ export async function handleYrbsoTelecom(body = {}) {
         action: 'query',
         mobile,
         transid,
+        type: body.type || 'adsl',
       });
       return { httpStatus, data: normalizeYrbsoResponse(data, 'query', transid) };
     }
