@@ -2701,19 +2701,9 @@ class AppController {
       { key: 'wifi', label: 'شبكات الواي فاي', sub: 'كروت واشتراكات شبكات الإنترنت المحلية', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
       { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
       { key: 'water', label: 'فواتير المياه', sub: 'سداد فواتير المؤسسة العامة للمياه', image: 'assets/images/maa.jpg', category: 'utilities', unit: 'ريال' },
+      { key: 'games', label: 'الألعاب', sub: 'نسبة موحدة تطبق على جميع الألعاب', image: 'assets/images/logo.jpg', category: 'games', unit: '%' },
     ];
-    const games = this.appConfigData?.telecom_catalog?.games?.games;
-    const gameServices = Array.isArray(games)
-      ? games.map(game => ({
-          key: String(game.id || game.type || '').trim(),
-          label: String(game.name || game.title || game.type || 'لعبة'),
-          sub: `شحن ${String(game.name || game.title || 'اللعبة')}`,
-          image: String(game.imageUrl || 'assets/images/bbgi.jpg'),
-          category: 'games',
-          unit: '%'
-        })).filter(game => game.key)
-      : [];
-    return [...services, ...gameServices];
+    return services;
   }
 
   async renderRatesAndUpdateView(forceRefresh = false) {
@@ -2746,6 +2736,18 @@ class AppController {
     const config = this.appConfigData || {};
     const rates = config.rates || {};
     const vipRates = config.vip_rates || {};
+    const catalogGames = config.telecom_catalog?.games?.games;
+    const legacyGameRate = (source) => {
+      if (source.games !== undefined) return source.games;
+      if (!Array.isArray(catalogGames)) return 0;
+      for (const game of catalogGames) {
+        if (!game || typeof game !== 'object') continue;
+        for (const key of [game.id, game.type]) {
+          if (key && source[key] !== undefined) return source[key];
+        }
+      }
+      return 0;
+    };
     const vipNumbers = config.vip_numbers || [];
     const appUpdate = config.app_update || {
       latest_version: '1.0.0',
@@ -2807,8 +2809,8 @@ class AppController {
 
         <div class="rates-grid" id="servicesRatesGrid">
           ${services.map(svc => {
-            const generalVal = rates[svc.key] !== undefined ? rates[svc.key] : 0;
-            const vipVal = vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0;
+            const generalVal = svc.key === 'games' ? legacyGameRate(rates) : (rates[svc.key] !== undefined ? rates[svc.key] : 0);
+            const vipVal = svc.key === 'games' ? legacyGameRate(vipRates) : (vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0);
             return `
               <div class="service-rate-card" data-service-key="${svc.key}" data-service-name="${svc.label}">
                 <div class="service-logo-box">
