@@ -272,6 +272,9 @@ function buildHistoryEntry({
     'cat',
     extraData.itemType ?? extraData.className ?? extraData.category
   );
+  setIfNonEmpty('gameId', extraData.gameId);
+  setIfNonEmpty('gameType', extraData.gameType);
+  setIfNonEmpty('uniqcode', extraData.uniqcode);
   setIfNonEmpty('card', extraData.cardNumber ?? extraData.card);
   setIfNonEmpty(
     'pwd',

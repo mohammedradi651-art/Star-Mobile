@@ -2679,7 +2679,7 @@ class AppController {
      ========================================================================= */
 
   getServicesCatalog() {
-    return [
+    const services = [
       // الاتصالات الأساسية
       { key: 'yemen_mobile', label: 'يمن موبايل', sub: 'تسديد رصيد وباقات فورجي وثريدجي', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
       { key: 'yemen_mobile_north', label: 'يمن موبايل (بوابة الشمال)', sub: 'تسديد رصيد وباقات وفوري عبر بوابة الشمال', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
@@ -2701,11 +2701,19 @@ class AppController {
       { key: 'wifi', label: 'شبكات الواي فاي', sub: 'كروت واشتراكات شبكات الإنترنت المحلية', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
       { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
       { key: 'water', label: 'فواتير المياه', sub: 'سداد فواتير المؤسسة العامة للمياه', image: 'assets/images/maa.jpg', category: 'utilities', unit: 'ريال' },
-
-      // الألعاب والترفيه
-      { key: 'pubg', label: 'ببجي موبايل (PUBG)', sub: 'شحن شدات UC ببجي العالمية', image: 'assets/images/bbgi.jpg', category: 'games', unit: '%' },
-      { key: 'freefire', label: 'فري فاير (Free Fire)', sub: 'شحن جواهر Diamonds فري فاير', image: 'assets/images/fri farr.jpg', category: 'games', unit: '%' },
     ];
+    const games = this.appConfigData?.telecom_catalog?.games?.games;
+    const gameServices = Array.isArray(games)
+      ? games.map(game => ({
+          key: String(game.id || game.type || '').trim(),
+          label: String(game.name || game.title || game.type || 'لعبة'),
+          sub: `شحن ${String(game.name || game.title || 'اللعبة')}`,
+          image: String(game.imageUrl || 'assets/images/bbgi.jpg'),
+          category: 'games',
+          unit: '%'
+        })).filter(game => game.key)
+      : [];
+    return [...services, ...gameServices];
   }
 
   async renderRatesAndUpdateView(forceRefresh = false) {
@@ -4445,7 +4453,7 @@ class AppController {
   }
 
   getControlledServicesMeta() {
-    return [
+    const services = [
       { key: 'yemen_mobile', label: 'يمن موبايل', group: 'الاتصالات', logo: 'assets/images/mobel.png', color: '#dc2626' },
       { key: 'you', label: 'يو (YOU)', group: 'الاتصالات', logo: 'assets/images/you.png', color: '#ca8a04' },
       { key: 'sabafon', label: 'سبأفون', group: 'الاتصالات', logo: 'assets/images/spfoon.png', color: '#0284c7' },
@@ -4460,9 +4468,18 @@ class AppController {
       { key: 'transfer', label: 'تحويل لمشترك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_tahwel.png', color: '#16a34a' },
       { key: 'feed_account', label: 'غذي حسابك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_tadia.png', color: '#059669' },
       { key: 'add_network', label: 'أضف شبكتك', group: 'الخدمات المحلية والمالية', logo: 'assets/images/logo.jpg', color: '#9333ea' },
-      { key: 'games_pubg', label: 'ببجي (PUBG)', group: 'الألعاب', logo: 'assets/images/bbgi.jpg', color: '#b45309' },
-      { key: 'games_freefire', label: 'فري فاير (Free Fire)', group: 'الألعاب', logo: 'assets/images/fri farr.jpg', color: '#e11d48' },
     ];
+    const games = this.appConfigData?.telecom_catalog?.games?.games;
+    const gameServices = Array.isArray(games)
+      ? games.map(game => ({
+          key: `games_${String(game.id || game.type || '').trim()}`,
+          label: String(game.name || game.title || game.type || 'لعبة'),
+          group: 'الألعاب',
+          logo: String(game.imageUrl || 'assets/images/bbgi.jpg'),
+          color: '#7c3aed'
+        })).filter(game => game.key !== 'games_')
+      : [];
+    return [...services, ...gameServices];
   }
 
   async renderServiceControlView() {
@@ -5113,6 +5130,15 @@ class AppController {
     const games = Array.isArray(this._telecomCatalog.games.games)
       ? [...this._telecomCatalog.games.games]
       : [];
+    const duplicateTypeIndex = games.findIndex(
+      (item, index) =>
+        index !== this._editGameIndex &&
+        String(item?.type || '').trim() === type
+    );
+    if (duplicateTypeIndex >= 0) {
+      window.showToast('كود الخدمة مستخدم في لعبة أخرى', 'warning');
+      return;
+    }
     const existing = this._editGameIndex >= 0 ? games[this._editGameIndex] : null;
     const game = {
       ...(existing || {}),
@@ -5199,6 +5225,15 @@ class AppController {
     const game = Array.isArray(games) ? games[this._editGameCategoryGameIndex] : null;
     if (!game) return;
     const categories = Array.isArray(game.categories) ? [...game.categories] : [];
+    const duplicateCategory = categories.some(
+      (item, index) =>
+        index !== this._editGameCategoryIndex &&
+        String(item?.uniqcode || '').trim() === uniqcode
+    );
+    if (duplicateCategory) {
+      window.showToast('كود uniqcode مستخدم في فئة أخرى لهذه اللعبة', 'warning');
+      return;
+    }
     const category = {
       ...(this._editGameCategoryIndex >= 0 ? categories[this._editGameCategoryIndex] : {}),
       id: this._editGameCategoryIndex >= 0

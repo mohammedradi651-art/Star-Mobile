@@ -27,7 +27,7 @@ function decodeFirestoreFields(fields) {
   );
 }
 
-async function validateGameAgainstCatalog(body, idToken) {
+async function validateGameAgainstCatalog(body, idToken, uid) {
   const { baseUrl } = getFirebaseConfig();
   const response = await fetch(`${baseUrl}/Lineage/app_config`, {
     headers: { Authorization: `Bearer ${idToken}` },
@@ -72,6 +72,35 @@ async function validateGameAgainstCatalog(body, idToken) {
   );
   if (missingField) {
     return { error: `يرجى إدخال ${missingField.label || 'بيانات اللاعب'}.` };
+  }
+
+  const transid = String(body.transid || '').trim();
+  const historyResponse = await fetch(
+    `${baseUrl}/users/${encodeURIComponent(uid)}/transactions/history`,
+    { headers: { Authorization: `Bearer ${idToken}` } }
+  );
+  if (!historyResponse.ok) {
+    throw new Error('تعذر التحقق من عملية خصم الرصيد.');
+  }
+  const historyDocument = await historyResponse.json();
+  const history = decodeFirestoreFields(historyDocument.fields || {});
+  const transaction = Array.isArray(history.list)
+    ? history.list.find((item) => String(item?.id || '') === transid)
+    : null;
+  const minimumAmount = Number(category.price);
+  if (
+    !transaction ||
+    transaction.s !== 'pending' ||
+    transaction.t !== `شحن ألعاب - ${game.name}` ||
+    transaction.gameType !== type ||
+    transaction.uniqcode !== uniqcode ||
+    transaction.net !== game.name ||
+    transaction.cat !== category.name ||
+    !Number.isFinite(minimumAmount) ||
+    minimumAmount <= 0 ||
+    Number(transaction.a) < minimumAmount
+  ) {
+    return { error: 'لم يتم التحقق من خصم الرصيد أو بيانات عملية الشحن.' };
   }
   return { game, category };
 }
@@ -216,7 +245,11 @@ export default async function handler(req, res) {
       const idToken = String(req.headers?.authorization || '')
         .replace(/^Bearer\s+/i, '')
         .trim();
-      const validation = await validateGameAgainstCatalog(upstreamBody, idToken);
+      const validation = await validateGameAgainstCatalog(
+        upstreamBody,
+        idToken,
+        user.uid
+      );
       if (validation.error) {
         return res.status(400).json({
           success: false,
