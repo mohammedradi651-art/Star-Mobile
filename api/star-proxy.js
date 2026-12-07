@@ -245,11 +245,20 @@ export default async function handler(req, res) {
       const idToken = String(req.headers?.authorization || '')
         .replace(/^Bearer\s+/i, '')
         .trim();
-      const validation = await validateGameAgainstCatalog(
-        upstreamBody,
-        idToken,
-        user.uid
-      );
+      let validation;
+      try {
+        validation = await validateGameAgainstCatalog(
+          upstreamBody,
+          idToken,
+          user.uid
+        );
+      } catch (error) {
+        return res.status(503).json({
+          success: false,
+          providerCalled: false,
+          message: error.message || 'تعذر التحقق من طلب الشحن.',
+        });
+      }
       if (validation.error) {
         return res.status(400).json({
           success: false,

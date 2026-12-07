@@ -2800,7 +2800,7 @@ class AppController {
           <div style="display:flex; align-items:center; gap:12px; width:100%; max-width:420px;">
             <div class="input-with-icon" style="flex:1;">
               <i class="fa-solid fa-magnifying-glass icon-prefix"></i>
-              <input type="text" id="serviceSearchInput" class="form-control" placeholder="ابحث عن خدمة (يمن موبايل، يو، عدن نت، ببجي)..." oninput="app.filterRatesCards(this.value)" style="padding-right:34px;" />
+              <input type="text" id="serviceSearchInput" class="form-control" placeholder="ابحث عن خدمة (يمن موبايل، يو، عدن نت، الألعاب)..." oninput="app.filterRatesCards(this.value)" style="padding-right:34px;" />
             </div>
           </div>
         </div>
@@ -5032,7 +5032,7 @@ class AppController {
             </div>
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">كود الخدمة لدى المزود (type)</label>
-              <input type="text" id="gameCatalogType" placeholder="مثال: pubg" dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
+              <input type="text" id="gameCatalogType" placeholder="كود الخدمة كما أعطاه مزود الخدمة" dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
             </div>
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">رابط صورة اللعبة</label>
