@@ -1,5 +1,80 @@
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
-import { handleYrbsoTelecom } from './_yrbso.js';
+import { getFirebaseConfig } from './_env.js';
+import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
+
+function decodeFirestoreValue(value) {
+  if (!value || typeof value !== 'object') return value;
+  if ('stringValue' in value) return value.stringValue;
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return Number(value.doubleValue);
+  if ('booleanValue' in value) return value.booleanValue;
+  if ('nullValue' in value) return null;
+  if ('arrayValue' in value) {
+    return (value.arrayValue.values || []).map(decodeFirestoreValue);
+  }
+  if ('mapValue' in value) {
+    return decodeFirestoreFields(value.mapValue.fields || {});
+  }
+  return value;
+}
+
+function decodeFirestoreFields(fields) {
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => [
+      key,
+      decodeFirestoreValue(value),
+    ])
+  );
+}
+
+async function validateGameAgainstCatalog(body, idToken) {
+  const { baseUrl } = getFirebaseConfig();
+  const response = await fetch(`${baseUrl}/Lineage/app_config`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!response.ok) {
+    throw new Error('تعذر التحقق من كتالوج الألعاب في قاعدة البيانات.');
+  }
+  const document = await response.json();
+  const config = decodeFirestoreFields(document.fields || {});
+  const games = config.telecom_catalog?.games?.games;
+  if (!Array.isArray(games)) {
+    return { error: 'كتالوج الألعاب غير مهيأ في لوحة التحكم.' };
+  }
+
+  const type = String(body.type || '').trim();
+  const uniqcode = String(body.uniqcode || '').trim();
+  const game = games.find(
+    (item) => item?.type === type && item?.enabled !== false
+  );
+  const category = game?.categories?.find(
+    (item) => item?.uniqcode === uniqcode && item?.enabled !== false
+  );
+  if (!game || !category) {
+    return { error: 'اللعبة أو فئة الشحن غير موجودة أو متوقفة.' };
+  }
+
+  const inputFields =
+    body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields)
+      ? body.fields
+      : {};
+  const configuredFields = Array.isArray(game.fields) ? game.fields : [];
+  const allowedKeys = new Set(
+    configuredFields.map((field) => String(field?.key || '')).filter(Boolean)
+  );
+  if (Object.keys(inputFields).some((key) => !allowedKeys.has(key))) {
+    return { error: 'تتضمن بيانات اللاعب حقولاً غير معرفة لهذه اللعبة.' };
+  }
+  const missingField = configuredFields.find(
+    (field) =>
+      field?.required !== false &&
+      !String(inputFields[field.key] || '').trim()
+  );
+  if (missingField) {
+    return { error: `يرجى إدخال ${missingField.label || 'بيانات اللاعب'}.` };
+  }
+  return { game, category };
+}
 
 const WATER_CITY_MAP = {
   '1': 'HD41',
@@ -130,6 +205,27 @@ export default async function handler(req, res) {
     const target = String(reqBody.target || 'external').trim();
     const path = String(reqBody.path || '').trim();
     const upstreamBody = reqBody.body || {};
+
+    if (path === '/api/external/v1/games') {
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          message: 'يجب تسجيل الدخول قبل طلب شحن لعبة.',
+        });
+      }
+      const idToken = String(req.headers?.authorization || '')
+        .replace(/^Bearer\s+/i, '')
+        .trim();
+      const validation = await validateGameAgainstCatalog(upstreamBody, idToken);
+      if (validation.error) {
+        return res.status(400).json({
+          success: false,
+          message: validation.error,
+        });
+      }
+      const result = await handleYrbsoGame(upstreamBody);
+      return res.status(result.httpStatus).json(result.data);
+    }
 
     if (target === 'telecom') {
       const result = await handleYrbsoTelecom(upstreamBody);

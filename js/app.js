@@ -4715,6 +4715,16 @@ class AppController {
           { key: 'categories', label: 'باقات الإنترنت', type: 'categories' },
           { key: 'fawry', label: 'فئات الرصيد', type: 'flat' }
         ]
+      },
+      {
+        key: 'games',
+        name: 'الألعاب',
+        color: '#7c3aed',
+        logo: 'assets/images/bbgi.jpg',
+        icon: 'fa-gamepad',
+        sections: [
+          { key: 'games', label: 'الألعاب والفئات', type: 'games' }
+        ]
       }
     ];
   }
@@ -4786,7 +4796,68 @@ class AppController {
     }).join('');
 
     let bodyHtml = '';
-    if (sec.type === 'categories') {
+    if (sec.type === 'games') {
+      const games = Array.isArray(compData[sec.key]) ? compData[sec.key] : [];
+      bodyHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:13.5px; font-weight:800; color:var(--text-main);">الألعاب (${games.length})</div>
+          <button class="btn-primary" onclick="app.openGameCatalogModal(-1)" style="padding:8px 15px; font-size:12.5px;">
+            <i class="fa-solid fa-plus"></i> إضافة لعبة
+          </button>
+        </div>
+        ${games.length === 0 ? `
+          <div style="padding:28px; text-align:center; background:var(--bg-subtle); border-radius:12px; color:var(--text-muted); font-size:13px;">
+            لا توجد ألعاب في الكتالوج. أضف لعبة وحدد حقول اللاعب وفئات الشحن وأسعارها وأكواد المزود.
+          </div>
+        ` : games.map((game, gameIndex) => {
+          const fields = Array.isArray(game.fields) ? game.fields : [];
+          const categories = Array.isArray(game.categories) ? game.categories : [];
+          const gameImage = String(game.imageUrl || '').trim();
+          return `
+            <div style="border:1px solid var(--border-light); border-radius:14px; margin-bottom:14px; overflow:hidden; background:var(--bg-card);">
+              <div style="padding:12px 16px; background:var(--bg-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; border-bottom:1px solid var(--border-light);">
+                <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                  ${gameImage ? `<img src="${this.escapeHtml(gameImage)}" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:10px;background:#fff;" onerror="this.style.display='none'">` : `<div style="width:38px;height:38px;border-radius:10px;background:${comp.color}20;color:${comp.color};display:flex;align-items:center;justify-content:center;"><i class="fa-solid fa-gamepad"></i></div>`}
+                  <div>
+                    <div style="font-weight:800; font-size:14px;">${this.escapeHtml(game.name || game.title || 'لعبة')}</div>
+                    <div style="font-size:11px; color:var(--text-muted); direction:ltr; text-align:right;">${this.escapeHtml(game.type || '')} • ${fields.length} حقول • ${categories.length} فئات</div>
+                  </div>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);">
+                    <input type="checkbox" ${game.enabled === false ? '' : 'checked'} onchange="app.setGameCatalogEnabled(${gameIndex}, this.checked)"> مفعلة
+                  </label>
+                  <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openGameCatalogModal(${gameIndex})"><i class="fa-solid fa-pen"></i> تعديل اللعبة</button>
+                  <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deleteGameCatalog(${gameIndex})"><i class="fa-solid fa-trash"></i></button>
+                </div>
+              </div>
+              <div style="padding:12px 16px;">
+                <div style="font-size:12px;font-weight:800;margin-bottom:8px;">فئات الشحن</div>
+                <div class="table-responsive">
+                  <table class="finance-table" style="margin:0;font-size:12px;width:100%;">
+                    <thead><tr><th>الفئة</th><th>السعر</th><th>uniqcode</th><th>إجراء</th></tr></thead>
+                    <tbody>
+                      ${categories.length === 0 ? `<tr><td colspan="4" style="text-align:center;padding:12px;color:var(--text-muted);">لا توجد فئات لهذه اللعبة</td></tr>` : categories.map((category, categoryIndex) => `
+                        <tr>
+                          <td style="font-weight:700;">${this.escapeHtml(category.name || '')}</td>
+                          <td style="font-weight:800;color:${comp.color};">${Number(category.price || 0).toLocaleString()} ر.ي</td>
+                          <td style="font-family:monospace;direction:ltr;">${this.escapeHtml(category.uniqcode || '—')}</td>
+                          <td style="white-space:nowrap;">
+                            <button class="btn-bank-action" style="color:#0284c7;" onclick="app.openGameCategoryModal(${gameIndex}, ${categoryIndex})"><i class="fa-solid fa-pen"></i></button>
+                            <button class="btn-bank-action" style="color:#dc2626;" onclick="app.deleteGameCategory(${gameIndex}, ${categoryIndex})"><i class="fa-solid fa-trash"></i></button>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+                <button class="btn-bank-action" style="color:${comp.color};margin-top:8px;" onclick="app.openGameCategoryModal(${gameIndex}, -1)"><i class="fa-solid fa-plus"></i> إضافة فئة</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+    } else if (sec.type === 'categories') {
       const cats = Array.isArray(compData[sec.key]) ? compData[sec.key] : [];
       bodyHtml = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
@@ -4920,6 +4991,242 @@ class AppController {
         ${bodyHtml}
       </div>
     `;
+  }
+
+  openGameCatalogModal(gameIndex) {
+    const games = this._telecomCatalog?.games?.games;
+    const game = Array.isArray(games) && gameIndex >= 0 ? games[gameIndex] : null;
+    this._editGameIndex = gameIndex;
+    let overlay = document.getElementById('gameCatalogModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'gameCatalogModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:620px;width:95%;">
+          <div class="modal-header">
+            <h3 id="gameCatalogModalTitle"><i class="fa-solid fa-gamepad"></i> إدارة لعبة</h3>
+            <button class="modal-close" onclick="app.closeModal('gameCatalogModal')">&times;</button>
+          </div>
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;max-height:75vh;overflow:auto;">
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">اسم اللعبة</label>
+              <input type="text" id="gameCatalogName" placeholder="مثال: PUBG Mobile" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
+            </div>
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">كود الخدمة لدى المزود (type)</label>
+              <input type="text" id="gameCatalogType" placeholder="مثال: pubg" dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
+            </div>
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">رابط صورة اللعبة</label>
+              <input type="text" id="gameCatalogImage" placeholder="https://..." dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;">
+                <label style="font-size:12.5px;font-weight:700;">حقول حساب اللاعب</label>
+                <button class="btn-bank-action" style="color:#7c3aed;" onclick="app.addGameCatalogFieldRow()"><i class="fa-solid fa-plus"></i> إضافة حقل</button>
+              </div>
+              <div id="gameCatalogFields" style="display:flex;flex-direction:column;gap:8px;"></div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">هذه الحقول تُطلب من المستخدم وتُرسل للمزود بمفاتيحها المحددة.</div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button class="btn-bank-action" onclick="app.closeModal('gameCatalogModal')">إلغاء</button>
+              <button class="btn-primary" onclick="app.submitGameCatalogModal()" style="padding:9px 20px;">حفظ اللعبة</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+
+    document.getElementById('gameCatalogModalTitle').innerHTML = `<i class="fa-solid fa-gamepad"></i> ${game ? 'تعديل اللعبة' : 'إضافة لعبة'}`;
+    document.getElementById('gameCatalogName').value = game?.name || game?.title || '';
+    document.getElementById('gameCatalogType').value = game?.type || '';
+    document.getElementById('gameCatalogImage').value = game?.imageUrl || '';
+    const fields = document.getElementById('gameCatalogFields');
+    fields.innerHTML = '';
+    const gameFields = Array.isArray(game?.fields) && game.fields.length
+      ? game.fields
+      : [{ key: 'playerid', label: 'رقم اللاعب', required: true }];
+    gameFields.forEach(field => this.addGameCatalogFieldRow(field));
+    overlay.classList.add('active');
+  }
+
+  addGameCatalogFieldRow(field = {}) {
+    const container = document.getElementById('gameCatalogFields');
+    if (!container) return;
+    const labels = {
+      playerid: 'معرّف اللاعب',
+      playername: 'اسم اللاعب',
+      zoneid: 'رقم المنطقة',
+      email: 'البريد الإلكتروني',
+      mobile: 'رقم الهاتف'
+    };
+    const keys = Object.keys(labels);
+    const row = document.createElement('div');
+    row.setAttribute('data-game-field-row', 'true');
+    row.style.cssText = 'display:grid;grid-template-columns:1fr 1.4fr auto auto;gap:7px;align-items:center;';
+    row.innerHTML = `
+      <select data-game-field-key style="min-width:0;padding:9px 8px;border:1px solid var(--border-light);border-radius:9px;">
+        ${keys.map(key => `<option value="${key}" ${field.key === key ? 'selected' : ''}>${labels[key]}</option>`).join('')}
+      </select>
+      <input data-game-field-label type="text" value="${this.escapeHtml(field.label || labels[field.key] || '')}" placeholder="الاسم الظاهر للمستخدم" style="min-width:0;padding:9px 8px;border:1px solid var(--border-light);border-radius:9px;">
+      <label style="display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;"><input data-game-field-required type="checkbox" ${field.required === false ? '' : 'checked'}> مطلوب</label>
+      <button type="button" class="btn-bank-action" style="color:#dc2626;" onclick="this.closest('[data-game-field-row]').remove()"><i class="fa-solid fa-trash"></i></button>
+    `;
+    container.appendChild(row);
+  }
+
+  submitGameCatalogModal() {
+    const name = (document.getElementById('gameCatalogName')?.value || '').trim();
+    const type = (document.getElementById('gameCatalogType')?.value || '').trim();
+    const imageUrl = (document.getElementById('gameCatalogImage')?.value || '').trim();
+    const fieldRows = [...(document.querySelectorAll('#gameCatalogFields [data-game-field-row]') || [])];
+    const fields = fieldRows.map(row => ({
+      key: row.querySelector('[data-game-field-key]')?.value || '',
+      label: (row.querySelector('[data-game-field-label]')?.value || '').trim(),
+      required: Boolean(row.querySelector('[data-game-field-required]')?.checked)
+    }));
+    if (!name || !type) {
+      window.showToast('يرجى إدخال اسم اللعبة وكود الخدمة', 'warning');
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(type)) {
+      window.showToast('كود الخدمة يجب أن يحتوي على أحرف أو أرقام أو - أو _ فقط', 'warning');
+      return;
+    }
+    if (imageUrl && !/^https?:\/\//i.test(imageUrl) && !imageUrl.startsWith('assets/')) {
+      window.showToast('أدخل رابط صورة يبدأ بـ http(s) أو مساراً محلياً داخل assets/', 'warning');
+      return;
+    }
+    if (!fields.length || fields.some(field => !field.key || !field.label)) {
+      window.showToast('أضف حقل لاعب واحداً على الأقل وأدخل اسمه الظاهر', 'warning');
+      return;
+    }
+    if (new Set(fields.map(field => field.key)).size !== fields.length) {
+      window.showToast('لا يمكن إضافة مفتاح الحقل نفسه أكثر من مرة', 'warning');
+      return;
+    }
+
+    this._telecomCatalog = this._telecomCatalog || {};
+    this._telecomCatalog.games = this._telecomCatalog.games || {};
+    const games = Array.isArray(this._telecomCatalog.games.games)
+      ? [...this._telecomCatalog.games.games]
+      : [];
+    const existing = this._editGameIndex >= 0 ? games[this._editGameIndex] : null;
+    const game = {
+      ...(existing || {}),
+      id: existing?.id || `game_${Date.now()}`,
+      name,
+      type,
+      imageUrl,
+      enabled: existing?.enabled !== false,
+      fields,
+      categories: Array.isArray(existing?.categories) ? existing.categories : []
+    };
+    if (this._editGameIndex >= 0 && existing) games[this._editGameIndex] = game;
+    else games.push(game);
+    this._telecomCatalog.games.games = games;
+    this.closeModal('gameCatalogModal');
+    this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
+  }
+
+  setGameCatalogEnabled(gameIndex, enabled) {
+    const games = this._telecomCatalog?.games?.games;
+    if (!Array.isArray(games) || !games[gameIndex]) return;
+    games[gameIndex].enabled = Boolean(enabled);
+    this.savePackagesCatalog(true);
+  }
+
+  deleteGameCatalog(gameIndex) {
+    const games = this._telecomCatalog?.games?.games;
+    if (!Array.isArray(games) || !games[gameIndex]) return;
+    if (!window.confirm(`هل تريد حذف لعبة "${games[gameIndex].name || games[gameIndex].type}" وفئاتها؟`)) return;
+    games.splice(gameIndex, 1);
+    this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
+  }
+
+  openGameCategoryModal(gameIndex, categoryIndex) {
+    const games = this._telecomCatalog?.games?.games;
+    const game = Array.isArray(games) ? games[gameIndex] : null;
+    if (!game) return;
+    const categories = Array.isArray(game.categories) ? game.categories : [];
+    const category = categoryIndex >= 0 ? categories[categoryIndex] : null;
+    this._editGameCategoryGameIndex = gameIndex;
+    this._editGameCategoryIndex = categoryIndex;
+    let overlay = document.getElementById('gameCategoryModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'gameCategoryModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:460px;width:95%;">
+          <div class="modal-header">
+            <h3 id="gameCategoryModalTitle"><i class="fa-solid fa-layer-group"></i> فئة الشحن</h3>
+            <button class="modal-close" onclick="app.closeModal('gameCategoryModal')">&times;</button>
+          </div>
+          <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+            <div><label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">اسم الفئة</label><input id="gameCategoryName" type="text" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;"></div>
+            <div><label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">السعر (ر.ي)</label><input id="gameCategoryPrice" type="number" min="1" step="1" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;"></div>
+            <div><label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">كود الفئة لدى المزود (uniqcode)</label><input id="gameCategoryUniqcode" type="text" dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;"></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+              <button class="btn-bank-action" onclick="app.closeModal('gameCategoryModal')">إلغاء</button>
+              <button class="btn-primary" onclick="app.submitGameCategoryModal()" style="padding:9px 20px;">حفظ الفئة</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+    document.getElementById('gameCategoryModalTitle').innerHTML = `<i class="fa-solid fa-layer-group"></i> ${category ? 'تعديل فئة' : 'إضافة فئة'} — ${this.escapeHtml(game.name || '')}`;
+    document.getElementById('gameCategoryName').value = category?.name || '';
+    document.getElementById('gameCategoryPrice').value = category?.price ?? '';
+    document.getElementById('gameCategoryUniqcode').value = category?.uniqcode || '';
+    overlay.classList.add('active');
+  }
+
+  submitGameCategoryModal() {
+    const name = (document.getElementById('gameCategoryName')?.value || '').trim();
+    const price = Number(document.getElementById('gameCategoryPrice')?.value);
+    const uniqcode = (document.getElementById('gameCategoryUniqcode')?.value || '').trim();
+    if (!name || !uniqcode || !Number.isFinite(price) || price <= 0) {
+      window.showToast('أدخل اسم الفئة وسعراً صحيحاً وكود uniqcode', 'warning');
+      return;
+    }
+    const games = this._telecomCatalog?.games?.games;
+    const game = Array.isArray(games) ? games[this._editGameCategoryGameIndex] : null;
+    if (!game) return;
+    const categories = Array.isArray(game.categories) ? [...game.categories] : [];
+    const category = {
+      ...(this._editGameCategoryIndex >= 0 ? categories[this._editGameCategoryIndex] : {}),
+      id: this._editGameCategoryIndex >= 0
+        ? categories[this._editGameCategoryIndex]?.id || `category_${Date.now()}`
+        : `category_${Date.now()}`,
+      name,
+      price,
+      uniqcode,
+      enabled: true
+    };
+    if (this._editGameCategoryIndex >= 0 && categories[this._editGameCategoryIndex]) {
+      categories[this._editGameCategoryIndex] = category;
+    } else {
+      categories.push(category);
+    }
+    game.categories = categories;
+    this.closeModal('gameCategoryModal');
+    this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
+  }
+
+  deleteGameCategory(gameIndex, categoryIndex) {
+    const games = this._telecomCatalog?.games?.games;
+    const game = Array.isArray(games) ? games[gameIndex] : null;
+    if (!game || !Array.isArray(game.categories) || !game.categories[categoryIndex]) return;
+    game.categories.splice(categoryIndex, 1);
+    this.drawPackagesCatalogUI();
+    this.savePackagesCatalog(true);
   }
 
   selectPkgCompany(key) {

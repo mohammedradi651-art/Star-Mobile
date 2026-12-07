@@ -423,3 +423,67 @@ export async function handleYrbsoTelecom(body = {}) {
 
   throw new Error(`Unsupported telecom service/action: ${service}/${action}`);
 }
+
+export async function handleYrbsoGame(body = {}) {
+  const type = String(body.type || '').trim();
+  const uniqcode = String(body.uniqcode || '').trim();
+  const transid = String(body.transid || '').trim();
+  const rawFields = body.fields;
+  if (!/^[a-zA-Z0-9_-]+$/.test(type) || !uniqcode || uniqcode.length > 128) {
+    throw new Error('كود اللعبة أو الفئة غير صالح.');
+  }
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(transid)) {
+    throw new Error('رقم العملية غير صالح.');
+  }
+  if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) {
+    throw new Error('بيانات اللاعب مطلوبة.');
+  }
+
+  const supportedFields = new Set([
+    'playerid',
+    'playername',
+    'zoneid',
+    'email',
+    'mobile',
+  ]);
+  const fields = {};
+  for (const [key, rawValue] of Object.entries(rawFields)) {
+    if (!supportedFields.has(key)) {
+      throw new Error(`حقل اللاعب غير مدعوم: ${key}`);
+    }
+    const value = String(rawValue || '').trim();
+    if (!value) continue;
+    if (value.length > 200) {
+      throw new Error(`قيمة الحقل ${key} طويلة جداً.`);
+    }
+    fields[key] = value;
+  }
+  if (Object.keys(fields).length === 0) {
+    throw new Error('أدخل بيانات حساب اللاعب أولاً.');
+  }
+
+  const cfg = getYrbsoConfig();
+  const mobile = fields.mobile || cfg.username;
+  const { httpStatus, data } = await yrbsoRequest(
+    '/gameswcards',
+    {
+      transid,
+      mobile,
+      type,
+      uniqcode,
+      ...fields,
+    },
+    cfg
+  );
+  const resultCode = String(data?.resultCode ?? '').trim();
+  return {
+    httpStatus,
+    data: {
+      ...data,
+      success: resultCode === '0',
+      resultCode,
+      resultDesc: String(data?.resultDesc ?? data?.message ?? ''),
+      transid: data?.transid || transid,
+    },
+  };
+}

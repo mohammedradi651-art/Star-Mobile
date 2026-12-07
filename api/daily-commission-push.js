@@ -355,7 +355,9 @@ export default async function handler(req, res) {
           title,
           body,
           type: 'daily_commission',
-          createdAt: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
+          createdAt: new Date(Date.now() + 3 * 3600 * 1000)
+            .toISOString()
+            .replace('Z', '+03:00'),
           isRead: false
         };
         const updatedNotifs = [newNotif, ...existingNotifs].slice(0, 35);
