@@ -1101,12 +1101,21 @@ class AppController {
     }
     try {
       await window.firebaseService.approveOrAddCustomerDevice(uid, { deviceId, status: 'approved' });
-      if (window.showToast) window.showToast('تم التأكيد وإضافة الجهاز بنجاح', 'success');
-      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: `تم تأكيد الجهاز (${deviceId}) بنجاح` });
     } catch (e) {
       const errMsg = e.message || 'فشل تأكيد الجهاز';
       if (window.showToast) window.showToast(errMsg, 'error');
       await this.openCustomerDevicesModal(uid, customerName, { ok: false, text: errMsg });
+      return;
+    }
+
+    if (window.showToast) window.showToast('تم التأكيد وإضافة الجهاز بنجاح', 'success');
+    try {
+      await this.openCustomerDevicesModal(uid, customerName, { ok: true, text: `تم تأكيد الجهاز (${deviceId}) بنجاح` });
+    } catch (e) {
+      console.error('Device saved but customer devices modal refresh failed:', e);
+      if (window.showToast) {
+        window.showToast('تم حفظ الجهاز، لكن تعذر تحديث قائمة الأجهزة. أغلق النافذة وافتحها مجدداً.', 'warning');
+      }
     }
   }
 
