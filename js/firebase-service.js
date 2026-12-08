@@ -1,8 +1,3 @@
-/**
- * firebase-service.js - خدمة استيراد ومزامنة أرصدة العملاء والعمليات الحقيقية من Firebase Firestore
- * تطبيق وفاق للسداد الإلكتروني
- */
-
 class FirebaseService {
   constructor(engine) {
     this.engine = engine;
@@ -99,13 +94,10 @@ class FirebaseService {
     return d.toLocaleString('ar-YE', Object.assign({ timeZone: 'Asia/Aden' }, options || {}));
   }
 
-  /**
-   * جلب بيانات العملاء الحقيقيين من كولكشن users مع كاش محلي لمدة 5 دقائق لتقليل قراءات فايربيس
-   */
   async fetchCustomers(forceRefresh = false) {
     const CACHE_KEY = 'alqahoum_cached_customers_v2';
     const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v2';
-    const CACHE_TTL_MS = 5 * 60 * 1000; // 5 دقائق كاش لتفادي تكرار القراءات
+    const CACHE_TTL_MS = 5 * 60 * 1000;
 
     if (!forceRefresh) {
       try {
@@ -230,10 +222,6 @@ class FirebaseService {
     return null;
   }
 
-  /**
-   * إضافة عملية جديدة إلى مستند العمليات الموحد users/{uid}/transactions/history
-   * مع تخزينها بالصيغة المضغوطة لتوفير الحجم والسرعة الفائقة
-   */
   async appendTransactionToHistory(uid, newRecord) {
     try {
       const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
@@ -245,7 +233,6 @@ class FirebaseService {
         list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
       }
 
-      // تحويل الحركة الجديدة للصيغة المضغوطة الخفيفة
       const existingIds = list.map(item => item?.id || item?.transactionId).filter(Boolean);
       const docId = String(newRecord.trxId || newRecord.id || newRecord.transactionId || this._generateRandomOpId(existingIds));
       const typeName = this._normalizeOpTypeName(newRecord.typeName || newRecord.transactionType || 'عملية');
@@ -271,7 +258,6 @@ class FirebaseService {
       if (newRecord.notes) compactEntry.note = newRecord.notes;
       if (newRecord.receiptNumber && newRecord.receiptNumber !== docId) compactEntry.rcpt = newRecord.receiptNumber;
 
-      // إدراج الحركة الجديدة في أول المصفوفة (الأحدث)
       list.unshift(compactEntry);
       if (list.length > 2000) {
         list = list.slice(0, 2000);
@@ -362,10 +348,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * جلب حركات وعمليات عميل محدد مباشرة من فايربيس بدون أي كاش نهائياً
-   * يعتمد أساساً على المستند الموحد users/{uid}/transactions/history (قراءة واحدة فقط لـ 2000 عملية)
-   */
   async fetchCustomerTransactionsDirect(customerId, accountNumber = null) {
     try {
       const state = this.engine.getState();
@@ -375,7 +357,6 @@ class FirebaseService {
       const uid = customer?.uid || customer?.id || customerId;
       const accNum = accountNumber || customer?.accountNumber || '';
 
-      // 1. جلب بيانات العميل الحية من users/{uid} للتأكد من رصيده المباشر
       let liveCustomer = customer ? { ...customer } : { id: uid, uid: uid, name: 'عميل', balance: 0 };
       try {
         const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
@@ -396,7 +377,6 @@ class FirebaseService {
       const transactions = [];
       const seenIds = new Set();
 
-      // 2. القراءة السريعة والموفرة من المستند الموحد users/{uid}/transactions/history
       try {
         const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
         const hRes = await this._authFetch(historyUrl);
@@ -417,7 +397,6 @@ class FirebaseService {
         console.warn('Error reading history document, falling back:', hErr);
       }
 
-      // 3. جلب أي حركات فردية إضافية مسجلة في users/{uid}/transactions لضمان جلب كل العمليات بدون نقص
       try {
         let pageToken = '';
         let pageCount = 0;
@@ -490,7 +469,6 @@ class FirebaseService {
         console.warn('Error fetching fallback transactions:', e);
       }
 
-      // ترتيب الحركات من الأحدث للأقدم مباشرة من فايرستور بدون أي دمج من الكاش المحلي
       transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
 
       return {
@@ -519,9 +497,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * جلب جميع عمليات المستخدمين الحقيقية عبر استعلام collectionGroup('transactions')
-   */
   async fetchTransactions(customers = []) {
     try {
       const url = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
@@ -567,7 +542,6 @@ class FirebaseService {
         const accNum = f.accountNumber?.stringValue || f.clientNumber?.stringValue || '';
         const cust = userMap[uid] || userMap[accNum];
 
-        // مستند history هو حاوية العمليات وليس عملية بحد ذاتها: نستخرج العمليات من داخله
         if (docId === 'history') {
           const rawItems = f.list?.arrayValue?.values || [];
           rawItems.forEach(itemVal => {
@@ -648,7 +622,6 @@ class FirebaseService {
         });
       });
 
-      // ترتيب العمليات من الأحدث للأقدم
       transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
       return transactions;
     } catch (e) {
@@ -657,9 +630,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * جلب آخر العمليات المالية مباشرة من فايرستور بدون أي اعتماد على الكاش المحلي
-   */
   async fetchLiveRecentTransactions(limit = 10) {
     const state = this.engine.getState();
     let customers = state.customers || [];
@@ -670,10 +640,6 @@ class FirebaseService {
     return (transactions || []).slice(0, limit);
   }
 
-  /**
-  /**
-   * تحويل كائن البنك إلى صيغة فيربيس ريست API
-   */
   _bankToFirestoreValue(b) {
     return {
       mapValue: {
@@ -692,9 +658,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * تحويل صيغة فيربيس إلى كائن بنك جافاسكريبت
-   */
   _firestoreValueToBank(item) {
     const f = item.mapValue?.fields || {};
     return {
@@ -710,9 +673,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * حفظ مصفوفة جميع البنوك في مستند موحد واحد banks/all_banks في فايربيس
-   */
   async _saveAllBanksToFirestore(banks) {
     try {
       const url = `${this.baseUrl}/banks/all_banks?key=${this.apiKey}`;
@@ -741,12 +701,9 @@ class FirebaseService {
     }
   }
 
-  /**
-   * جلب بيانات الحسابات البنكية من المستند الموحد banks/all_banks في فايربيس
-   */
   async fetchBankAccounts() {
     try {
-      // 1. محاولة جلب المستند الموحد banks/all_banks
+
       const singleDocUrl = `${this.baseUrl}/banks/all_banks?key=${this.apiKey}`;
       const response = await this._authFetch(singleDocUrl);
       if (response.ok) {
@@ -758,7 +715,6 @@ class FirebaseService {
         }
       }
 
-      // 2. إذا لم يكن المستند الموحد موجوداً، نجلب الوثائق القديمة من كولكشن banks ونقوم بترحيلها لمستند واحد
       const legacyUrl = `${this.baseUrl}/banks?key=${this.apiKey}`;
       const legRes = await this._authFetch(legacyUrl);
       if (legRes.ok) {
@@ -787,7 +743,6 @@ class FirebaseService {
             };
           });
 
-          // حفظها وترحيلها في المستند الموحد فوراً
           await this._saveAllBanksToFirestore(legacyBanks);
           return legacyBanks;
         }
@@ -800,9 +755,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * إضافة حساب بنكي جديد وحفظه مع بقية البنوك داخل المستند الموحد banks/all_banks
-   */
   async addBankAccount({ bankName, accountHolder = '', accountNumber = '', initialBalance = 0, executor = 'المدير العام' }) {
     initialBalance = Number(initialBalance) || 0;
     if (!bankName || !bankName.trim()) {
@@ -812,7 +764,6 @@ class FirebaseService {
     const cleanHolder = (accountHolder || '').trim();
     const cleanAccount = (accountNumber || '').trim();
 
-    // 1. جلب القائمة الحالية من المحرك أو الاسترجاع
     const currentBanks = this.engine.getState().accounts.bankAccounts || [];
     const bankId = `bank-${Date.now().toString().slice(-4)}`;
 
@@ -829,11 +780,9 @@ class FirebaseService {
       createdAt: new Date().toISOString()
     };
 
-    // 2. تحديث المستند الموحد في فايربيس banks/all_banks (كافة البنوك في وثيقة واحدة)
     const updatedList = [...currentBanks, newBank];
     await this._saveAllBanksToFirestore(updatedList);
 
-    // 3. قيد الحساب البنكي في المحرك المحاسبي المحلي
     return this.engine.addBankAccount({
       id: bankId,
       bankName: cleanName,
@@ -844,9 +793,6 @@ class FirebaseService {
     });
   }
 
-  /**
-   * تحديث رصيد البنك في المستند الموحد في فايربيس
-   */
   async updateBankBalance(bankId, newBalance) {
     if (!bankId) return;
     try {
@@ -868,9 +814,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * تعديل بيانات حساب بنكي وحفظها في مستند banks/all_banks
-   */
   async updateBankAccount({ id, bankName, accountHolder, accountNumber }) {
     if (!id) throw new Error('معرف الحساب البنكي مفقود.');
     const state = this.engine.getState();
@@ -896,9 +839,6 @@ class FirebaseService {
     return target;
   }
 
-  /**
-   * حذف حساب بنكي نهائياً من المستند الموحد في فايربيس والمحرك المحاسبي
-   */
   async deleteBankAccount(bankId) {
     if (!bankId) throw new Error('معرف الحساب البنكي مفقود.');
     try {
@@ -911,9 +851,6 @@ class FirebaseService {
     return this.engine.deleteBankAccount(bankId);
   }
 
-  /**
-   * جلب الإعلانات العامة لتطبيق العملاء من app_notifications/broadcast
-   */
   async fetchBroadcastNotifications() {
     try {
       const url = `${this.baseUrl}/app_notifications/broadcast?key=${this.apiKey}`;
@@ -921,7 +858,7 @@ class FirebaseService {
       if (!res.ok) return { current: null, announcements: [] };
       const data = await res.json();
       const f = data.fields || {};
-      
+
       const current = {
         id: f.id?.stringValue || '',
         title: f.title?.stringValue || '',
@@ -969,18 +906,12 @@ class FirebaseService {
     }
   }
 
-  // ==========================================
-  // إعدادات ومفاتيح إرسال الإشعارات السحابية الرسمية FCM V1
-  // ==========================================
   _fcmV1Config = {
     projectId: 'wafaq-40a74'
   };
   _cachedFcmAccessToken = null;
   _cachedFcmTokenExpiry = 0;
 
-  /**
-   * طلب توكن Google OAuth2 من وسيط Vercel الآمن (/api/admin-proxy) باستخدام متغيرات البيئة
-   */
   async getGoogleAccessToken(scope = 'https://www.googleapis.com/auth/firebase.messaging') {
     const now = Math.floor(Date.now() / 1000);
     if (!this._cachedAccessTokens) this._cachedAccessTokens = {};
@@ -1021,9 +952,6 @@ class FirebaseService {
     return this.getGoogleAccessToken('https://www.googleapis.com/auth/firebase.messaging');
   }
 
-  /**
-   * مرسل موحد لإشعارات FCM V1 السحابية (سواء لموضوع عام أو لجهاز عميل محدد)
-   */
   async _dispatchFcmV1Message(target, { title, body, type = 'general', data = {}, collapseKey = '', tag = '' }) {
     const token = await this.getFcmV1AccessToken();
     const sendUrl = `https://fcm.googleapis.com/v1/projects/${this._fcmV1Config.projectId}/messages:send`;
@@ -1089,9 +1017,6 @@ class FirebaseService {
     return res.json().catch(() => ({}));
   }
 
-  /**
-   * إرسال إشعار سحابي رسمي FCM V1 عام لجميع الأجهزة يوقظ الهاتف حتى لو كان التطبيق مغلقاً
-   */
   async sendFcmV1PushNotification({ title, body, type = 'general' }) {
     try {
       const resData = await this._dispatchFcmV1Message(
@@ -1105,9 +1030,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * إرسال إشعار سحابي مباشر FCM V1 لهاتف عميل محدد عبر fcmToken
-   */
   async sendPersonalFcmPush(uid, { title, body, type = 'general', data = {}, fcmToken = '' }) {
     if (!uid) return { skipped: true };
     let targetToken = String(fcmToken || '').trim();
@@ -1139,9 +1061,6 @@ class FirebaseService {
     );
   }
 
-  /**
-   * إرسال إشعار عام لجميع مستخدمي التطبيق وحفظه في app_notifications/broadcast
-   */
   async sendBroadcastNotification({ title, body, type = 'general' }) {
     const cleanTitle = (title || '').trim();
     const cleanBody = (body || '').trim();
@@ -1149,7 +1068,6 @@ class FirebaseService {
       throw new Error('يرجى كتابة عنوان الإشعار ونص الرسالة.');
     }
 
-    // 1. حفظ الإشعار العام أولاً في مصفوفة واحدة داخل المستند المشترك
     const { announcements } = await this.fetchBroadcastNotifications();
     const notifId = `ann_${Date.now()}`;
     const nowUtcIso = new Date().toISOString();
@@ -1209,7 +1127,6 @@ class FirebaseService {
       throw new Error(`فشل إرسال الإشعار لفايربيس (كود ${res.status}): ${errText}`);
     }
 
-    // 2. إرسال الإشعار السحابي بعد نجاح الحفظ، كي لا يكون الإشعار سحابياً فقط
     await this.sendFcmV1PushNotification({
       title: cleanTitle,
       body: cleanBody,
@@ -1221,9 +1138,6 @@ class FirebaseService {
     return newAnnouncement;
   }
 
-  /**
-   * حذف إشعار عام من السجل في فايربيس
-   */
   async deleteBroadcastNotification(notificationId) {
     if (!notificationId) return;
     const { announcements } = await this.fetchBroadcastNotifications();
@@ -1272,9 +1186,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * حذف جميع الإشعارات العامة وتفريغ شاشة إعلانات التطبيق بالكامل
-   */
   async clearAllBroadcastNotifications() {
     const nowIso = new Date().toISOString();
     const payload = {
@@ -1305,11 +1216,8 @@ class FirebaseService {
     }
   }
 
-  /**
-   * المزامنة الشاملة لبيانات العملاء والبنوك (العمليات تُجلب حية ومباشرة لكل عميل دون كاش)
-   */
   async syncAll(forceRefresh = false) {
-    // 1. جلب الملخص المالي الموحد أولاً حتى يتطابق رصيد الكاش المحفوظ في فايربيس
+
     await this.fetchFinanceSummary().catch(() => null);
 
     const customers = await this.fetchCustomers(forceRefresh);
@@ -1319,14 +1227,12 @@ class FirebaseService {
     const state = this.engine.getState();
     state.customers = customers;
 
-    // الاحتفاظ بالعمليات المرتبطة بالعملاء والمزودين فقط (دون سندات البنوك/الكاش الوهمية)
     const existingTransactions = state.transactions || [];
     const internalSystemTrx = existingTransactions.filter(
       t => t.type === 'settlement' || t.type === 'customer_recharge' || t.type === 'provider_deposit'
     );
     state.transactions = [...userTransactions, ...internalSystemTrx];
 
-    // مزامنة الحسابات البنكية من قاعدة البيانات
     state.accounts.bankAccounts = banks;
     const totalCustomerBalance = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
     const totalBanksBalance = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
@@ -1351,9 +1257,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * شحن رصيد عميل وتحديثه مباشرة في قاعدة بيانات فايربيس
-   */
   async depositCustomerBalance({ customerId, amount, notes = '', paymentMethod = 'cash', bankId = null, receiptNumber = '', executor = 'المدير العام' }) {
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
@@ -1371,7 +1274,6 @@ class FirebaseService {
     const uid = customer.uid || customer.id || customerId;
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
 
-    // 1. تحديث الرصيد مباشرة في فايربيس
     const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1387,7 +1289,6 @@ class FirebaseService {
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تحديد مصدر المال وتسجيل العملية في مستند history الموحد
     let sourceName = 'الكاش';
     let matchedBank = null;
     if (paymentMethod === 'bank' && bankId) {
@@ -1425,7 +1326,6 @@ class FirebaseService {
       clientNumber: customer.accountNumber || ''
     }).catch(e => console.warn('Could not append to history:', e));
 
-    // 3. تحديث حالة المحرك المحاسبي المحلي
     customer.balance = newBalance;
     customer.totalDeposits = (Number(customer.totalDeposits) || 0) + numAmount;
     customer.totalOperations = (customer.totalOperations || 0) + 1;
@@ -1468,7 +1368,6 @@ class FirebaseService {
     state.accounts.useRemoteTotalGeneral = false;
     this.engine.saveState(state);
 
-    // 4. تحديث الرصيد في الكاش المحلي فوراً لتفادي جلب البيانات مرة أخرى من فايربيس
     try {
       const cached = localStorage.getItem('alqahoum_cached_customers_v2');
       if (cached) {
@@ -1482,10 +1381,8 @@ class FirebaseService {
       }
     } catch (_) {}
 
-    // 5. تحديث المستند الموحد للملخص المالي في فايربيس
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
 
-    // 5. إرسال إشعار قبول الإيداع لحساب العميل في التطبيق حصرياً + رسالة SMS
     const adminCreditBody = `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
     this.sendPersonalNotification(uid, {
       title: 'إيداع رصيد بواسطة الإدارة',
@@ -1509,9 +1406,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * سحب من رصيد عميل وتحديثه مباشرة في قاعدة بيانات فايربيس
-   */
   async withdrawCustomerBalance({ customerId, amount, reason, destination = 'cash', bankId = null, executor = 'المدير العام' }) {
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
@@ -1533,7 +1427,6 @@ class FirebaseService {
     const uid = customer.uid || customer.id || customerId;
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
 
-    // 1. تحديث الرصيد مباشرة في فايربيس
     const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1549,7 +1442,6 @@ class FirebaseService {
       throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
     }
 
-    // 2. تحديد وجهة السحب وتسجيل العملية في مستند history الموحد
     let destName = 'الكاش';
     let matchedBank = null;
     if (destination === 'bank' && bankId) {
@@ -1586,13 +1478,11 @@ class FirebaseService {
       clientNumber: customer.accountNumber || ''
     }).catch(e => console.warn('Could not append to history:', e));
 
-    // 3. تحديث حالة المحرك المحاسبي المحلي
     customer.balance = newBalance;
     customer.totalOperations = (customer.totalOperations || 0) + 1;
     customer.lastOperationName = 'سحب نقدي';
     customer.lastOperationAt = nowFormatted;
 
-    // زيادة السيولة النقدية أو البنكية بناءً على وجهة السحب
     if (destination === 'cash') {
       state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + numAmount;
     } else if (matchedBank) {
@@ -1600,7 +1490,6 @@ class FirebaseService {
       this.updateBankBalance(matchedBank.id, matchedBank.balance);
     }
 
-    // تسجيل في دفتر العمليات العام
     const newTrx = {
       trxId: trxId,
       id: trxId,
@@ -1630,7 +1519,6 @@ class FirebaseService {
     state.accounts.useRemoteTotalGeneral = false;
     this.engine.saveState(state);
 
-    // 4. تحديث الرصيد في الكاش المحلي فوراً لتفادي جلب البيانات مرة أخرى من فايربيس
     try {
       const cached = localStorage.getItem('alqahoum_cached_customers_v2');
       if (cached) {
@@ -1643,10 +1531,8 @@ class FirebaseService {
       }
     } catch (_) {}
 
-    // 5. تحديث المستند الموحد للملخص المالي في فايربيس
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after withdraw:', e));
 
-    // 6. إرسال إشعار السحب النقدي لحساب العميل في التطبيق حصرياً
     this.sendPersonalNotification(uid, {
       title: 'سحب نقدي من الرصيد',
       body: `تم سحب مبلغ ${numAmount.toLocaleString()} ريال نقداً من رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`,
@@ -1663,9 +1549,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * إرسال إشعار شخصي لحساب عميل محدد في users/{uid}/notifications/{uid} + إشعار سحابي FCM Push لهاتفه
-   */
   async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {}, fcmToken = '' }) {
     if (!uid) return;
     try {
@@ -1718,7 +1601,6 @@ class FirebaseService {
         throw new Error(`فشل حفظ الإشعار الشخصي في المصفوفة (كود ${saveRes.status}): ${errText}`);
       }
 
-      // إرسال الإشعار السحابي FCM V1 لهاتف العميل مباشرة لإيقاظ التطبيق في الخلفية
       await this.sendPersonalFcmPush(uid, {
         title,
         body,
@@ -1731,9 +1613,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * إرسال إشعار رفض طلب الإيداع للعميل مع توضيح سبب الرفض
-   */
   async rejectCustomerDeposit(uid, { amount, reason }) {
     if (!uid) return;
     return this.sendPersonalNotification(uid, {
@@ -1744,13 +1623,9 @@ class FirebaseService {
     });
   }
 
-  /**
-   * حذف مستند فايرستور وجميع مجموعاته الفرعية ومستنداته المتداخلة بشكل كامل
-   */
   async _deleteFirestoreDocumentRecursive(docName, adminToken) {
     const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` };
 
-    // 1. اكتشاف وحذف جميع المجموعات الفرعية داخل المستند (مثل transactions, notifications, deposit_requests, support_chats, user_devices)
     let colPageToken = '';
     do {
       const colBody = colPageToken ? { pageToken: colPageToken } : {};
@@ -1781,7 +1656,6 @@ class FirebaseService {
       colPageToken = colData.nextPageToken || '';
     } while (colPageToken);
 
-    // 2. حذف المستند نفسه
     const delRes = await this._authFetch(`https://firestore.googleapis.com/v1/${docName}`, {
       method: 'DELETE',
       headers: { 'Authorization': `Bearer ${adminToken}` }
@@ -1792,9 +1666,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * مساعد مشترك لاكتشاف كافة معرفات localId في Firebase Auth المرتبطة بعميل (UID أو بريد أو هاتف)
-   */
   async _resolveAuthLocalIds(uid, customer = {}, adminToken) {
     const cleanStr = (v) => String(v || '').trim();
     const toDigits = (v) => (typeof window !== 'undefined' && typeof window.toEnglishDigits === 'function'
@@ -1809,7 +1680,6 @@ class FirebaseService {
 
     const matchedIds = new Set();
 
-    // 1. التحقق بالـ UID مباشرة وبالبريد/الهاتف عبر accounts:lookup
     const candidateEmails = [...new Set([
       rawEmail,
       localPhone ? `${localPhone}@wefaq.com` : '',
@@ -1842,7 +1712,6 @@ class FirebaseService {
       }
     }
 
-    // 2. مسح احتياطي عبر accounts:query إذا لم يُعثر عليه بعد
     if (matchedIds.size === 0) {
       let offset = 0;
       const limit = 500;
@@ -1880,9 +1749,6 @@ class FirebaseService {
     return Array.from(matchedIds);
   }
 
-  /**
-   * حذف حساب المستخدم نهائياً من Firebase Authentication عبر Identity Toolkit Admin API
-   */
   async deleteAuthUser(uid, customer = {}, adminToken) {
     const deletedIds = new Set();
     const deleteByLocalId = async (targetId) => {
@@ -1918,9 +1784,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * التأكد من أن قواعد أمان فايرستور تمنع فوراً أي عملية كتابة/سداد/تحويل للمستخدم الموقوف دون الحاجة لتعديل تطبيق فلاتر
-   */
   async ensureFirestoreSuspensionRules(adminToken) {
     if (this._suspensionRulesVerified) return true;
     const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${adminToken}` };
@@ -2014,9 +1877,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * توقيف أو تفعيل حساب عميل من تنفيذ أي عملية داخل التطبيق (Auth disableUser + حظر فوري في Firestore Rules)
-   */
   async setCustomerSuspension(customerId, suspend = true) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -2028,12 +1888,10 @@ class FirebaseService {
     const isSuspend = Boolean(suspend);
     const adminToken = await this.getGoogleAccessToken('https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase');
 
-    // 1. التأكد من تفعيل قواعد فايرستور التي تمنع الموقوف من أي عملية فوراً
     if (isSuspend) {
       await this.ensureFirestoreSuspensionRules(adminToken);
     }
 
-    // 2. إيقاف أو تفعيل حساب Firebase Authentication (ومنع تجديد الجلسة عند التوقيف)
     const authIds = await this._resolveAuthLocalIds(uid, customer, adminToken);
     let authUpdated = 0;
     const nowEpochSec = String(Math.floor(Date.now() / 1000));
@@ -2052,7 +1910,6 @@ class FirebaseService {
       authUpdated++;
     }
 
-    // 3. تحديث حالة العميل في مستند فايرستور بتوكن Admin (يتجاوز Security Rules لضمان التوقيف والتفعيل)
     const patchUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents/users/${uid}?updateMask.fieldPaths=status&updateMask.fieldPaths=isSuspended&updateMask.fieldPaths=suspendedAt`;
     const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
@@ -2070,7 +1927,6 @@ class FirebaseService {
       throw new Error(errData.error?.message || `فشل تحديث حالة العميل في فايرستور (${patchRes.status})`);
     }
 
-    // 4. تحديث الحالة المحلية والكاش
     customer.status = isSuspend ? 'suspended' : 'active';
     customer.isSuspended = isSuspend;
 
@@ -2106,9 +1962,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * حذف عميل بالكامل: حسابه من Authentication أولاً، ثم مستنده وكافة مجموعاته الفرعية من فايرستور
-   */
   async deleteCustomerCompletely(customerId) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -2119,14 +1972,11 @@ class FirebaseService {
     const uid = customer.uid || customer.id || customerId;
     const adminToken = await this.getGoogleAccessToken('https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore');
 
-    // 1. حذف المستخدم نهائياً من Firebase Authentication أولاً حتى لا ينحذف فايرستور وحده عند فشل Auth
     const authRes = await this.deleteAuthUser(uid, customer, adminToken);
 
-    // 2. حذف مستند العميل الكامل وجميع مجموعاته الفرعية من فايرستور
     const userDocPath = `projects/${this.projectId}/databases/(default)/documents/users/${uid}`;
     await this._deleteFirestoreDocumentRecursive(userDocPath, adminToken);
 
-    // 3. حذف العميل والعمليات من الذاكرة المحلية والكاش
     state.customers = (state.customers || []).filter(c => String(c.id) !== String(customerId) && String(c.uid) !== String(uid) && String(c.id) !== String(uid));
     if (state.customers.length === 0) {
       state.accounts.cachedCustomersTotal = 0;
@@ -2148,7 +1998,6 @@ class FirebaseService {
     state.accounts.useRemoteSummaryCustomers = false;
     state.accounts.useRemoteTotalGeneral = false;
 
-    // تسجيل حركة تدقيق أمني
     this.engine.logAudit(state, {
       user: 'المدير العام',
       action: 'customer_deleted',
@@ -2166,9 +2015,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * جلب إعدادات التطبيق والنسب وتحديث التطبيق من المستند الموحد Lineage/app_config
-   */
   async fetchAppConfig() {
     try {
       const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
@@ -2189,9 +2035,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * حفظ إعدادات التطبيق والنسب وتحديث التطبيق مباشرة في Lineage/app_config
-   */
   async saveAppConfig(config) {
     try {
       const url = `${this.baseUrl}/Lineage/app_config?key=${this.apiKey}`;
@@ -2215,9 +2058,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * تحديث حقول محددة فقط في Lineage/app_config بدون المساس بباقي الحقول (مثل النسب والتحديث)
-   */
   async patchAppConfigFields(partialConfig) {
     try {
       const keys = Object.keys(partialConfig || {});
@@ -2246,11 +2086,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * إرسال إشعارات سحابية وحفظها في الإشعارات الشخصية عند تعديل النسب
-   * - النسبة العامة: للمستخدمين العاديين وأصحاب العمولات المتقدمة (بدون أصحاب العمولة المباشرة)
-   * - العمولة المباشرة: لأصحاب العمولة المباشرة فقط
-   */
   async sendRatesChangeNotifications({ generalChanges = [], directChanges = [], vipPhones = [] }) {
     if (generalChanges.length === 0 && directChanges.length === 0) return 0;
 
@@ -2297,9 +2132,6 @@ class FirebaseService {
     return results.filter(r => r.status === 'fulfilled').length;
   }
 
-  /**
-   * جلب نسب نظام العمولات المتقدم من مستند واحد: settings/advanced_commissions
-   */
   async fetchAdvancedCommissionsConfig() {
     const defaultRates = [
       { service: 'يمن موبايل - رصيد', rate: 0 },
@@ -2582,7 +2414,6 @@ class FirebaseService {
     const f = userData.fields || {};
     const curBal = Number(this._fromFirestoreValue(f.balance) ?? 0) || 0;
 
-    // 1. قراءة سجل الموافقات من users/{uid}/commissions/monthly
     const commDocUrl = `${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`;
     let existing = [];
     const commRes = await this._authFetch(commDocUrl);
@@ -2612,7 +2443,6 @@ class FirebaseService {
     const updatedList = [newEntry, ...existing];
     const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
-    // 2. حفظ في users/{uid}/commissions/monthly
     const saveCommRes = await this._authFetch(commDocUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -2628,7 +2458,6 @@ class FirebaseService {
       throw new Error(`فشل حفظ سجل العمولة (${saveCommRes.status}): ${txt}`);
     }
 
-    // 3. تحديث الرصيد في users/{uid}
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
     const patchRes = await this._authFetch(patchUrl, {
       method: 'PATCH',
@@ -2861,10 +2690,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * جلب الملخص المالي الموحد من مستند واحد فقط: finance_summary/summary
-   * لتقليل قراءات فايربيس (قراءة واحدة فقط تشمل رصيد الكاش وإجمالي العملاء وإجمالي الأرصدة)
-   */
   async fetchFinanceSummary() {
     try {
       const url = `${this.baseUrl}/finance_summary/summary?key=${this.apiKey}`;
@@ -2919,9 +2744,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * حفظ/تحديث الملخص المالي الموحد في مستند واحد فقط: finance_summary/summary
-   */
   async saveFinanceSummary(overrides = {}) {
     try {
       const state = this.engine.getState();
@@ -2982,9 +2804,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * جلب وتحديث حالة طلب الإيداع داخل مستند users/{uid}/deposit_requests/requests وإرجاع بيانات الطلب (بما فيها bankId/bankName)
-   */
   async _syncDepositRequestDoc(uid, opId, newStatus = null) {
     try {
       const reqUrl = `${this.baseUrl}/users/${uid}/deposit_requests/requests?key=${this.apiKey}`;
@@ -3022,9 +2841,6 @@ class FirebaseService {
     }
   }
 
-  /**
-   * مطابقة البنك المستهدف من طلب الإيداع بالمعرف أو رقم الحساب أو الاسم الموحد
-   */
   _matchBankForDeposit(banks = [], target = {}, reqEntry = null) {
     if (!Array.isArray(banks) || banks.length === 0) return null;
     const norm = (s) => String(s || '')
@@ -3078,13 +2894,9 @@ class FirebaseService {
     return null;
   }
 
-  /**
-   * الموافقة على طلب تغذية/إيداع قيد الانتظار داخل مستند history وإضافة المبلغ لرصيد العميل ورصيد البنك مباشرة
-   */
   async approvePendingDeposit(uid, opId) {
     if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
 
-    // 1. جلب بيانات العميل الحية من فايربيس
     const userUrl = `${this.baseUrl}/users/${uid}?key=${this.apiKey}`;
     const userRes = await this._authFetch(userUrl);
     if (!userRes.ok) throw new Error(`تعذر جلب بيانات العميل (${userRes.status})`);
@@ -3092,7 +2904,6 @@ class FirebaseService {
     const uf = userDoc.fields || {};
     const currentBalance = Number(uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? 0);
 
-    // 2. جلب مستند history
     const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
     const hRes = await this._authFetch(historyUrl);
     if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
@@ -3113,7 +2924,6 @@ class FirebaseService {
 
     const newBalance = currentBalance + amount;
 
-    // 3. تحديث رصيد العميل في فايربيس
     const patchUserRes = await this._authFetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -3121,7 +2931,6 @@ class FirebaseService {
     });
     if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
 
-    // 4. تحديث حالة الطلب داخل مستند history ومستند deposit_requests/requests
     list[idx] = {
       ...target,
       s: 'completed',
@@ -3146,7 +2955,6 @@ class FirebaseService {
 
     const reqEntry = await this._syncDepositRequestDoc(uid, opId, 'approved');
 
-    // 5. جلب أرصدة البنوك الحية من فايربيس وإضافة المبلغ مباشرة إلى البنك المطابق (أو الكاش إن لم يكن بنكاً)
     const state = this.engine.getState();
     const cust = (state.customers || []).find(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
     if (cust) {
@@ -3216,9 +3024,6 @@ class FirebaseService {
     };
   }
 
-  /**
-   * إلغاء / رفض طلب تغذية قيد الانتظار داخل مستند history دون إضافة رصيد
-   */
   async rejectPendingDeposit(uid, opId, reason = 'تم إلغاء الطلب من الإدارة') {
     if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
 
@@ -3266,9 +3071,6 @@ class FirebaseService {
     return { success: true, amount };
   }
 
-  /**
-   * تحديث حالة أي عملية للعميل (قيد الانتظار / ناجحة / فاشلة) مع تعديل رصيد العميل تلقائياً
-   */
   async updateCustomerTransactionStatus(uid, opId, targetStatus) {
     if (!uid || !opId) throw new Error('بيانات العملية غير مكتملة.');
     if (targetStatus !== 'completed' && targetStatus !== 'failed') {
@@ -3605,5 +3407,4 @@ class FirebaseService {
   }
 }
 
-// تصدير الكائن عالمياً
 window.firebaseService = new FirebaseService(window.accountingEngine);

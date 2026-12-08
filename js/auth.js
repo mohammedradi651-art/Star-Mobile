@@ -1,7 +1,3 @@
-/**
- * auth.js - إدارة تسجيل الدخول والصلاحيات والأدوار لنظام وفاق
- */
-
 const SESSION_USER_KEY = 'alqahoum_active_session_v1';
 
 class AuthManager {
@@ -40,9 +36,6 @@ class AuthManager {
     return this.currentUser?.sessionToken || '';
   }
 
-  /**
-   * تسجيل الدخول والتحقق من الهاتف وكلمة المرور عبر خادم Vercel الآمن
-   */
   async login(phone, password) {
     const state = this.engine.getState();
     const toEng = window.toEnglishDigits || ((s) => s);
@@ -95,9 +88,6 @@ class AuthManager {
     return sessionUser;
   }
 
-  /**
-   * تسجيل الخروج
-   */
   logout() {
     if (this.currentUser) {
       const state = this.engine.getState();
@@ -113,14 +103,10 @@ class AuthManager {
     this.clearSession();
   }
 
-  /**
-   * مصفوفة الصلاحيات حسب الدور
-   */
   hasPermission(permission) {
     if (!this.currentUser) return false;
     const role = this.currentUser.role;
 
-    // Super Admin يمتلك جميع الصلاحيات
     if (role === 'super_admin') return true;
 
     const permissions = {
@@ -167,5 +153,4 @@ class AuthManager {
   }
 }
 
-// تصدير الكائن عالمياً
 window.authManager = new AuthManager(window.accountingEngine);

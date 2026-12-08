@@ -1,9 +1,3 @@
-/**
- * api/sms-gateway.js
- * بوابة إرسال الرسائل النصية العادية (SMS) عبر جوال AlQahoumAdmin
- * مع تخزين القوالب في مستند واحد app_config/sms_templates وكاش في الذاكرة لتقليل قراءات Firebase.
- */
-
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken, isAdminAuthorized, signOtpResetToken } from './_auth.js';
@@ -167,7 +161,7 @@ async function getTemplatesCached(token, forceRefresh = false) {
       });
     }
     if (cachedTemplates) return cachedTemplates;
-    // On cold start, use DEFAULT_SMS_TEMPLATES immediately so OTP/SMS is never delayed by Firestore!
+
     return DEFAULT_SMS_TEMPLATES;
   }
   return fetchAndCacheTemplates(token);

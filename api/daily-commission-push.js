@@ -1,9 +1,3 @@
-/**
- * api/daily-commission-push.js
- * مهمة مجدولة يومياً الساعة 6:00 صباحاً بتوقيت اليمن (03:00 UTC)
- * تحسب عمولة أمس لكل عميل وترسل إشعاراً سحابياً رسمياً (FCM V1) + تحفظه في إشعاراته الشخصية.
- */
-
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 
@@ -238,7 +232,6 @@ export default async function handler(req, res) {
     const accessToken = await getAccessToken();
     const targetYmd = (req.query?.date || '').trim() || getYesterdayYemenYmd();
 
-    // 1. جلب نسب الخدمات حصراً من Firestore (settings/advanced_commissions) بدون أي نسب ثابتة في السيرفر
     let rates = [];
     const ratesRes = await fetch(
       `${FIREBASE_CONFIG.baseUrl}/settings/advanced_commissions`,
@@ -253,7 +246,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, targetYmd, sentCount: 0, reason: 'no_rates_configured' });
     }
 
-    // 2. جلب قائمة العملاء كاملة (مع التصفح pagination لأكثر من 300 عميل)
     const userDocs = [];
     let pageToken = '';
     do {
@@ -269,7 +261,6 @@ export default async function handler(req, res) {
       pageToken = usersJson.nextPageToken || '';
     } while (pageToken);
 
-    // خريطة التابعين لكل وكيل (parentAgentId => [childUid, ...])
     const childrenByAgent = new Map();
     for (const uDoc of userDocs) {
       const childUid = uDoc.name.split('/').pop();
@@ -348,7 +339,6 @@ export default async function handler(req, res) {
       const ok = await sendFcm(accessToken, fcmToken, title, body);
       if (ok) sentCount++;
 
-      // حفظ الإشعار في مصفوفة الإشعارات الموحدة للعميل
       try {
         const pUrl = `${FIREBASE_CONFIG.baseUrl}/users/${uid}/notifications/${uid}`;
         const pRes = await fetch(pUrl, {

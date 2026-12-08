@@ -1,13 +1,3 @@
-/**
- * accounting.js - محرك المحاسبة والقيود المالية المزدوجة لنظام وفاق
- * يضمن تطبيق المعايير المحاسبية الصارمة:
- * 1. العمليات الذرية (Atomic Transactions) والتراجع عند الخطأ (Rollback).
- * 2. منع الرصيد السالب في الكاش والبنوك.
- * 3. قيد الطرفين (مصدر ووجهة) مع تسجيل الرصيد قبل وبعد بدقة.
- * 4. منع حذف العمليات واعتماد القيود العكسية (Reverse Transactions).
- * 5. مطابقة إجمالي أرصدة العملاء مع مجموع الحسابات الفردية.
- */
-
 class AccountingEngine {
   constructor(store) {
     this.store = store;
@@ -21,9 +11,6 @@ class AccountingEngine {
     return this.store.saveState(state);
   }
 
-  /**
-   * مزامنة مستند الملخص الموحد في فايربيس عند توفر الخدمة
-   */
   syncSummaryIfAvailable() {
     const state = this.getState();
     state.accounts.useRemoteSummaryCustomers = false;
@@ -37,9 +24,6 @@ class AccountingEngine {
     }
   }
 
-  /**
-   * توليد رقم عملية عشوائي من 8 أرقام غير مكرر
-   */
   generateRandomOpId() {
     const used = new Set();
     try {
@@ -56,9 +40,6 @@ class AccountingEngine {
     return String(Math.floor(10000000 + Math.random() * 90000000));
   }
 
-  /**
-   * توليد رقم تسلسلي فريد للعملية بتوقيت اليمن
-   */
   generateTrxId() {
     const dateStr = (window.yemenTime
       ? window.yemenTime.getLocalIso().slice(0, 10)
@@ -68,9 +49,6 @@ class AccountingEngine {
     return `TRX-${dateStr}-${rand}`;
   }
 
-  /**
-   * الحصول على الوقت الحالي بتوقيت اليمن بصيغة مقروءة
-   */
   getCurrentTimestamp() {
     if (window.yemenTime) {
       return window.yemenTime.getTimestamp();
@@ -80,21 +58,14 @@ class AccountingEngine {
     return `${y.getUTCFullYear()}-${pad(y.getUTCMonth() + 1)}-${pad(y.getUTCDate())} ${pad(y.getUTCHours())}:${pad(y.getUTCMinutes())}:${pad(y.getUTCSeconds())}`;
   }
 
-  /**
-   * 1. حساب ومطابقة إجمالي أرصدة العملاء
-   * الشرط: إجمالي أرصدة العملاء = مجموع أرصدة جميع حسابات العملاء في التطبيق
-   */
   getCustomersBalanceAudit() {
     const state = this.getState();
     const customers = state.customers || [];
-    
-    // جمع الأرصدة الفعلية لكل عميل
-    const calculatedSum = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
-    
-    // إجمالي الأرصدة المسجلة (من الحسابات الإجمالية)
-    const totalRecorded = calculatedSum; // في نظامنا، يُحسب مباشرة وبدقة تامة لمنع التناقض
 
-    // التحقق من وجود أي تضارب
+    const calculatedSum = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+
+    const totalRecorded = calculatedSum;
+
     const difference = Math.abs(calculatedSum - totalRecorded);
     const isMatched = difference < 0.001;
 
@@ -109,10 +80,6 @@ class AccountingEngine {
     };
   }
 
-  /**
-   * 2. حساب إجمالي الأموال العامة
-   * الأرصدة العامة = رصيد المزود + إجمالي الكاش + مجموع الحسابات البنكية
-   */
   getGeneralBalancesSummary() {
     const state = this.getState();
     const cash = Number(state.accounts.cashBalance) || 0;
@@ -144,9 +111,6 @@ class AccountingEngine {
     };
   }
 
-  /**
-   * تسجيل حركة في سجل التدقيق الأمني Audit Log
-   */
   logAudit(state, { user, role, action, actionTitle, details, ip = '127.0.0.1' }) {
     const auditLog = {
       id: `AUD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -162,9 +126,6 @@ class AccountingEngine {
     state.auditLogs.unshift(auditLog);
   }
 
-  /**
-   * تسجيل إشعار ذكي في النظام
-   */
   addAlert(state, { type, category, title, message }) {
     const alert = {
       id: `alt-${Date.now()}`,
@@ -179,16 +140,10 @@ class AccountingEngine {
     state.alerts.unshift(alert);
   }
 
-  /**
-   * ========================================================
-   * عملية شحن رصيد عميل (Customer Recharge)
-   * يدفع العميل مبلغا (كاش أو بنك) -> يزداد رصيد العميل + يزداد رصيد الكاش أو الحساب البنكي
-   * ========================================================
-   */
   rechargeCustomer({
     customerId,
     amount,
-    paymentMethod, // 'cash' or 'bank'
+    paymentMethod,
     bankId = null,
     receiptNumber = '',
     notes = '',
@@ -210,7 +165,6 @@ class AccountingEngine {
     let sourceAfter = 0;
     let targetBank = null;
 
-    // التحقق من المصدر والتجهيز
     if (paymentMethod === 'cash') {
       sourceName = 'الكاش';
       sourceBefore = Number(state.accounts.cashBalance) || 0;
@@ -232,7 +186,6 @@ class AccountingEngine {
       throw new Error('طريقة الدفع غير مدعومة.');
     }
 
-    // تحديث حساب العميل
     const custBefore = Number(customer.balance) || 0;
     const custAfter = custBefore + amount;
     customer.balance = custAfter;
@@ -240,7 +193,6 @@ class AccountingEngine {
     customer.totalOperations = (Number(customer.totalOperations) || 0) + 1;
     customer.lastOperationAt = this.getCurrentTimestamp();
 
-    // إنشاء القيد المحاسبي المزدوج
     const trxId = this.generateRandomOpId();
     const transaction = {
       trxId,
@@ -267,7 +219,6 @@ class AccountingEngine {
 
     state.transactions.unshift(transaction);
 
-    // تسجيل التدقيق
     this.logAudit(state, {
       user: executor,
       action: 'customer_recharge',
@@ -280,14 +231,8 @@ class AccountingEngine {
     return { success: true, trxId, transaction };
   }
 
-  /**
-   * ========================================================
-   * عملية إيداع للمزود (Deposit to Provider)
-   * مصدر المال: كاش أو حساب بنكي
-   * ========================================================
-   */
   depositToProvider({
-    source, // 'cash' or 'bank'
+    source,
     bankId = null,
     amount,
     receiptNumber = '',
@@ -336,12 +281,10 @@ class AccountingEngine {
       throw new Error('يرجى تحديد مصدر التمويل (كاش أو بنك).');
     }
 
-    // زيادة رصيد المزود
     const provBefore = Number(state.accounts.providerBalance) || 0;
     const provAfter = provBefore + amount;
     state.accounts.providerBalance = provAfter;
 
-    // تسجيل العملية المحاسبية
     const trxId = this.generateTrxId();
     const transaction = {
       trxId,
@@ -367,7 +310,6 @@ class AccountingEngine {
 
     state.transactions.unshift(transaction);
 
-    // تسجيل التدقيق
     this.logAudit(state, {
       user: executor,
       action: 'provider_deposit',
@@ -380,11 +322,6 @@ class AccountingEngine {
     return { success: true, trxId, transaction };
   }
 
-  /**
-   * ========================================================
-   * إضافة حساب بنكي جديد
-   * ========================================================
-   */
   addBankAccount({
     id = null,
     bankName,
@@ -419,7 +356,6 @@ class AccountingEngine {
     if (!state.accounts.bankAccounts) state.accounts.bankAccounts = [];
     state.accounts.bankAccounts.push(newBank);
 
-    // إذا كان الرصيد الأولي أكبر من صفر، نسجل حركة افتتاحية
     if (initialBalance > 0) {
       const trxId = this.generateTrxId();
       state.transactions.unshift({
@@ -457,9 +393,6 @@ class AccountingEngine {
     return { success: true, bankId, bank: newBank };
   }
 
-  /**
-   * حذف حساب بنكي من النظام
-   */
   deleteBankAccount(bankId) {
     const state = this.getState();
     const bankIndex = (state.accounts.bankAccounts || []).findIndex(b => b.id === bankId);
@@ -481,9 +414,6 @@ class AccountingEngine {
     return { success: true, deleted };
   }
 
-  /**
-   * تعديل بيانات حساب بنكي
-   */
   updateBankAccount({ id, bankName, accountHolder, accountNumber }) {
     const state = this.getState();
     const bank = (state.accounts.bankAccounts || []).find(b => String(b.id) === String(id));
@@ -500,9 +430,6 @@ class AccountingEngine {
     return bank;
   }
 
-  /**
-   * مساعد داخلي لتوحيد التعامل مع الحسابات البنكية وحساب الكاش
-   */
   _resolveBankOrCashAccount(state, accountId) {
     if (String(accountId) === 'cash') {
       return {
@@ -525,14 +452,9 @@ class AccountingEngine {
     };
   }
 
-  /**
-   * ========================================================
-   * إيداع/سحب بنكي أو كاش مباشر
-   * ========================================================
-   */
   bankOperation({
-    bankId, // bank id or 'cash'
-    type, // 'deposit' or 'withdraw'
+    bankId,
+    type,
     amount,
     receiptNumber = '',
     notes = '',
@@ -582,11 +504,6 @@ class AccountingEngine {
     return { success: true, newBalance: after };
   }
 
-  /**
-   * ========================================================
-   * تحويل مباشر من حساب (بنك أو كاش) إلى حساب آخر (بنك أو كاش)
-   * ========================================================
-   */
   transferBetweenAccounts({
     fromAccountId,
     toAccountId,
@@ -646,13 +563,8 @@ class AccountingEngine {
     };
   }
 
-  /**
-   * ========================================================
-   * إجراء تسوية مالية (Settlement) - صلاحية المدير فقط
-   * ========================================================
-   */
   createSettlement({
-    accountType, // 'cash', 'provider', 'bank'
+    accountType,
     accountId = null,
     expectedBalance,
     actualBalance,
@@ -707,7 +619,6 @@ class AccountingEngine {
     if (!state.settlements) state.settlements = [];
     state.settlements.unshift(settlementRecord);
 
-    // تسجيل قيد تسوية محاسبي
     const trxId = this.generateTrxId();
     state.transactions.unshift({
       trxId,
@@ -742,12 +653,6 @@ class AccountingEngine {
     return { success: true, settlementId, trxId, difference };
   }
 
-  /**
-   * ========================================================
-   * عملية عكسية (Reverse Transaction)
-   * لا نحذف العمليات إطلاقاً، بل ننشئ قيداً عكسياً معتمداً
-   * ========================================================
-   */
   reverseTransaction({ trxId, reason, executor = 'المدير العام' }) {
     if (!reason || !reason.trim()) {
       throw new Error('يجب تحديد سبب إلغاء/عكس العملية.');
@@ -766,9 +671,8 @@ class AccountingEngine {
     const amount = Number(originalTrx.amount);
     const newTrxId = this.generateTrxId();
 
-    // تطبيق أثر العكس حسب نوع العملية
     if (originalTrx.type === 'customer_recharge') {
-      // شحن عميل: كان العميل زاد، والكاش/البنك زاد
+
       const customer = state.customers.find((c) => String(c.id) === String(originalTrx.customerId) || String(c.uid) === String(originalTrx.customerId));
       if (customer) {
         customer.balance = Math.max(0, (Number(customer.balance) || 0) - amount);
@@ -782,7 +686,7 @@ class AccountingEngine {
         }
       }
     } else if (originalTrx.type === 'provider_deposit') {
-      // إيداع للمزود: كان المزود زاد، والكاش/البنك نقص
+
       state.accounts.providerBalance = Math.max(0, (Number(state.accounts.providerBalance) || 0) - amount);
       if (originalTrx.source === 'cash') {
         state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + amount;
@@ -801,7 +705,6 @@ class AccountingEngine {
     originalTrx.reversalDate = this.getCurrentTimestamp();
     originalTrx.reversalTrxId = newTrxId;
 
-    // تسجيل القيد العكسي
     state.transactions.unshift({
       trxId: newTrxId,
       type: 'reversal',
@@ -836,5 +739,4 @@ class AccountingEngine {
   }
 }
 
-// تصدير الكائن عالمياً
 window.accountingEngine = new AccountingEngine(window.dataStore);

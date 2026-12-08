@@ -1,7 +1,3 @@
-/**
- * app.js - وحدة التحكم التفاعلية وعرض الصفحات للوحة تحكم "وفاق للسداد الإلكتروني"
- */
-
 class AppController {
   constructor() {
     this.engine = window.accountingEngine;
@@ -25,7 +21,7 @@ class AppController {
 
   async autoSyncLiveServices() {
     try {
-      // مزامنة رصيد المزود + الملخص المالي + العملاء والبنوك الحية لمنع أي تضارب أو وميض في الأرقام
+
       const p1 = this.provider ? this.provider.queryBalance().catch(() => null) : Promise.resolve(null);
       const p2 = this.firebase ? this.firebase.fetchFinanceSummary().catch(() => null) : Promise.resolve(null);
       const p3 = this.firebase ? this.firebase.fetchCustomers(true).catch(() => null) : Promise.resolve(null);
@@ -78,7 +74,6 @@ class AppController {
         }
       }
 
-      // تحديث العرض الحالي دون إعادة تشغيل طلب العملاء إذا كان قيد العرض بالفعل
       if (this.currentView === 'customers' || this.currentView === 'customer-balances') {
         const pageContent = document.getElementById('pageContentContainer');
         if (pageContent) pageContent.innerHTML = this.renderCustomersView();
@@ -182,7 +177,7 @@ class AppController {
   }
 
   bindGlobalEvents() {
-    // تسجيل الدخول
+
     const loginForm = document.getElementById('loginForm');
     if (loginForm) {
       loginForm.addEventListener('submit', async (e) => {
@@ -209,7 +204,6 @@ class AppController {
       });
     }
 
-    // إظهار/إخفاء كلمة المرور
     const togglePassBtn = document.getElementById('togglePasswordBtn');
     if (togglePassBtn) {
       togglePassBtn.addEventListener('click', () => {
@@ -222,7 +216,6 @@ class AppController {
       });
     }
 
-    // تسجيل الخروج
     const logoutBtn = document.getElementById('logoutBtn');
     if (logoutBtn) {
       logoutBtn.addEventListener('click', async () => {
@@ -234,7 +227,6 @@ class AppController {
       });
     }
 
-    // البحث العام Global Search
     const searchInput = document.getElementById('globalSearchInput');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
@@ -245,7 +237,6 @@ class AppController {
       });
     }
 
-    // القائمة الجانبية للشاشات الصغيرة
     const mobileToggle = document.getElementById('sidebarToggleBtn');
     const sidebar = document.getElementById('mainSidebar');
     if (mobileToggle && sidebar) {
@@ -258,7 +249,6 @@ class AppController {
   navigate(viewId) {
     this.currentView = viewId;
 
-    // تحديث الرابط النشط في القائمة الجانبية
     document.querySelectorAll('.nav-item').forEach((item) => {
       item.classList.toggle('active', item.dataset.view === viewId);
     });
@@ -266,11 +256,9 @@ class AppController {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
 
-    // إغلاق الشريط الجانبي في الموبايل عند التنقل
     const sidebar = document.getElementById('mainSidebar');
     if (sidebar) sidebar.classList.remove('mobile-open');
 
-    // عرض الواجهة المطلوبة
     switch (viewId) {
       case 'dashboard':
         pageContent.innerHTML = this.renderDashboardView();
@@ -361,13 +349,11 @@ class AppController {
     this.navigate(this.currentView || 'dashboard');
   }
 
-  // شريط ملاحظة: المحاسبة مطابقة - وإظهار الفارق إذا كان رصيد العملاء يفوق الأرصدة أو إذا كانت الأرصدة تفوق رصيد العملاء
   renderReconciliationNotice(summary) {
     const customersTotal = Number(summary.customersTotal) || 0;
     const totalGeneral = Number(summary.totalGeneral) || 0;
     const diff = customersTotal - totalGeneral;
 
-    // 1. إذا كان رصيد العملاء يفوق الأرصدة العامة (عجز / تنبيه باللون الأحمر)
     if (diff > 0.01) {
       return `
         <div class="accounting-notice-banner warning">
@@ -393,7 +379,6 @@ class AppController {
       `;
     }
 
-    // 2. إذا كانت الأرصدة العامة تفوق رصيد العملاء (فائض إيجابي ومطابقة ممتازة باللون الأخضر)
     if (diff < -0.01) {
       const surplus = totalGeneral - customersTotal;
       return `
@@ -419,7 +404,6 @@ class AppController {
       `;
     }
 
-    // 3. مطابقة تامة 100% (الأرصدة = رصيد العملاء بالضبط)
     return `
       <div class="accounting-notice-banner matched">
         <div class="notice-main-content">
@@ -442,9 +426,6 @@ class AppController {
     `;
   }
 
-  // ========================================================
-  // 1. الصفحة الرئيسية Dashboard
-  // ========================================================
   renderDashboardView() {
     const summary = this.engine.getGeneralBalancesSummary();
     const audit = this.engine.getCustomersBalanceAudit();
@@ -871,7 +852,7 @@ class AppController {
       <div class="content-box">
         <div class="box-title-row">
           <div style="position:relative; width: 320px;">
-            <input type="text" id="customerSearchInput" placeholder="بحث بالاسم أو الهاتف أو الحساب..." 
+            <input type="text" id="customerSearchInput" placeholder="بحث بالاسم أو الهاتف أو الحساب..."
               oninput="app.filterCustomersTable(this.value)"
               class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
             <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
@@ -1154,7 +1135,6 @@ class AppController {
     const targetUid = customer?.uid || customer?.id || customerId;
     const initialName = customer?.name || 'العميل';
 
-    // 1. فتح النافذة فوراً وعرض مؤشر التحميل الحي
     document.getElementById('customerDetailModalBody').innerHTML = `
       <div style="text-align:center; padding:48px 20px;">
         <i class="fa-solid fa-circle-notch fa-spin" style="font-size:36px; color:var(--primary); margin-bottom:16px;"></i>
@@ -1167,7 +1147,6 @@ class AppController {
     `;
     this.openModal('customerDetailModal');
 
-    // 2. الجلب المباشر من فايربيس بدون كاش
     let liveResult = { customer: customer, transactions: [] };
     try {
       liveResult = await this.firebase.fetchCustomerTransactionsDirect(targetUid, customer?.accountNumber);
@@ -1177,7 +1156,7 @@ class AppController {
 
     if (liveResult.customer) {
       customer = liveResult.customer;
-      // تحديث رصيد وإحصائيات العميل المحلي ليتطابق مع القيمة الحية من فايربيس
+
       const cIndex = (state.customers || []).findIndex(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
       if (cIndex !== -1) {
         state.customers[cIndex].balance = customer.balance;
@@ -1364,7 +1343,6 @@ class AppController {
     }
   }
 
-  // فتح نافذة سحب رصيد لعميل معين
   openWithdrawForCustomer(customerId) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1392,7 +1370,6 @@ class AppController {
     }
     if (notesInput) notesInput.value = '';
 
-    // تصفير الخيارات وتحديد الكاش افتراضياً
     const cashRadio = document.querySelector('input[name="withdrawDest"][value="cash"]');
     if (cashRadio) cashRadio.checked = true;
     if (typeof toggleWithdrawBankSelect === 'function') toggleWithdrawBankSelect('cash');
@@ -1400,7 +1377,6 @@ class AppController {
     this.openModal('withdrawModal');
   }
 
-  // فتح نافذة شحن رصيد لعميل معين
   openRechargeForCustomer(customerId) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1424,7 +1400,6 @@ class AppController {
     this.openModal('rechargeModal');
   }
 
-  // توقيف أو إعادة تفعيل حساب العميل من العمليات داخل التطبيق
   async toggleCustomerSuspendConfirm(customerId, suspend = true) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1457,7 +1432,6 @@ class AppController {
     }
   }
 
-  // حذف عميل بالكامل مع كافة عملياته مباشرة من فايربيس
   async deleteCustomerConfirm(customerId) {
     const state = this.engine.getState();
     const customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1467,7 +1441,7 @@ class AppController {
     }
 
     const confirmMsg = `هل أنت متأكد من حذف العميل "${customer.name}" نهائياً؟\n\nرقم الحساب: ${customer.accountNumber || '—'}\nالرصيد الحالي: ${Number(customer.balance || 0).toLocaleString()} ريال\n\nسيتم حذف مستنده بالكامل وجميع بياناته ومجموعاته الفرعية من فايرستور وحذفه نهائياً من Authentication. لا يمكن التراجع عن هذا الإجراء!`;
-    
+
     const ok = await window.showAppConfirm(confirmMsg, 'حذف العميل نهائياً', 'danger');
     if (!ok) return;
 
@@ -1486,9 +1460,6 @@ class AppController {
     }
   }
 
-  // ========================================================
-  // 3. الحسابات البنكية
-  // ========================================================
   renderBanksView() {
     const state = this.engine.getState();
     const banks = state.accounts.bankAccounts || [];
@@ -1562,11 +1533,11 @@ class AppController {
               <div class="bank-card-details">
                 <h4>${b.bankName}</h4>
                 <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
-                  <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #B20443); margin-left:4px;"></i> 
+                  <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #B20443); margin-left:4px;"></i>
                   : <span style="color:#0f172a;">${(b.accountHolder || b.accountName || 'غير محدد')}</span>
                 </div>
                 <div style="font-size:12px; font-weight:700; color:var(--primary, #B20443); margin:2px 0;">
-                  <i class="fa-solid fa-hashtag" style="font-size:11px; margin-left:4px;"></i> 
+                  <i class="fa-solid fa-hashtag" style="font-size:11px; margin-left:4px;"></i>
                   : <span style="font-family:monospace; font-size:13px;">${b.accountNumber || 'غير محدد'}</span>
                 </div>
                 <span style="font-size:12px; color:var(--text-muted);">رصيد ابتدائي: ${Number(b.initialBalance || 0).toLocaleString()} ريال</span>
@@ -1603,9 +1574,6 @@ class AppController {
     `;
   }
 
-  // ========================================================
-  // 4. محفظة الكاش
-  // ========================================================
   renderCashView() {
     const state = this.engine.getState();
     const cashBalance = Number(state.accounts.cashBalance) || 0;
@@ -1703,9 +1671,6 @@ class AppController {
     `;
   }
 
-  // ========================================================
-  // 5. قسم المزود (Provider)
-  // ========================================================
   renderProviderView() {
     const state = this.engine.getState();
     const config = this.provider.getConfig();
@@ -1822,7 +1787,7 @@ class AppController {
       <div class="content-box">
         <div class="box-title-row">
           <div style="position:relative; width: 320px;">
-            <input type="text" placeholder="بحث برقم العملية أو العميل أو الإيصال..." 
+            <input type="text" placeholder="بحث برقم العملية أو العميل أو الإيصال..."
               oninput="app.filterTransactionsTable(this.value)"
               class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
             <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
@@ -2059,8 +2024,6 @@ class AppController {
           </div>
         ` : ''}
       </div>
-
-
 
       <div class="content-box">
         <div class="table-responsive">
@@ -2444,12 +2407,10 @@ class AppController {
     const q = query.toLowerCase().trim();
     const state = this.engine.getState();
 
-    // البحث في العملاء
     const foundCustomers = (state.customers || []).filter(c =>
       c.name.toLowerCase().includes(q) || c.phone.includes(q) || c.accountNumber.includes(q)
     );
 
-    // البحث في العمليات
     const foundTrx = (state.transactions || []).filter(t =>
       t.trxId.toLowerCase().includes(q) || t.receiptNumber.toLowerCase().includes(q) || t.destinationName.toLowerCase().includes(q)
     );
@@ -2492,9 +2453,6 @@ class AppController {
     document.body.removeChild(a);
   }
 
-  // ========================================================
-  // 12. صفحة إرسال الإشعارات العامة لجميع العملاء (Broadcast)
-  // ========================================================
   async renderNotificationsView() {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
@@ -2677,13 +2635,9 @@ class AppController {
     }
   }
 
-  /* =========================================================================
-     إدارة وتعديل النسب وتحديث التطبيق (Rates & App Update Management)
-     ========================================================================= */
-
   getServicesCatalog() {
     const services = [
-      // الاتصالات الأساسية
+
       { key: 'yemen_mobile', label: 'يمن موبايل', sub: 'تسديد رصيد وباقات فورجي وثريدجي', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
       { key: 'yemen_mobile_north', label: 'يمن موبايل (بوابة الشمال)', sub: 'تسديد رصيد وباقات وفوري عبر بوابة الشمال', image: 'assets/images/mobel.png', category: 'telecom', unit: '%' },
       { key: 'yemen_4g', label: 'يمن فورجي (4G)', sub: 'سداد فواتير وباقات مودم 4G', image: 'assets/images/g4.png', category: 'telecom', unit: '%' },
@@ -2695,11 +2649,9 @@ class AppController {
       { key: 'y_credit', label: 'واي - رصيد فوري', sub: 'سداد وشحن رصيد شبكة واي', image: 'assets/images/Wahi.png', category: 'telecom', unit: '%' },
       { key: 'y_packages', label: 'واي - باقات إنترنت', sub: 'تفعيل باقات شبكة واي', image: 'assets/images/Wahi.png', category: 'telecom', unit: '%' },
 
-      // الإنترنت والهواتف
       { key: 'aden_net', label: 'عدن نت', sub: 'سداد وتجديد باقات عدن نت 4G', image: 'assets/images/aden.png', category: 'internet', unit: '%' },
       { key: 'internet_telephone', label: 'الهاتف الثابت والإنترنت', sub: 'سداد فواتير ADSL والخط الثابت', image: 'assets/images/net.png', category: 'internet', unit: '%' },
 
-      // المنظومات والخدمات العامة
       { key: 'alwadi', label: 'منظومة الوادي', sub: 'سداد اشتراكات وباقات منظومة الوادي', image: 'assets/images/wadi.jpg', category: 'utilities', unit: '%' },
       { key: 'wifi', label: 'شبكات الواي فاي', sub: 'كروت واشتراكات شبكات الإنترنت المحلية', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
       { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
@@ -3028,7 +2980,7 @@ class AppController {
             ` : homeBanners.map((url) => `
               <div class="login-field home-banner-row" style="margin:0;">
                 <div style="display:flex; gap:8px; align-items:center;">
-                  <input type="url" class="form-control home-banner-url-input" dir="ltr" value="${url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="https://example.com/banner.jpg" style="direction:ltr; text-align:left;" />
+                  <input type="url" class="form-control home-banner-url-input" dir="ltr" value="${url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="https:
                   <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
                     <i class="fa-solid fa-trash"></i>
                   </button>
@@ -3219,7 +3171,6 @@ class AppController {
     const oldRates = { ...(this.appConfigData.rates || {}) };
     const oldVipRates = { ...(this.appConfigData.vip_rates || {}) };
 
-    // 1. جمع نسب الخدمات العامة والعمولة المباشرة
     const rates = {};
     const vipRates = {};
 
@@ -3261,7 +3212,6 @@ class AppController {
     this.appConfigData.rates = rates;
     this.appConfigData.vip_rates = vipRates;
 
-    // 2. جمع إعدادات التحديث إذا كان الحقول موجودة في DOM
     const verInp = document.getElementById('updateLatestVersion');
     if (verInp) {
       const isForce = document.getElementById('updateForceToggle')?.checked || false;
@@ -3293,7 +3243,6 @@ class AppController {
         .filter(url => /^https?:\/\//i.test(url));
     }
 
-    // 3. الحفظ في فايربيس
     const oldBtnHtml = btn ? btn.innerHTML : '';
     if (btn) {
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الحفظ في السحابة...';
@@ -5265,7 +5214,7 @@ class AppController {
             </div>
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">رابط صورة اللعبة</label>
-              <input type="text" id="gameCatalogImage" placeholder="https://..." dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
+              <input type="text" id="gameCatalogImage" placeholder="https:
             </div>
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;">
@@ -5768,7 +5717,6 @@ class AppController {
   }
 }
 
-// إنشاء الكائن وتشغيله عند تحميل DOM
 document.addEventListener('DOMContentLoaded', () => {
   window.app = new AppController();
 });

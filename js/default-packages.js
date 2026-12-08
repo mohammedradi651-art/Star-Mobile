@@ -1,4 +1,3 @@
-// Generated from lib/data/*_packages.dart
 window.DEFAULT_TELECOM_CATALOG = {
   "yemen_mobile": {
     "iconUrl": "",

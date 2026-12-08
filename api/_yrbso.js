@@ -243,7 +243,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: norm };
   }
 
-  // 1. يمن موبايل (الجنوب: إشحن لي | بوابة الشمال: مزود الشمال المستقل)
   if (service === 'yemen' || service === 'yemen_north') {
     const ymCfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
     if (action === 'query' || action === 'queryoffer' || action === 'solfa') {
@@ -269,7 +268,6 @@ export async function handleYrbsoTelecom(body = {}) {
       const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
       const method = String(body.method || 'New').trim();
 
-      // 1. التفعيل المجاني من رصيد الرقم فقط عبر /yem (بدون /offeryem وبدون amount أو solfa)
       if (body.activationFromPhoneBalance === true) {
         const verification = await verifyYemenMobilePackageBalance(
           body,
@@ -304,7 +302,6 @@ export async function handleYrbsoTelecom(body = {}) {
         return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
       }
 
-      // 2. تعبئة الرصيد المتبقي أولاً ثم تفعيل الباقة من رصيد الرقم
       if (body.topUpBeforeOffer === true && Number(body.amount) > 0) {
         const billRes = await yrbsoRequest(
           '/yem',
@@ -378,7 +375,6 @@ export async function handleYrbsoTelecom(body = {}) {
     }
   }
 
-  // 2. يو (YOU / MTN)
   if (service === 'you' || service === 'mtn') {
     if (action === 'billoffer') {
       const num = String(body.num || body.packageid || body.offerid || '').trim();
@@ -405,7 +401,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
   }
 
-  // 3. سبأفون (شمال / جنوب / باقات / وحدات)
   if (service === 'sabaphone') {
     const num = String(body.num || body.amount || '').trim();
     const { httpStatus, data } = await yrbsoRequest('/sabaphone', {
@@ -456,7 +451,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
   }
 
-  // 4. واي (Why)
   if (service === 'why') {
     const rawNum = String(body.num || body.packageid || body.amount || '').trim();
     const parsedNum = Number(rawNum);
@@ -477,7 +471,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, action || 'bill', transid) };
   }
 
-  // 5. عدن نت (Aden Net)
   if (service === 'adenet' || service === 'aden_net') {
     if (action === 'query') {
       const { httpStatus, data } = await yrbsoRequest('/adenet', {
@@ -500,7 +493,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
   }
 
-  // 6. يمن فورجي (Yemen 4G)
   if (service === 'yem4g') {
     if (action === 'query') {
       const { httpStatus, data } = await yrbsoRequest('/yem4g', {
@@ -522,7 +514,6 @@ export async function handleYrbsoTelecom(body = {}) {
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
   }
 
-  // 7. الهاتف الثابت والإنترنت الأرضي (Yemen Post)
   if (service === 'post' || service === 'adsl' || service === 'line') {
     const postType = body.type || (service === 'line' ? 'line' : 'adsl');
     if (action === 'query') {

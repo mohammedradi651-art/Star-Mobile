@@ -1,12 +1,3 @@
-/**
- * api/offline-payment.js
- * معالجة طلبات التسديد بدون إنترنت (عبر رسائل SMS المشفرة بالتوكن الذكي أو كروت الشبكات)
- * الصيغة المشفرة:
- *   ##@{hash}@{timestamp}@{phone}@{amount}@{service}@{isPackage}@{isNorth}@{isFawry}@{offerId}
- * كروت الشبكات:
- *   CARD*{networkOwnerUid}*{price}[*{targetPhone}]
- */
-
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig, getSecrets } from './_env.js';
@@ -404,16 +395,9 @@ async function issueOfflineToken(authUser, request, token) {
   return { status: 200, body: { success: true, code } };
 }
 
-/**
- * فك وفحص التوكن البنكي المشفر أو كود الشبكات
- * الصيغة المشفرة:
- *   ##@{hash}@{timestamp}@{phone}@{amount}@{service}@{isPackage}@{isNorth}[@{isFawry}@{offerId}]
- * كروت الشبكات:
- *   CARD*{networkOwnerUid}*{price}[*{targetPhone}]
- */
 function parseOfflinePayload(raw) {
   const text = String(raw || '').trim();
-  // التوكن الموقّع من الخادم (اتصالات أو كروت شبكات).
+
   if (text.startsWith('##@')) {
     const parts = text.split('@');
     if (parts.length >= 8) {
@@ -424,7 +408,6 @@ function parseOfflinePayload(raw) {
       const amount = Number(parts[4]);
       const serviceKey = String(parts[5] || '').toUpperCase();
 
-      // توكن كروت الشبكات المحصّن: ##@{hash}@{ts}@{target}@{price}@CARD@{isExternal}@{networkId}@{classId}
       if (serviceKey === 'CARD' && parts.length >= 11) {
         const extFlag = parts[6] === 'Y' ? 'Y' : 'N';
         const networkId = String(parts[7] || '').trim().replace(/^local_/, '');
@@ -461,7 +444,6 @@ function parseOfflinePayload(raw) {
       const isFawry = parts[8] === 'Y';
       const offerId = String(parts[9] || '').trim();
 
-      // منع YOU عبر الرسائل نهائياً
       if (serviceKey === 'YOU') {
         return { error: 'disabled_service' };
       }
@@ -520,9 +502,6 @@ function parseOfflinePayload(raw) {
   return null;
 }
 
-/**
- * فحص سلفة يمن موبايل لحظياً عبر API الاتصالات (يدعم الجنوب والشمال)
- */
 async function queryYemenMobileSolfa(mobile, serviceName = 'yemen') {
   try {
     const res = await handleYrbsoTelecom({
@@ -878,7 +857,6 @@ export default async function handler(req, res) {
 
     const token = await getAccessToken();
 
-    // منع التكرار تماماً
     const lockId = crypto
       .createHash('sha256')
       .update(`${senderPhone}_${rawCode}`)
@@ -908,7 +886,6 @@ export default async function handler(req, res) {
       return res.status(cardResult.status).json(cardResult.body);
     }
 
-    // التحقق من توفر offerId عند طلب باقة يمن موبايل
     if (parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north') && !parsed.offerId) {
       const prevBal = Number(user.balance || 0);
       await appendUserHistory(user.uid, {
@@ -932,7 +909,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: false, reason: 'missing_offer_id' });
     }
 
-    // فحص السلفة الحية آلياً إذا كانت باقة يمن موبايل (جنوب أو شمال)
     let liveSolfa = 0;
     if (parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north')) {
       liveSolfa = await queryYemenMobileSolfa(parsed.target, parsed.service);
@@ -978,11 +954,9 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: false, reason: 'insufficient_balance' });
     }
 
-    // خصم الرصيد الإجمالي
     const newBalance = Math.round((prevBalance - totalRequiredAmount) * 100) / 100;
     await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
 
-    // بناء حمولة المزود مطابقة تماماً للتسديد بالإنترنت (TelecomApiService)
     const payload = {
       service: parsed.service,
       mobile: parsed.target,
@@ -1031,7 +1005,7 @@ export default async function handler(req, res) {
     const opTitle = 'سداد فاتورة';
 
     if (!providerOk && !providerPending) {
-      // إرجاع الرصيد كاملاً وتسجيل العملية كفاشلة في كشف الحساب
+
       await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
       await appendUserHistory(user.uid, {
         id: transid,

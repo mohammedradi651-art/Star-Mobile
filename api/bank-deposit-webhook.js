@@ -1,9 +1,3 @@
-/**
- * api/bank-deposit-webhook.js
- * نقطة استقبال إشعارات المشقاص (omqy.jawal) ورسائل بنك الكريمي (MFloos)
- * والمطابقة التلقائية الفورية مع أقل استهلاك ممكن لقراءات Firebase.
- */
-
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
@@ -84,8 +78,6 @@ async function getAccessToken() {
   cachedTokenExp = now + (json.expires_in || 3600);
   return cachedToken;
 }
-
-// ---------- Firestore Value Helpers ----------
 
 function toFsValue(val) {
   if (val === null || val === undefined) return { nullValue: null };
@@ -294,8 +286,6 @@ async function fsRunQuery(structuredQuery, token) {
     }));
 }
 
-// ---------- FCM Push Helpers ----------
-
 async function sendFcmToTopic(topic, dataPayload, token) {
   const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
   const stringData = {};
@@ -369,8 +359,6 @@ async function isAuthorizedAdmin(req) {
   return Boolean(await verifyAdminFirebaseIdToken(req));
 }
 
-// ---------- Main Handler ----------
-
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -383,7 +371,6 @@ export default async function handler(req, res) {
   try {
     const token = await getAccessToken();
 
-    // GET: Return logs & listener status for web dashboard (ONLY 2 Firestore reads total!)
     if (req.method === 'GET') {
       if (!await isAuthorizedAdmin(req)) {
         return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -408,7 +395,6 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     const action = body.action || 'incoming_deposit';
 
-    // 1. Listener Status Update (from AlQahoumAdmin)
     if (action === 'listener_status') {
       if (!await isAuthorizedAdmin(req)) {
         return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -425,7 +411,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, online });
     }
 
-    // 2. Incoming Bank Notification / SMS (stored in single compact doc bank_incoming_deposits/all)
     if (action === 'incoming_deposit') {
       if (!await isAuthorizedAdmin(req)) {
         return res.status(401).json({ success: false, error: 'Unauthorized' });
@@ -486,7 +471,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, ...result });
     }
 
-    // 3. Verify & Match Deposit (called by AlQahoum Customer App)
     if (action === 'verify_and_match_deposit') {
       const authUser = await verifyFirebaseIdToken(req);
       if (!authUser?.uid) {

@@ -1,11 +1,3 @@
-/**
- * api/webhook.js - سيرفر استقبال إشعارات وتحديثات العمليات من ستار موبايل
- * خاص بنظام وتطبيق وفاق للسداد الإلكتروني
- * 
- * الرابط على Vercel:
- * https://wefaq2.vercel.app/api/webhook
- */
-
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import {
@@ -27,7 +19,6 @@ function yemenIsoNow() {
   return new Date(yemenMs).toISOString().replace('Z', '+03:00');
 }
 
-// توليد توكن الوصول الآمن Google OAuth2 لسيرفرات FCM V1
 async function getFcmAccessToken() {
   const now = Math.floor(Date.now() / 1000);
   if (cachedFcmToken && now < (cachedFcmTokenExpiry - 300)) {
@@ -69,7 +60,6 @@ async function getFcmAccessToken() {
   return cachedFcmToken;
 }
 
-// دالة إرسال إشعار سحابي رسمي FCM V1 لهاتف العميل لإيقاظ الهاتف حتى لو كان التطبيق مغلقاً تماماً
 async function sendFcmPushToUser(fcmToken, { title, body, transid, type = 'operation_status' }) {
   if (!fcmToken || typeof fcmToken !== 'string' || fcmToken.trim().length < 10) return false;
   try {
@@ -132,14 +122,12 @@ async function sendFcmPushToUser(fcmToken, { title, body, transid, type = 'opera
   }
 }
 
-// دالة إرسال إشعار سحابي رسمي لإدارة التطبيق لإيقاظ الهاتف حتى لو كان التطبيق مغلقاً تماماً
 async function sendFcmPushToAdmin({ title, body, type = 'admin_alert', data = {} }) {
   try {
     const accessToken = await getFcmAccessToken();
     const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
     const tag = `admin_alert_${Date.now()}`;
 
-    // 1. إرسال إلى قناة المشتركين الإدارية topic: admin_alerts
     const topicPayload = {
       message: {
         topic: 'admin_alerts',
@@ -181,7 +169,6 @@ async function sendFcmPushToAdmin({ title, body, type = 'admin_alert', data = {}
       body: JSON.stringify(topicPayload)
     }).catch(e => console.warn('[Admin Topic Push]:', e));
 
-    // 2. إرسال إلى رموز الأجهزة المسجلة للمدراء
     const tokensDoc = await getFirestoreDoc('admin_config/fcm_tokens');
     if (tokensDoc && Array.isArray(tokensDoc.tokens)) {
       for (const t of tokensDoc.tokens) {
@@ -235,7 +222,6 @@ async function sendFcmPushToAdmin({ title, body, type = 'admin_alert', data = {}
   }
 }
 
-// دالة إرسال إشعار سحابي عام لجميع مستخدمي التطبيق عبر موضوع all_users
 async function sendFcmPushToAllUsers({ title, body }) {
   try {
     const accessToken = await getFcmAccessToken();
@@ -286,7 +272,6 @@ async function sendFcmPushToAllUsers({ title, body }) {
   }
 }
 
-// تحويل القيم إلى بنية Firestore REST API
 function toFirestoreValue(val) {
   if (val === null || val === undefined) return { nullValue: null };
   if (typeof val === 'boolean') return { booleanValue: val };
@@ -307,7 +292,6 @@ function toFirestoreValue(val) {
   return { stringValue: String(val) };
 }
 
-// تحويل بنية Firestore REST API إلى كائن جافاسكربت عادي
 function fromFirestoreValue(val) {
   if (!val) return null;
   if (val.stringValue !== undefined) return val.stringValue;
@@ -330,7 +314,6 @@ function fromFirestoreValue(val) {
   return null;
 }
 
-// دالة جلب مستند من فايربيس
 async function getFirestoreDoc(docPath) {
   try {
     const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}?key=${FIREBASE_CONFIG.apiKey}`;
@@ -354,7 +337,6 @@ async function getFirestoreDoc(docPath) {
   }
 }
 
-// دالة تحديث مستند في فايربيس (تنشئه إذا لم يكن موجوداً)
 async function patchFirestoreDoc(docPath, fieldsToUpdate, updateTime = '') {
   try {
     const fieldPaths = Object.keys(fieldsToUpdate);
@@ -381,7 +363,6 @@ async function patchFirestoreDoc(docPath, fieldsToUpdate, updateTime = '') {
   }
 }
 
-// جلب قائمة معرفات جميع العملاء
 async function listAllUserIds() {
   try {
     const url = `${FIREBASE_CONFIG.baseUrl}/users?pageSize=100&key=${FIREBASE_CONFIG.apiKey}`;
@@ -395,13 +376,11 @@ async function listAllUserIds() {
   }
 }
 
-// دالة العثور على موقع العملية في مصفوفة كشف العمليات (من الأحدث للأقدم)
 function findTransactionIndex(list, transid, mobile) {
   if (!Array.isArray(list)) return -1;
   const tStr = String(transid || '').trim();
   const mStr = String(mobile || '').trim();
 
-  // 1. أولاً: البحث الدقيق برقم العملية transid (مع استبعاد تام لعمليات التغذية والإيداع)
   if (tStr) {
     for (let i = list.length - 1; i >= 0; i--) {
       const item = list[i];
@@ -424,7 +403,6 @@ function findTransactionIndex(list, transid, mobile) {
     }
   }
 
-  // 2. ثانياً: إذا لم يتوفر transid أو لم نجد أي تطابق، نبحث بأحدث عملية معلقة لنفس رقم الهاتف
   if (mStr) {
     for (let i = list.length - 1; i >= 0; i--) {
       const item = list[i];
@@ -448,9 +426,8 @@ function findTransactionIndex(list, transid, mobile) {
   return -1;
 }
 
-// دالة البحث عن العميل والعملية في قاعدة البيانات
 async function findUserByTransaction(transid, mobile) {
-  // فحص كشف العمليات الموحد لجميع العملاء
+
   const userIds = await listAllUserIds();
   for (const uid of userIds) {
     const hist = await getFirestoreDoc(`users/${uid}/transactions/history`);
@@ -465,11 +442,10 @@ async function findUserByTransaction(transid, mobile) {
   return { uid: null, opData: null };
 }
 
-// دالة تحليل وقت إنشاء العملية بالملي ثانية مع مراعاة توقيت اليمن (+03:00) إذا غابت المنطقة الزمنية
 function parseTxCreatedAtMs(item) {
   const raw = String(item?.d || item?.createdAt || '').trim();
   if (!raw) return 0;
-  // تطبيق وفاق يحفظ d بصيغة ISO محلية بدون منطقة زمنية (توقيت اليمن +03:00)
+
   const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
   const normalized = (!hasTimezone && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw))
     ? `${raw}+03:00`
@@ -478,8 +454,6 @@ function parseTxCreatedAtMs(item) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-// دالة تحديث مستند العمليات الموحد users/{uid}/transactions/history داخل معاملة ذرية (Transaction)
-// لمنع الكتابة فوق عمليات متتالية خلال ثوانٍ (Race Condition)
 async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage) {
   try {
     const accessToken = await getFcmAccessToken();
@@ -548,7 +522,6 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
         const updatedList = [...historyDoc.list];
         const targetItem = updatedList[idx];
 
-        // حظر تعديل عمليات التغذية والإيداع من الويب هوك إطلاقاً
         const itemServiceName = String(targetItem.t || targetItem.op || targetItem.service || '');
         const itemCat = String(targetItem.cat || targetItem.type || '');
         if (
@@ -669,7 +642,6 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
   }
 }
 
-// دالة إرسال إشعار للعميل (سحابي FCM V1، مع خيار التخزين أو عدم التخزين في سجل الإشعارات)
 async function sendCustomerAppNotification(
   uid,
   title,
@@ -680,7 +652,7 @@ async function sendCustomerAppNotification(
   { storeInFirestore = true } = {}
 ) {
   try {
-    // 1. تحديث مستند الإشعارات داخل التطبيق users/{uid}/notifications/{uid} عند الطلب فقط
+
     if (storeInFirestore) {
       const notifPath = `users/${uid}/notifications/${uid}`;
       const existingNotif = await getFirestoreDoc(notifPath);
@@ -709,7 +681,6 @@ async function sendCustomerAppNotification(
       });
     }
 
-    // 2. إرسال إشعار سحابي رسمي FCM V1 يظهر في شريط إشعارات أندرويد حتى لو كان التطبيق مغلقاً تماماً
     let token = fcmToken;
     if (!token) {
       const userDoc = await getFirestoreDoc(`users/${uid}`);
@@ -730,7 +701,7 @@ async function sendCustomerAppNotification(
 }
 
 export default async function handler(req, res) {
-  // تفعيل CORS
+
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -740,7 +711,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    // 1. استخراج البيانات من الطلب (سواء كان POST أو GET)
+
     const payload = req.method === 'POST' ? (req.body || {}) : (req.query || {});
     const query = req.query || {};
     const action = String(payload.action || query.action || '').trim();
@@ -755,7 +726,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true });
     }
 
-    // حذف حساب المستخدم نهائياً من Firebase Authentication ومسح مستنداته وسجلاته من Firestore معاً بأسرع وقت
     if (action === 'admin_delete_user') {
       if (req.method !== 'POST') {
         return res.status(405).json({ success: false, message: 'Method not allowed' });
@@ -809,7 +779,6 @@ export default async function handler(req, res) {
       console.log(`[Admin Delete User] Processing simultaneous deletion for UID: ${deleteUid}`);
       const adminToken = await getFcmAccessToken();
 
-      // 1. مسح المستخدم من Firebase Auth بالتوازي مع مسح المجموعات والمستند
       const deleteAuthPromise = fetch(`https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/accounts:delete`, {
         method: 'POST',
         headers: {
@@ -819,7 +788,6 @@ export default async function handler(req, res) {
         body: JSON.stringify({ localId: deleteUid })
       }).then(r => r.json()).catch(e => ({ error: String(e) }));
 
-      // 2. كشف ومسح جميع المجموعات الفرعية للعميل بالكامل (ديناميكياً + قائمة شاملة لجميع المجموعات كالأجهزة user_devices وغيرها)
       const dynamicColsPromise = fetch(`${FIREBASE_CONFIG.baseUrl}/users/${deleteUid}:listCollectionIds`, {
         method: 'POST',
         headers: {
@@ -861,7 +829,6 @@ export default async function handler(req, res) {
         }));
       });
 
-      // 3. حذف المستند الرئيسي بعد مسح المجموعات الفرعية لضمان اختفائه التام من الكونسول
       const deleteDocPromise = deleteSubcolsPromise.then(() => {
         return fetch(`${FIREBASE_CONFIG.baseUrl}/users/${deleteUid}`, {
           method: 'DELETE',
@@ -869,7 +836,6 @@ export default async function handler(req, res) {
         }).then(r => r.status).catch(e => String(e));
       });
 
-      // تنفيذ كل عمليات الحذف معاً في نفس اللحظة
       const [authResult, docStatus] = await Promise.all([
         deleteAuthPromise,
         deleteDocPromise
@@ -915,7 +881,6 @@ export default async function handler(req, res) {
       const adminToken = await getFcmAccessToken();
       let resolvedUid = targetUidInput;
 
-      // Resolve UID via email lookup if UID is missing
       if (!resolvedUid && (targetEmailInput || targetPhoneInput)) {
         const lookupEmail = targetEmailInput || `${targetPhoneInput}@wefaq.com`;
         const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/accounts:lookup`, {
@@ -954,7 +919,6 @@ export default async function handler(req, res) {
 
       let result = await updateAuthPassword(resolvedUid);
 
-      // Fallback: if passed Firestore UID didn't match Auth localId, look up by email
       if (!result.ok && (targetEmailInput || targetPhoneInput)) {
         const fallbackEmail = targetEmailInput || `${targetPhoneInput}@wefaq.com`;
         const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/accounts:lookup`, {
@@ -1005,7 +969,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, message: 'Deletion request alert sent' });
     }
 
-    // توجيه التنبيهات الفورية المباشرة للإدارة (دعم فني / إيداعات / شبكات)
     if (action === 'admin_alert' || action === 'admin_support_message' || action === 'admin_deposit_alert' || action === 'admin_network_alert') {
       const alertTitle = String(payload.title || query.title || 'تنبيه إداري جديد').trim();
       const alertBody = String(payload.body || query.body || '').trim();
@@ -1062,7 +1025,6 @@ export default async function handler(req, res) {
     const message = String(payload.message || query.message || payload.providerMessage || '').trim();
     let serviceName = String(payload.service || query.service || payload.op || 'عملية إلكترونية').trim();
 
-    // دعم تحديثات مزود إشحن لي (Yrbso) عبر GET: ?action=done|ban&backpass=...&transid=...&message=...
     if (action === 'done' || action === 'ban') {
       const backpass = String(query.backpass || payload.backpass || '').trim();
       if (!verifyBackpass(transid, backpass)) {
@@ -1073,23 +1035,19 @@ export default async function handler(req, res) {
       readiness = action === 'done' ? 'جاهز' : 'فاشلة';
     }
 
-    // حظر واستبعاد عمليات الإيداع وتغذية الحساب تماماً من الويب هوك (تعتمد حصرياً وبشكل يدوي من تطبيق الإدارة)
     if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit') ||
         String(payload.t || query.t || '').includes('تغذية') || String(payload.t || query.t || '').includes('إيداع')) {
       console.log(`[AlQahoum Webhook] Deposit request ignored (${serviceName}) - strictly handled by Admin App.`);
       return res.status(200).send('OK (Deposit handled by admin)');
     }
 
-    // استخراج معرّف العميل إذا تم تمريره في الرابط أو في البودي
     let targetUid = String(query.userId || payload.userId || query.uid || payload.uid || '').trim();
 
-    // إذا تم تمرير رقم العملية كـ uid بالخطأ (أرقام فقط وطويلة)
     if (/^\d{9,}$/.test(targetUid)) {
       if (!transid) transid = targetUid;
       targetUid = '';
     }
 
-    // إذا لم تتوفر حالة صريحة في الطلب، نستعلم عن الحالة من مزود إشحن لي مباشرة
     if ((!status && !readiness) && transid) {
       try {
         const { data: statusData } = await yrbsoRequest('/info', {
@@ -1108,7 +1066,6 @@ export default async function handler(req, res) {
 
     console.log(`[AlQahoum Webhook] Incoming: transid=${transid}, mobile=${mobile}, status=${status}, uid=${targetUid}`);
 
-    // 2. العثور على حساب العميل وبيانات العملية إن لم يكن targetUid متوفراً
     let matchedOpData = null;
     if (!targetUid) {
       const searchRes = await findUserByTransaction(transid, mobile);
@@ -1134,13 +1091,11 @@ export default async function handler(req, res) {
     const isFailed = status === 'failed' || status === 'ban' || status === 'error' || readiness === 'فاشلة' || readiness === 'غير جاهز';
     const newStatusStr = isSuccess ? 'completed' : (isFailed ? 'failed' : 'pending');
 
-    // 3. تحديث مستند history الموحد للعميل فقط (تغيير الحالة من قيد الانتظار إلى جاهز أو غير جاهز مع الملاحظة)
     const historyResult = await updateHistoryDoc(targetUid, transid, mobile, newStatusStr, message);
     const matchedHistoryItem = historyResult?.item || null;
     const prevHistoryItem = historyResult?.prevItem || matchedOpData || null;
     const resolvedItem = matchedHistoryItem || matchedOpData;
 
-    // استخراج المبلغ والخدمة من كشف العمليات إن لم يصلا من المزود
     if (amount <= 0 && resolvedItem) {
       amount = Number(resolvedItem.a || resolvedItem.amount || 0);
     }
@@ -1149,7 +1104,6 @@ export default async function handler(req, res) {
     }
     const finalTransid = transid || resolvedItem?.transid || resolvedItem?.id || `${Date.now()}`;
 
-    // لا يُرسل إشعار سحابي إلا إذا كانت العملية فعلاً قيد الانتظار قبل الويب هوك ومضى على إنشائها أكثر من 30 ثانية
     const DELAY_THRESHOLD_SECONDS = 30;
     const wasPendingBefore = historyResult
       ? Boolean(historyResult.wasPendingBefore)
@@ -1161,7 +1115,6 @@ export default async function handler(req, res) {
     const elapsedSeconds = txDateMs > 0 ? (Date.now() - txDateMs) / 1000 : 0;
     const shouldSendNotification = wasPendingBefore && elapsedSeconds > DELAY_THRESHOLD_SECONDS;
 
-    // 4. معالجة حالة النجاح
     if (isSuccess) {
       if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit')) {
         return res.status(200).send('OK (Deposit ignored in success notification)');
@@ -1181,10 +1134,9 @@ export default async function handler(req, res) {
       return res.status(200).send('OK');
     }
 
-    // 5. معالجة حالة الفشل واسترجاع الرصيد للعميل
     if (isFailed) {
       let userFcmToken = null;
-      // إرجاع الرصيد فقط إن لم تكن المعاملة قد استرجعت مسبقاً
+
       if (amount > 0 && !resolvedItem?.refunded) {
         const userDoc = await getFirestoreDoc(`users/${targetUid}`);
         if (userDoc) {

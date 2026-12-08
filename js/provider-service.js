@@ -1,8 +1,3 @@
-/**
- * provider-service.js - خدمة الربط مع مزود خدمات الشبكات (Star Mobile API)
- * يدعم الاستعلام عن الرصيد، الشبكات، الفئات، والتحديث الآمن
- */
-
 class ProviderService {
   constructor(engine) {
     this.engine = engine;
@@ -34,13 +29,6 @@ class ProviderService {
     return state.accounts.providerConfig;
   }
 
-  /**
-   * استخراج الرابط الأساسي لواجهة البرمجة بدقة
-   */
-  /**
-   * جلب عمولات صاحب التطبيق من المزود الخارجي
-   * GET /api/external/v1/commission?month=YYYY-MM&months=all
-   */
   async fetchProviderCommissions(month = '', includeAll = true) {
     const params = new URLSearchParams();
     if (month) params.set('month', month);
@@ -65,9 +53,6 @@ class ProviderService {
     return url;
   }
 
-  /**
-   * إرسال طلب للمزود مع التحقق من الهيدرز ودعم GET و POST
-   */
   async request(endpoint, options = {}) {
     const config = this.getConfig();
     let method = 'POST';
@@ -150,10 +135,6 @@ class ProviderService {
     }
   }
 
-  /**
-   * استعلام الرصيد الحالي لدى المزود
-   * المسار: GET /balance (عبر وسيط الخادم الآمن)
-   */
   async queryBalance() {
     const res = await this.request('balance', { method: 'GET' });
     if (res.success && res.data && typeof res.data.balance !== 'undefined') {
@@ -193,15 +174,12 @@ class ProviderService {
     };
   }
 
-  /**
-   * جلب قائمة الشبكات المتاحة من المزود (POST /networks)
-   */
   async fetchNetworks() {
     const res = await this.request('networks', { method: 'POST', body: { action: 'list_networks' } });
     if (res.success && Array.isArray(res.data)) {
       return res.data;
     }
-    // بيانات احتياطية تطابق شبكات التطبيق الحقيقي
+
     return [
       { id: 'net-1', name: 'يمن موبايل - تسديد وباقات', location: 'صنعاء - عموم المحافظات', type: 'telecom' },
       { id: 'net-2', name: 'يو (YOU) - فواتير وباقات', location: 'اليمن', type: 'telecom' },
@@ -213,5 +191,4 @@ class ProviderService {
   }
 }
 
-// تصدير الكائن عالمياً
 window.providerService = new ProviderService(window.accountingEngine);

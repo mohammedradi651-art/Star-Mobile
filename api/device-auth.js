@@ -1,10 +1,3 @@
-/**
- * api/device-auth.js - إدارة إشعارات الدخول والتحقق من الأجهزة الجديدة عبر SMS
- *
- * الرابط على Vercel:
- * https://wefaq2.vercel.app/api/device-auth
- */
-
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import {

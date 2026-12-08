@@ -1,11 +1,3 @@
-/**
- * api/wallet.js - بوابة العمليات المالية الآمنة (خصم، استرجاع، تحويل بين المشتركين)
- * يتم التحقق من هوية العميل عبر Firebase ID Token وتنفيذ العمليات ذرياً عبر Firestore REST API
- *
- * الرابط على Vercel:
- * https://wefaq2.vercel.app/api/wallet
- */
-
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
@@ -542,7 +534,6 @@ async function handleRefund(uid, body) {
     const item = { ...list[foundIdx] };
     const currentBalance = Number(userData.balance || 0);
 
-    // منع تكرار الاسترجاع لنفس العملية
     if (String(item.s || '') === 'failed') {
       return {
         writes: [],
