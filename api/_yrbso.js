@@ -267,6 +267,9 @@ export async function handleYrbsoTelecom(body = {}) {
     }
     if (action === 'billoffer') {
       const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
+      const method = String(body.method || 'New').trim();
+
+      // 1. التفعيل المجاني من رصيد الرقم فقط عبر /yem (بدون /offeryem وبدون amount أو solfa)
       if (body.activationFromPhoneBalance === true) {
         const verification = await verifyYemenMobilePackageBalance(
           body,
@@ -285,8 +288,57 @@ export async function handleYrbsoTelecom(body = {}) {
             },
           };
         }
+        const { httpStatus, data } = await yrbsoRequest(
+          '/yem',
+          {
+            action: 'billoffer',
+            mobile,
+            transid,
+            offerid: offerCode,
+            method,
+            backurl: WEBHOOK_BACKURL,
+            backpass,
+          },
+          ymCfg
+        );
+        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
       }
-      const method = String(body.method || 'New').trim();
+
+      // 2. تعبئة الرصيد المتبقي أولاً ثم تفعيل الباقة من رصيد الرقم
+      if (body.topUpBeforeOffer === true && Number(body.amount) > 0) {
+        const billRes = await yrbsoRequest(
+          '/yem',
+          {
+            action: 'bill',
+            mobile,
+            transid,
+            amount: body.amount,
+            backurl: WEBHOOK_BACKURL,
+            backpass,
+          },
+          ymCfg
+        );
+        const normBill = normalizeYrbsoResponse(billRes.data, 'bill', transid);
+        if (normBill.resultCode !== '0' && normBill.resultCode !== '1') {
+          return { httpStatus: billRes.httpStatus, data: normBill };
+        }
+        const offerTid = `${transid.slice(0, 7)}9`;
+        const { httpStatus, data } = await yrbsoRequest(
+          '/yem',
+          {
+            action: 'billoffer',
+            mobile,
+            transid: offerTid,
+            offerid: offerCode,
+            method,
+            backurl: WEBHOOK_BACKURL,
+            backpass,
+          },
+          ymCfg
+        );
+        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+      }
+
       const hasSolfa =
         body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
       if (hasSolfa) {
