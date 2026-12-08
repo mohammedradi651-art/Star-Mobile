@@ -7,6 +7,7 @@ import {
   verifyOtpResetToken,
 } from './_auth.js';
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
+import { syncAgentCustomerBalance } from './_agent-sync.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -1290,6 +1291,13 @@ export default async function handler(req, res) {
           const newBalance = Number((currentBalance + amount).toFixed(2));
 
           await patchFirestoreDoc(`users/${targetUid}`, { balance: newBalance });
+          if (userDoc.parentAgentId) {
+            await syncAgentCustomerBalance({
+              agentUid: userDoc.parentAgentId,
+              customerUid: targetUid,
+              newBalance,
+            });
+          }
           console.log(`[AlQahoum Webhook] Refunded ${amount} YER to ${targetUid}. New balance: ${newBalance}`);
         }
       }

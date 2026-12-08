@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
+import { syncAgentCustomerBalance } from './_agent-sync.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -349,7 +350,7 @@ async function handleDeduct(uid, body, allowZero = false) {
     throw new HttpError(400, 'معرّف العملية غير صالح.');
   }
 
-  return runFirestoreTransaction(async (accessToken, tx) => {
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
     const userPath = `users/${uid}`;
     const historyPath = `users/${uid}/transactions/history`;
     const opsPath = walletOperationsDocPath(uid);
@@ -488,9 +489,27 @@ async function handleDeduct(uid, body, allowZero = false) {
 
     return {
       writes,
-      response,
+      response: {
+        ...response,
+        ...(amt > 0 && userData.parentAgentId
+          ? {
+              _syncTargets: [
+                {
+                  agentUid: String(userData.parentAgentId),
+                  customerUid: uid,
+                  newBalance,
+                },
+              ],
+            }
+          : {}),
+      },
     };
   });
+  if (Array.isArray(txResult?._syncTargets)) {
+    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
+    delete txResult._syncTargets;
+  }
+  return txResult;
 }
 
 export async function handleRefund(uid, body) {
@@ -507,7 +526,7 @@ export async function handleRefund(uid, body) {
     throw new HttpError(400, 'مبلغ الاسترجاع غير صالح.');
   }
 
-  return runFirestoreTransaction(async (accessToken, tx) => {
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
     const userPath = `users/${uid}`;
     const historyPath = `users/${uid}/transactions/history`;
 
@@ -621,9 +640,25 @@ export async function handleRefund(uid, body) {
         fcmToken: String(userData.fcmToken || ''),
         mobile: String(item.p || item.phone || ''),
         serviceName: String(body.serviceName || item.op || item.t || 'عملية سداد'),
+        ...(userData.parentAgentId
+          ? {
+              _syncTargets: [
+                {
+                  agentUid: String(userData.parentAgentId),
+                  customerUid: uid,
+                  newBalance,
+                },
+              ],
+            }
+          : {}),
       },
     };
   });
+  if (Array.isArray(txResult?._syncTargets)) {
+    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
+    delete txResult._syncTargets;
+  }
+  return txResult;
 }
 
 export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد المبلغ بنجاح !' } = {}) {
@@ -694,7 +729,7 @@ async function handleTransfer(uid, body) {
     throw new HttpError(400, 'لا يمكنك التحويل إلى نفس حسابك.');
   }
 
-  return runFirestoreTransaction(async (accessToken, tx) => {
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
     const senderPath = `users/${uid}`;
     const senderHistoryPath = `users/${uid}/transactions/history`;
     const recipientPath = `users/${recipientUid}`;
@@ -934,11 +969,35 @@ async function handleTransfer(uid, body) {
       }),
     ];
 
+    const syncTargets = [];
+    if (senderData.parentAgentId) {
+      syncTargets.push({
+        agentUid: String(senderData.parentAgentId),
+        customerUid: uid,
+        newBalance: senderNewBalance,
+      });
+    }
+    if (recipientData.parentAgentId) {
+      syncTargets.push({
+        agentUid: String(recipientData.parentAgentId),
+        customerUid: recipientUid,
+        newBalance: recipientNewBalance,
+      });
+    }
+
     return {
       writes,
-      response,
+      response: {
+        ...response,
+        ...(syncTargets.length > 0 ? { _syncTargets: syncTargets } : {}),
+      },
     };
   });
+  if (Array.isArray(txResult?._syncTargets)) {
+    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
+    delete txResult._syncTargets;
+  }
+  return txResult;
 }
 
 export default async function handler(req, res) {
