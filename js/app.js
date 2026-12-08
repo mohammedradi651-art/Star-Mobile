@@ -2973,20 +2973,7 @@ class AppController {
           </div>
 
           <div id="homeBannerInputs" style="display:flex; flex-direction:column; gap:12px;">
-            ${homeBanners.length === 0 ? `
-              <div class="login-field home-banner-row" style="margin:0;">
-                <input type="url" class="form-control home-banner-url-input" dir="ltr" placeholder="https://example.com/banner.jpg" />
-              </div>
-            ` : homeBanners.map((url) => `
-              <div class="login-field home-banner-row" style="margin:0;">
-                <div style="display:flex; gap:8px; align-items:center;">
-                  <input type="url" class="form-control home-banner-url-input" dir="ltr" value="${url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" placeholder="https:
-                  <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
-                    <i class="fa-solid fa-trash"></i>
-                  </button>
-                </div>
-              </div>
-            `).join('')}
+            ${(homeBanners.length === 0 ? [''] : homeBanners).map((url) => this._renderHomeBannerRowHtml(url)).join('')}
           </div>
 
           <div style="display:flex; justify-content:flex-end; margin-top:18px;">
@@ -3011,21 +2998,53 @@ class AppController {
     });
   }
 
+  _renderHomeBannerRowHtml(url = '') {
+    const safeUrl = String(url || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    const hasUrl = Boolean(String(url || '').trim());
+    return `
+      <div class="login-field home-banner-row" style="margin:0; padding:12px; border:1px solid #e2e8f0; border-radius:14px; background:#f8fafc;">
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div style="width:150px; height:64px; flex:none; border-radius:10px; overflow:hidden; border:1px solid #cbd5e1; background:#fff; display:flex; align-items:center; justify-content:center; position:relative;">
+            <img src="${safeUrl}" alt="معاينة البانر" style="width:100%; height:100%; object-fit:cover; display:${hasUrl ? 'block' : 'none'};" onload="this.style.display='block'; if(this.nextElementSibling) this.nextElementSibling.style.display='none';" onerror="this.style.display='none'; if(this.nextElementSibling) { this.nextElementSibling.style.display='flex'; this.nextElementSibling.textContent = this.getAttribute('src') ? 'تعذر تحميل الصورة' : 'لا توجد صورة'; }" />
+            <div style="display:${hasUrl ? 'none' : 'flex'}; align-items:center; justify-content:center; text-align:center; font-size:11px; font-weight:700; color:#dc2626; padding:4px;">${hasUrl ? 'جاري التحميل...' : 'لا توجد صورة'}</div>
+          </div>
+          <input type="url" class="form-control home-banner-url-input" dir="ltr" value="${safeUrl}" placeholder="https://example.com/banner.jpg" oninput="app.updateHomeBannerPreview(this)" style="flex:1; min-width:220px; direction:ltr; text-align:left; background:#fff;" />
+          <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  updateHomeBannerPreview(inputEl) {
+    const row = inputEl?.closest('.home-banner-row');
+    if (!row) return;
+    const img = row.querySelector('img');
+    const msg = img?.nextElementSibling;
+    const val = (inputEl.value || '').trim();
+    if (!img) return;
+    if (!val) {
+      img.style.display = 'none';
+      img.removeAttribute('src');
+      if (msg) {
+        msg.style.display = 'flex';
+        msg.textContent = 'لا توجد صورة';
+      }
+      return;
+    }
+    if (msg) msg.style.display = 'none';
+    img.style.display = 'block';
+    img.src = val;
+  }
+
   addHomeBannerInput() {
     const container = document.getElementById('homeBannerInputs');
     if (!container) return;
-    const row = document.createElement('div');
-    row.className = 'login-field home-banner-row';
-    row.style.margin = '0';
-    row.innerHTML = `
-      <div style="display:flex; gap:8px; align-items:center;">
-        <input type="url" class="form-control home-banner-url-input" dir="ltr" placeholder="https://example.com/banner.jpg" style="direction:ltr; text-align:left;" />
-        <button type="button" onclick="this.closest('.home-banner-row').remove()" title="حذف البانر" style="width:42px; height:42px; flex:none; border:none; border-radius:10px; background:#fef2f2; color:#dc2626; cursor:pointer;">
-          <i class="fa-solid fa-trash"></i>
-        </button>
-      </div>
-    `;
-    container.appendChild(row);
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = this._renderHomeBannerRowHtml('');
+    const row = wrapper.firstElementChild;
+    if (row) container.appendChild(row);
   }
 
   filterRatesCards(query) {
@@ -5214,7 +5233,7 @@ class AppController {
             </div>
             <div>
               <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">رابط صورة اللعبة</label>
-              <input type="text" id="gameCatalogImage" placeholder="https:
+              <input type="text" id="gameCatalogImage" placeholder="https://..." dir="ltr" style="width:100%;padding:10px 12px;border:1px solid var(--border-light);border-radius:10px;">
             </div>
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;">
