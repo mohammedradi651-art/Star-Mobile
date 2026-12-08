@@ -160,6 +160,42 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   };
 }
 
+async function verifyYemenMobilePackageBalance(body, mobile, transid, cfg) {
+  const packageAmount = Number(body.packageAmount);
+  if (!Number.isFinite(packageAmount) || packageAmount <= 0) {
+    return { error: 'قيمة الباقة غير صالحة للتحقق من الرصيد.' };
+  }
+
+  const [queryResult, solfaResult] = await Promise.all([
+    yrbsoRequest('/yem', { action: 'query', mobile, transid }, cfg),
+    yrbsoRequest('/yem', { action: 'solfa', mobile, transid }, cfg),
+  ]);
+  const query = normalizeYrbsoResponse(queryResult.data, 'query', transid);
+  const solfa = normalizeYrbsoResponse(solfaResult.data, 'solfa', transid);
+  if (query.resultCode !== '0' || solfa.resultCode !== '0') {
+    return { error: 'تعذر التحقق من رصيد الرقم أو السلفة من المزود.' };
+  }
+
+  const balanceMatch = String(query.balance ?? '')
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/,/g, '')
+    .match(/-?\d+(?:\.\d+)?/);
+  const phoneBalance = Number(balanceMatch?.[0]);
+  if (!Number.isFinite(phoneBalance) || phoneBalance < 0) {
+    return { error: 'تعذر قراءة رصيد الرقم من المزود.' };
+  }
+  const hasSolfa =
+    solfa.isLoan === true ||
+    !['', '0', 'false'].includes(String(solfa.solfa ?? '').trim().toLowerCase());
+  if (hasSolfa) {
+    return { error: 'لا يمكن تفعيل الباقة مجاناً مع وجود سلفة على الرقم.' };
+  }
+  if (phoneBalance < packageAmount * 0.826) {
+    return { error: 'رصيد الرقم غير كافٍ لتفعيل الباقة من رصيد الهاتف.' };
+  }
+  return { phoneBalance };
+}
+
 export async function handleYrbsoTelecom(body = {}) {
   const service = String(body.service || '').trim().toLowerCase();
   const action = String(body.action || '').trim().toLowerCase();
@@ -231,6 +267,25 @@ export async function handleYrbsoTelecom(body = {}) {
     }
     if (action === 'billoffer') {
       const offerCode = String(body.offerkey || body.offerid || body.packageid || '').trim();
+      if (body.activationFromPhoneBalance === true) {
+        const verification = await verifyYemenMobilePackageBalance(
+          body,
+          mobile,
+          transid,
+          ymCfg
+        );
+        if (verification.error) {
+          return {
+            httpStatus: 400,
+            data: {
+              resultCode: '-1',
+              status: 'failed',
+              resultDesc: verification.error,
+              transid,
+            },
+          };
+        }
+      }
       const method = String(body.method || 'New').trim();
       const hasSolfa =
         body.solfa !== undefined && body.solfa !== null && String(body.solfa).trim() !== '';
@@ -245,6 +300,7 @@ export async function handleYrbsoTelecom(body = {}) {
             offerkey: offerCode,
             method,
             solfa: solfaFlag,
+            amount: body.amount,
             backurl: WEBHOOK_BACKURL,
             backpass,
           },
@@ -260,6 +316,7 @@ export async function handleYrbsoTelecom(body = {}) {
           transid,
           offerid: offerCode,
           method,
+          amount: body.amount,
           backurl: WEBHOOK_BACKURL,
           backpass,
         },

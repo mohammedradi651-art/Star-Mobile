@@ -301,17 +301,30 @@ function buildHistoryEntry({
   return entry;
 }
 
-async function handleDeduct(uid, body) {
+async function handleDeduct(uid, body, allowZero = false) {
   const amt = Number(body.amount);
   const transactionType = String(body.transactionType || '').trim();
+  const operationAction = allowZero ? 'record-free' : 'deduct';
   const extraData =
     body.extraData && typeof body.extraData === 'object' ? body.extraData : {};
   const operationId = String(
     extraData.transactionId || extraData.operationId || ''
   ).trim();
 
-  if (!Number.isFinite(amt) || amt <= 0) {
+  if (!Number.isFinite(amt) || amt < 0 || (amt === 0 && !allowZero)) {
     throw new HttpError(400, 'مبلغ العملية غير صالح.');
+  }
+  if (
+    allowZero &&
+    (amt !== 0 ||
+      transactionType !== 'تفعيل باقة من رصيد الهاتف' ||
+      !String(extraData.targetPhone || '').trim() ||
+      !String(extraData.transid || '').trim() ||
+      !String(extraData.category || '').trim() ||
+      !['yemen', 'yemen_north'].includes(String(extraData.service || '')) ||
+      String(extraData.status || '') !== 'pending')
+  ) {
+    throw new HttpError(400, 'بيانات تسجيل تفعيل الباقة المجاني غير مكتملة.');
   }
   if (!transactionType) {
     throw new HttpError(400, 'نوع العملية مطلوب.');
@@ -326,7 +339,7 @@ async function handleDeduct(uid, body) {
   return runFirestoreTransaction(async (accessToken, tx) => {
     const userPath = `users/${uid}`;
     const historyPath = `users/${uid}/transactions/history`;
-    const operationPath = walletOperationPath(uid, 'deduct', operationId);
+    const operationPath = walletOperationPath(uid, operationAction, operationId);
 
     const [userData, operationData] = await Promise.all([
       getDocInTx(accessToken, userPath, tx),
@@ -334,7 +347,7 @@ async function handleDeduct(uid, body) {
     ]);
     if (operationData) {
       if (
-        operationData.action !== 'deduct' ||
+        operationData.action !== operationAction ||
         operationData.operationId !== operationId ||
         Number(operationData.amount) !== amt ||
         operationData.transactionType !== transactionType ||
@@ -356,7 +369,7 @@ async function handleDeduct(uid, body) {
     }
 
     const currentBalance = Number(userData.balance || 0);
-    if (currentBalance < amt || currentBalance <= 0) {
+    if (amt > 0 && (currentBalance < amt || currentBalance <= 0)) {
       throw new HttpError(
         400,
         `رصيدك الحالي (${currentBalance.toFixed(2)} ريال) لا يكفي لتنفيذ العملية بقيمة (${amt.toFixed(2)} ريال). يرجى شحن الرصيد أولاً.`
@@ -405,7 +418,7 @@ async function handleDeduct(uid, body) {
             update: {
               name: docName(operationPath),
               fields: {
-                action: toFirestoreValue('deduct'),
+                action: toFirestoreValue(operationAction),
                 operationId: toFirestoreValue(operationId),
                 amount: toFirestoreValue(amt),
                 transactionType: toFirestoreValue(transactionType),
@@ -427,8 +440,9 @@ async function handleDeduct(uid, body) {
       previousBalance: currentBalance,
       newBalance,
     };
-    const writes = [
-      {
+    const writes = [];
+    if (amt > 0) {
+      writes.push({
         update: {
           name: docName(userPath),
           fields: {
@@ -437,7 +451,9 @@ async function handleDeduct(uid, body) {
         },
         updateMask: { fieldPaths: ['balance'] },
         currentDocument: { exists: true },
-      },
+      });
+    }
+    writes.push(
       {
         update: {
           name: docName(historyPath),
@@ -453,7 +469,7 @@ async function handleDeduct(uid, body) {
         update: {
           name: docName(operationPath),
           fields: {
-            action: toFirestoreValue('deduct'),
+            action: toFirestoreValue(operationAction),
             operationId: toFirestoreValue(operationId),
             amount: toFirestoreValue(amt),
             transactionType: toFirestoreValue(transactionType),
@@ -463,7 +479,7 @@ async function handleDeduct(uid, body) {
         },
         currentDocument: { exists: false },
       },
-    ];
+    );
 
     return {
       writes,
@@ -896,6 +912,10 @@ export default async function handler(req, res) {
 
     if (action === 'deduct') {
       const result = await handleDeduct(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'record-free') {
+      const result = await handleDeduct(authUser.uid, body, true);
       return res.status(200).json(result);
     }
     if (action === 'refund') {
