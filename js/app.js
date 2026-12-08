@@ -3381,13 +3381,14 @@ class AppController {
             <table style="width:100%; border-collapse:collapse;">
               <thead>
                 <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
-                  <th style="padding:12px; text-align:right; font-size:13px; color:#334155; width:60%;">اسم الخدمة</th>
-                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:28%;">النسبة (مثال: 0.02)</th>
-                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:12%;">إجراء</th>
+                  <th style="padding:12px; text-align:right; font-size:13px; color:#334155; width:46%;">اسم الخدمة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:20%;">النسبة (مثال: 0.02)</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:24%;">الربح من كل 1000 ر.ي</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:10%;">إجراء</th>
                 </tr>
               </thead>
               <tbody id="advCommRatesBody">
-                <tr><td colspan="3" style="text-align:center; padding:24px; color:var(--text-muted);">جاري تحميل النسب...</td></tr>
+                <tr><td colspan="4" style="text-align:center; padding:24px; color:var(--text-muted);">جاري تحميل النسب...</td></tr>
               </tbody>
             </table>
           </div>
@@ -3876,12 +3877,27 @@ class AppController {
     if (el) el.style.display = el.style.display === 'none' ? 'table-row' : 'none';
   }
 
+  _formatAdvRatePreviewHtml(rawVal) {
+    const num = Number(rawVal || 0);
+    if (!Number.isFinite(num) || num <= 0) {
+      return '<span style="color:#64748b; font-size:12px; font-weight:700;">0% (0 ر.ي)</span>';
+    }
+    const pct = Math.round(num * 10000) / 100;
+    const per1000 = Math.round(num * 1000 * 100) / 100;
+    return `<span style="display:inline-block; background:#fef2f2; color:#B20443; border:1px solid #fecdd3; padding:5px 10px; border-radius:8px; font-size:12.5px; font-weight:800;">${pct}% ← ${per1000} ر.ي</span>`;
+  }
+
+  updateAdvRatePreview(idx, val) {
+    const el = document.getElementById(`advRatePreview_${idx}`);
+    if (el) el.innerHTML = this._formatAdvRatePreviewHtml(val);
+  }
+
   _renderAdvancedCommissionRows() {
     const tbody = document.getElementById('advCommRatesBody');
     if (!tbody) return;
     const rates = this._advRatesCache || [];
     if (rates.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="3" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد خدمات. اضغط "إضافة خدمة جديدة".</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد خدمات. اضغط "إضافة خدمة جديدة".</td></tr>';
       return;
     }
     tbody.innerHTML = rates.map((r, idx) => `
@@ -3890,7 +3906,10 @@ class AppController {
           <input type="text" class="form-control adv-rate-name" data-idx="${idx}" value="${String(r.service || '').replace(/"/g, '&quot;')}" placeholder="اسم الخدمة" />
         </td>
         <td style="padding:8px 10px;">
-          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" style="direction:ltr; text-align:center; font-weight:700;" />
+          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" oninput="app.updateAdvRatePreview(${idx}, this.value)" style="direction:ltr; text-align:center; font-weight:700;" />
+        </td>
+        <td style="padding:8px 10px; text-align:center;" id="advRatePreview_${idx}">
+          ${this._formatAdvRatePreviewHtml(r.rate)}
         </td>
         <td style="padding:8px 10px; text-align:center;">
           <button type="button" onclick="app.removeAdvancedCommissionRow(${idx})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:8px; padding:8px 12px; cursor:pointer; font-weight:700;" title="حذف">
