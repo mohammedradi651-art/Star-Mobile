@@ -478,76 +478,191 @@ function parseTxCreatedAtMs(item) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-// دالة تحديث مستند العمليات الموحد users/{uid}/transactions/history
+// دالة تحديث مستند العمليات الموحد users/{uid}/transactions/history داخل معاملة ذرية (Transaction)
+// لمنع الكتابة فوق عمليات متتالية خلال ثوانٍ (Race Condition)
 async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage) {
   try {
-    const historyDoc = await getFirestoreDoc(`users/${uid}/transactions/history`);
-    if (!historyDoc || !Array.isArray(historyDoc.list)) return null;
+    const accessToken = await getFcmAccessToken();
+    const docPath = `users/${uid}/transactions/history`;
+    const fullDocName = `projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${docPath}`;
 
-    const idx = findTransactionIndex(historyDoc.list, transid, mobile);
-    if (idx === -1) return null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const txRes = await fetch(`${FIREBASE_CONFIG.baseUrl}:beginTransaction`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ options: { readWrite: {} } }),
+      });
+      if (!txRes.ok) break;
+      const { transaction } = await txRes.json();
 
-    const isSuccess = newStatus === 'completed' || newStatus === 'success';
-    const isFailed = newStatus === 'failed';
+      try {
+        const getRes = await fetch(
+          `${FIREBASE_CONFIG.baseUrl}/${docPath}?transaction=${encodeURIComponent(transaction)}`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!getRes.ok) {
+          await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ transaction }),
+          }).catch(() => {});
+          return null;
+        }
 
-    const updatedList = [...historyDoc.list];
-    const targetItem = updatedList[idx];
+        const rawDoc = await getRes.json();
+        const historyDoc = fromFirestoreFields(rawDoc.fields || {});
+        if (!historyDoc || !Array.isArray(historyDoc.list)) {
+          await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ transaction }),
+          }).catch(() => {});
+          return null;
+        }
 
-    // حظر تعديل عمليات التغذية والإيداع من الويب هوك إطلاقاً
-    const itemServiceName = String(targetItem.t || targetItem.op || targetItem.service || '');
-    const itemCat = String(targetItem.cat || targetItem.type || '');
-    if (itemServiceName.includes('تغذية') || itemServiceName.includes('إيداع') || itemCat.includes('إيداع') || itemCat.includes('deposit')) {
-      return null;
+        const idx = findTransactionIndex(historyDoc.list, transid, mobile);
+        if (idx === -1) {
+          await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ transaction }),
+          }).catch(() => {});
+          return null;
+        }
+
+        const isSuccess = newStatus === 'completed' || newStatus === 'success';
+        const isFailed = newStatus === 'failed';
+
+        const updatedList = [...historyDoc.list];
+        const targetItem = updatedList[idx];
+
+        // حظر تعديل عمليات التغذية والإيداع من الويب هوك إطلاقاً
+        const itemServiceName = String(targetItem.t || targetItem.op || targetItem.service || '');
+        const itemCat = String(targetItem.cat || targetItem.type || '');
+        if (
+          itemServiceName.includes('تغذية') ||
+          itemServiceName.includes('إيداع') ||
+          itemCat.includes('إيداع') ||
+          itemCat.includes('deposit')
+        ) {
+          await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ transaction }),
+          }).catch(() => {});
+          return null;
+        }
+
+        const prevStatus = String(targetItem.s || targetItem.status || '').trim();
+        const prevReadiness = String(targetItem.r || targetItem.readiness || '').trim();
+        const wasPendingBefore = prevStatus === 'pending' || prevReadiness === 'قيد الانتظار';
+        const isPending = newStatus === 'pending';
+        const wasTerminal =
+          prevStatus === 'completed' ||
+          prevStatus === 'success' ||
+          prevStatus === 'failed' ||
+          prevReadiness === 'جاهز' ||
+          prevReadiness === 'جاهزة' ||
+          prevReadiness === 'غير جاهز' ||
+          prevReadiness === 'فاشلة';
+
+        if (isPending && wasTerminal) {
+          await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ transaction }),
+          }).catch(() => {});
+          return {
+            item: targetItem,
+            prevItem: targetItem,
+            wasPendingBefore,
+          };
+        }
+
+        const status = isSuccess ? 'completed' : isFailed ? 'failed' : 'pending';
+        const readiness = isSuccess ? 'جاهز' : isFailed ? 'غير جاهز' : 'قيد الانتظار';
+        const msg = isSuccess
+          ? 'تم تسديد المبلغ بنجاح !'
+          : providerMessage || (isPending ? 'استلم المزود الطلب والعملية قيد التنفيذ' : 'رفض من المزود');
+
+        updatedList[idx] = {
+          ...targetItem,
+          s: status,
+          r: readiness,
+          readiness,
+          note: msg,
+          notes: msg,
+          fail_reason: isFailed ? msg : (isPending ? targetItem.fail_reason : null),
+          refunded: isFailed ? true : targetItem.refunded,
+        };
+
+        const commitRes = await fetch(`${FIREBASE_CONFIG.baseUrl}:commit`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            transaction,
+            writes: [
+              {
+                update: {
+                  name: fullDocName,
+                  fields: {
+                    list: toFirestoreValue(updatedList),
+                    lastUpdated: toFirestoreValue(yemenIsoNow()),
+                  },
+                },
+                updateMask: { fieldPaths: ['list', 'lastUpdated'] },
+              },
+            ],
+          }),
+        });
+
+        if (commitRes.status === 409 && attempt < 3) {
+          continue;
+        }
+        if (!commitRes.ok) {
+          throw new Error(`commit failed: ${commitRes.status}`);
+        }
+
+        return {
+          item: updatedList[idx],
+          prevItem: targetItem,
+          wasPendingBefore,
+        };
+      } catch (innerErr) {
+        await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ transaction }),
+        }).catch(() => {});
+        if (attempt < 3) continue;
+        throw innerErr;
+      }
     }
-
-    const prevStatus = String(targetItem.s || targetItem.status || '').trim();
-    const prevReadiness = String(targetItem.r || targetItem.readiness || '').trim();
-    const wasPendingBefore = prevStatus === 'pending' || prevReadiness === 'قيد الانتظار';
-    const isPending = newStatus === 'pending';
-    const wasTerminal =
-      prevStatus === 'completed' ||
-      prevStatus === 'success' ||
-      prevStatus === 'failed' ||
-      prevReadiness === 'جاهز' ||
-      prevReadiness === 'جاهزة' ||
-      prevReadiness === 'غير جاهز' ||
-      prevReadiness === 'فاشلة';
-
-    if (isPending && wasTerminal) {
-      return {
-        item: targetItem,
-        prevItem: targetItem,
-        wasPendingBefore,
-      };
-    }
-
-    const status = isSuccess ? 'completed' : isFailed ? 'failed' : 'pending';
-    const readiness = isSuccess ? 'جاهز' : isFailed ? 'غير جاهز' : 'قيد الانتظار';
-    const msg = isSuccess
-      ? 'تم تسديد المبلغ بنجاح !'
-      : providerMessage || (isPending ? 'استلم المزود الطلب والعملية قيد التنفيذ' : 'رفض من المزود');
-
-    updatedList[idx] = {
-      ...targetItem,
-      s: status,
-      r: readiness,
-      readiness,
-      note: msg,
-      notes: msg,
-      fail_reason: isFailed ? msg : (isPending ? targetItem.fail_reason : null),
-      refunded: isFailed ? true : targetItem.refunded
-    };
-
-    await patchFirestoreDoc(`users/${uid}/transactions/history`, {
-      list: updatedList,
-      lastUpdated: yemenIsoNow()
-    });
-
-    return {
-      item: updatedList[idx],
-      prevItem: targetItem,
-      wasPendingBefore
-    };
+    return null;
   } catch (e) {
     console.warn('Could not update history doc:', e);
     return null;
