@@ -3,6 +3,11 @@ import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
 const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
 
+function getWebhookBackurl(uid = '') {
+  const clean = String(uid || '').trim();
+  return clean ? `${WEBHOOK_BACKURL}/${encodeURIComponent(clean)}` : WEBHOOK_BACKURL;
+}
+
 function md5(str) {
   return crypto.createHash('md5').update(String(str)).digest('hex');
 }
@@ -211,12 +216,13 @@ async function verifyYemenMobilePackageBalance(body, mobile, transid, cfg) {
   return { phoneBalance };
 }
 
-export async function handleYrbsoTelecom(body = {}) {
+export async function handleYrbsoTelecom(body = {}, uid = '') {
   const service = String(body.service || '').trim().toLowerCase();
   const action = String(body.action || '').trim().toLowerCase();
   const mobile = String(body.mobile || '').trim();
   const transid = String(body.transid || Date.now().toString().slice(-8)).trim();
   const backpass = signBackpass(transid);
+  const backurl = getWebhookBackurl(uid);
 
   if (action === 'balance') {
     const { httpStatus, data } = await yrbsoRequest('/info', {
@@ -276,7 +282,7 @@ export async function handleYrbsoTelecom(body = {}) {
           mobile,
           transid,
           amount: body.amount,
-          backurl: WEBHOOK_BACKURL,
+          backurl,
           backpass,
         },
         ymCfg
@@ -313,7 +319,7 @@ export async function handleYrbsoTelecom(body = {}) {
             transid,
             offerid: offerCode,
             method,
-            backurl: WEBHOOK_BACKURL,
+            backurl,
             backpass,
           },
           ymCfg
@@ -329,7 +335,7 @@ export async function handleYrbsoTelecom(body = {}) {
             mobile,
             transid,
             amount: body.amount,
-            backurl: WEBHOOK_BACKURL,
+            backurl,
             backpass,
           },
           ymCfg
@@ -347,7 +353,7 @@ export async function handleYrbsoTelecom(body = {}) {
             transid: offerTid,
             offerid: offerCode,
             method,
-            backurl: WEBHOOK_BACKURL,
+            backurl,
             backpass,
           },
           ymCfg
@@ -369,7 +375,7 @@ export async function handleYrbsoTelecom(body = {}) {
             method,
             solfa: solfaFlag,
             amount: body.amount,
-            backurl: WEBHOOK_BACKURL,
+            backurl,
             backpass,
           },
           ymCfg
@@ -385,7 +391,7 @@ export async function handleYrbsoTelecom(body = {}) {
           offerid: offerCode,
           method,
           amount: body.amount,
-          backurl: WEBHOOK_BACKURL,
+          backurl,
           backpass,
         },
         ymCfg
@@ -401,7 +407,7 @@ export async function handleYrbsoTelecom(body = {}) {
         mobile,
         transid,
         num,
-        backurl: WEBHOOK_BACKURL,
+        backurl,
         backpass,
       });
       return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
@@ -414,7 +420,7 @@ export async function handleYrbsoTelecom(body = {}) {
       num,
       type: body.type || 'prepaid',
       israsid: body.israsid,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -427,7 +433,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       num,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -439,7 +445,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       num,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
@@ -452,7 +458,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       num,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -464,7 +470,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       num,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -484,7 +490,7 @@ export async function handleYrbsoTelecom(body = {}) {
       num,
       rasid: body.rasid ?? body.israsid,
       packageid: body.packageid,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, action || 'bill', transid) };
@@ -506,7 +512,7 @@ export async function handleYrbsoTelecom(body = {}) {
       mobile,
       transid,
       num,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -527,7 +533,7 @@ export async function handleYrbsoTelecom(body = {}) {
       transid,
       amount: body.amount,
       type: body.type || '1',
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };
@@ -550,7 +556,7 @@ export async function handleYrbsoTelecom(body = {}) {
       transid,
       amount: body.amount,
       type: postType,
-      backurl: WEBHOOK_BACKURL,
+      backurl,
       backpass,
     });
     return { httpStatus, data: normalizeYrbsoResponse(data, 'bill', transid) };

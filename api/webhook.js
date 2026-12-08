@@ -1106,6 +1106,13 @@ export default async function handler(req, res) {
     }
 
     let targetUid = String(query.userId || payload.userId || query.uid || payload.uid || '').trim();
+    if (!targetUid && req.url) {
+      const pathPart = String(req.url).split('?')[0];
+      const match = pathPart.match(/\/api\/webhook\/([^/?#]+)/);
+      if (match && match[1]) {
+        targetUid = decodeURIComponent(match[1]).trim();
+      }
+    }
 
     if (/^\d{9,}$/.test(targetUid)) {
       if (!transid) transid = targetUid;
@@ -1161,9 +1168,8 @@ export default async function handler(req, res) {
 
     let matchedOpData = null;
     if (!targetUid) {
-      const searchRes = await findUserByTransaction(transid, mobile);
-      targetUid = searchRes.uid;
-      matchedOpData = searchRes.opData;
+      console.warn(`[AlQahoum Webhook] Missing uid in webhook callback for transid=${transid}, mobile=${mobile} (skipping full scan to save reads)`);
+      return res.status(200).send('OK (No uid provided)');
     }
 
     if (!targetUid) {
