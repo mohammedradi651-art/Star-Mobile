@@ -3417,7 +3417,12 @@ class AppController {
   async loadBankMonitorData() {
     const tbody = document.getElementById('bdLogsBody');
     try {
-      const res = await this.firebase._authFetch('/api/bank-deposit-webhook');
+      const sessionToken = this.auth?.getSessionToken?.() || '';
+      const res = await fetch('/api/bank-deposit-webhook', {
+        headers: {
+          'x-admin-session': sessionToken,
+        },
+      });
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'تعذر جلب سجل الإيداعات');

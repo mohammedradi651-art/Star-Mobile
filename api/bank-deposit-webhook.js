@@ -10,6 +10,7 @@ import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import {
   verifyFirebaseIdToken,
   verifyAdminFirebaseIdToken,
+  isAdminAuthorized,
 } from './_auth.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
@@ -364,6 +365,7 @@ function detectBankKind(bankName = '', bankId = '') {
 }
 
 async function isAuthorizedAdmin(req) {
+  if (isAdminAuthorized(req)) return true;
   return Boolean(await verifyAdminFirebaseIdToken(req));
 }
 
@@ -374,7 +376,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization'
+    'Content-Type, Authorization, x-admin-session, x-webhook-secret'
   );
   if (req.method === 'OPTIONS') return res.status(200).end();
 
