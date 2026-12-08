@@ -63,18 +63,28 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}, cfg = getYrbsoC
   }
 
   const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
-  const fullUrl = `${cfg.baseUrl}${cleanPath}?${search.toString()}`;
-
-  const res = await fetchWithTimeout(fullUrl, 20000);
-  const text = await res.text();
-  let parsed = null;
-  try {
-    parsed = JSON.parse(text);
-  } catch (_) {}
-  if (parsed && typeof parsed === 'object') {
-    return { httpStatus: res.status, data: parsed };
+  const urls = [cfg.baseUrl, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx);
+  let lastError = null;
+  for (let i = 0; i < urls.length; i++) {
+    const base = urls[i];
+    const fullUrl = `${base}${cleanPath}?${search.toString()}`;
+    const timeoutMs = i === 0 && urls.length > 1 ? 8000 : 12000;
+    try {
+      const res = await fetchWithTimeout(fullUrl, timeoutMs);
+      const text = await res.text();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch (_) {}
+      if (parsed && typeof parsed === 'object') {
+        return { httpStatus: res.status, data: parsed };
+      }
+      lastError = new Error(`Non-JSON response from ${base}: ${res.status}`);
+    } catch (err) {
+      lastError = err;
+    }
   }
-  throw new Error(`Non-JSON response from ${cfg.baseUrl}: ${res.status}`);
+  throw lastError || new Error(`Failed to reach provider ${cfg.baseUrl}`);
 }
 
 export function normalizeYrbsoResponse(raw, action = '', transid = '') {
