@@ -2302,23 +2302,23 @@ class FirebaseService {
    */
   async fetchAdvancedCommissionsConfig() {
     const defaultRates = [
-      { service: 'يمن موبايل - رصيد', rate: 0.02 },
-      { service: 'يمن موبايل - فوري', rate: 0.02 },
-      { service: 'يمن موبايل - باقات', rate: 0.02 },
-      { service: 'الشبكات', rate: 0.02 },
-      { service: 'باقات الربط الموحد', rate: 0.015 },
-      { service: 'يو - رصيد', rate: 0.04 },
-      { service: 'يو - فوري', rate: 0.04 },
-      { service: 'يو - باقات', rate: 0.04 },
-      { service: 'عدن نت', rate: 0.02 },
-      { service: 'يمن فورجي', rate: 0.02 },
-      { service: 'الهاتف الثابت', rate: 0.02 },
-      { service: 'الإنترنت الأرضي', rate: 0.02 },
-      { service: 'منظومة الوادي', rate: 0.02 },
-      { service: 'الكهرباء', rate: 0.02 },
-      { service: 'الماء', rate: 0.02 },
-      { service: 'ببجي موبايل', rate: 0.03 },
-      { service: 'فري فاير', rate: 0.03 }
+      { service: 'يمن موبايل - رصيد', rate: 0 },
+      { service: 'يمن موبايل - فوري', rate: 0 },
+      { service: 'يمن موبايل - باقات', rate: 0 },
+      { service: 'الشبكات', rate: 0 },
+      { service: 'باقات الربط الموحد', rate: 0 },
+      { service: 'يو - رصيد', rate: 0 },
+      { service: 'يو - فوري', rate: 0 },
+      { service: 'يو - باقات', rate: 0 },
+      { service: 'عدن نت', rate: 0 },
+      { service: 'يمن فورجي', rate: 0 },
+      { service: 'الهاتف الثابت', rate: 0 },
+      { service: 'الإنترنت الأرضي', rate: 0 },
+      { service: 'منظومة الوادي', rate: 0 },
+      { service: 'الكهرباء', rate: 0 },
+      { service: 'الماء', rate: 0 },
+      { service: 'ببجي موبايل', rate: 0 },
+      { service: 'فري فاير', rate: 0 }
     ];
     try {
       const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
@@ -2366,12 +2366,24 @@ class FirebaseService {
   }
 
   _matchCommissionRate(tx, rates) {
+    const rateServiceKey = String(tx.rateServiceKey || '').trim().toLowerCase();
     const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.operationType || ''} ${tx.net || ''} ${tx.network || ''} ${tx.cat || ''} ${tx.category || ''} ${tx.itemType || ''} ${tx.serviceName || ''} ${tx.note || ''} ${tx.notes || ''} ${tx.networkName || ''}`.toLowerCase();
     const findByKeywords = (mustAll) =>
       rates.find(r => {
         const s = String(r.service || '').toLowerCase();
         return mustAll.every(k => s.includes(k));
       }) || null;
+
+    if (
+      rateServiceKey === 'you_unified' ||
+      text.includes('الربط الموحد') ||
+      text.includes('الموحد') ||
+      text.includes('موحدة') ||
+      text.includes('unified')
+    ) {
+      const unified = findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
+      if (unified) return unified;
+    }
 
     for (const item of rates) {
       const svc = String(item.service || '').trim().toLowerCase();
@@ -2387,7 +2399,14 @@ class FirebaseService {
       if (cardMatch) return cardMatch;
     }
 
-    if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('فورجي') || text.includes('4g')) {
+    if (text.includes('موبايل') || text.includes('yemen') || text.includes('مزايا')) {
+      if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
+      if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
+        return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
+      }
+      return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
+    }
+    if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('yem4g') || text.includes('فورجي') || text.includes('4g')) {
       return findByKeywords(['فورجي']) || findByKeywords(['4g']);
     }
     if (text.includes('عدن نت') || text.includes('عدن') || text.includes('aden')) {
@@ -2408,17 +2427,17 @@ class FirebaseService {
     if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
       return findByKeywords(['فري فاير']);
     }
-    if (text.includes('موبايل') || text.includes('yemen')) {
-      if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
-      if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
-        return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
-      }
-      return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
-    }
-    if (text.includes('الربط الموحد') || text.includes('الموحد') || text.includes('موحدة')) {
-      return findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
-    }
-    if (text.includes('يو') || text.includes('you') || text.includes('mtn')) {
+    const isYou =
+      String(tx.service || '').toLowerCase() === 'you' ||
+      String(tx.service || '').toLowerCase() === 'mtn' ||
+      /\b(you|mtn)\b/.test(text) ||
+      text.includes('تسديد يو') ||
+      text.includes('رصيد يو') ||
+      text.includes('فوري يو') ||
+      text.includes('باقات يو') ||
+      text.includes('باقة يو') ||
+      text.includes('يو -');
+    if (isYou) {
       if (text.includes('فوري')) return findByKeywords(['يو', 'فوري']) || findByKeywords(['يو']);
       if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
       return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
@@ -2521,7 +2540,7 @@ class FirebaseService {
       if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
       const typeStr = String(tx.t || tx.transactionType || '');
-      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
+      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
 
       const rawDate = String(tx.d || tx.date || tx.createdAt || '');
       if (!rawDate.startsWith(prefixYmdOrYm)) continue;
@@ -2785,7 +2804,7 @@ class FirebaseService {
       if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
       const typeStr = String(tx.t || tx.transactionType || '');
-      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية')) continue;
+      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
 
       const rawDate = String(tx.d || tx.date || tx.createdAt || '');
       if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;

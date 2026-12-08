@@ -10,26 +10,6 @@ import { getFirebaseConfig, getFcmConfig } from './_env.js';
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
 
-const DEFAULT_RATES = [
-  { service: 'يمن موبايل - رصيد', rate: 0.02 },
-  { service: 'يمن موبايل - فوري', rate: 0.02 },
-  { service: 'يمن موبايل - باقات', rate: 0.02 },
-  { service: 'الشبكات', rate: 0.02 },
-  { service: 'باقات الربط الموحد', rate: 0.015 },
-  { service: 'يو - رصيد', rate: 0.04 },
-  { service: 'يو - فوري', rate: 0.04 },
-  { service: 'يو - باقات', rate: 0.04 },
-  { service: 'عدن نت', rate: 0.02 },
-  { service: 'يمن فورجي', rate: 0.02 },
-  { service: 'الهاتف الثابت', rate: 0.02 },
-  { service: 'الإنترنت الأرضي', rate: 0.02 },
-  { service: 'منظومة الوادي', rate: 0.02 },
-  { service: 'الكهرباء', rate: 0.02 },
-  { service: 'الماء', rate: 0.02 },
-  { service: 'ببجي موبايل', rate: 0.03 },
-  { service: 'فري فاير', rate: 0.03 }
-];
-
 let cachedAccessToken = null;
 let cachedTokenExpiry = 0;
 
@@ -128,12 +108,24 @@ function isNorthGatewayTx(tx) {
 }
 
 function matchRate(tx, rates) {
+  const rateServiceKey = String(tx.rateServiceKey || '').trim().toLowerCase();
   const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.operationType || ''} ${tx.net || ''} ${tx.network || ''} ${tx.cat || ''} ${tx.category || ''} ${tx.itemType || ''} ${tx.serviceName || ''} ${tx.note || ''} ${tx.notes || ''} ${tx.networkName || ''}`.toLowerCase();
   const findByKeywords = (mustAll) =>
     rates.find((r) => {
       const s = String(r.service || '').toLowerCase();
       return mustAll.every((k) => s.includes(k));
     }) || null;
+
+  if (
+    rateServiceKey === 'you_unified' ||
+    text.includes('الربط الموحد') ||
+    text.includes('الموحد') ||
+    text.includes('موحدة') ||
+    text.includes('unified')
+  ) {
+    const unified = findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
+    if (unified) return unified;
+  }
 
   for (const r of rates) {
     const svc = String(r.service || '').trim().toLowerCase();
@@ -149,7 +141,14 @@ function matchRate(tx, rates) {
     if (cardMatch) return cardMatch;
   }
 
-  if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('فورجي') || text.includes('4g')) {
+  if (text.includes('موبايل') || text.includes('yemen') || text.includes('مزايا')) {
+    if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
+    if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
+      return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
+    }
+    return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
+  }
+  if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('yem4g') || text.includes('فورجي') || text.includes('4g')) {
     return findByKeywords(['فورجي']) || findByKeywords(['4g']);
   }
   if (text.includes('عدن نت') || text.includes('عدن') || text.includes('aden')) {
@@ -170,17 +169,17 @@ function matchRate(tx, rates) {
   if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
     return findByKeywords(['فري فاير']);
   }
-  if (text.includes('موبايل') || text.includes('yemen')) {
-    if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
-    if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
-      return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
-    }
-    return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
-  }
-  if (text.includes('الربط الموحد') || text.includes('الموحد') || text.includes('موحدة')) {
-    return findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
-  }
-  if (text.includes('يو') || text.includes('you') || text.includes('mtn')) {
+  const isYou =
+    String(tx.service || '').toLowerCase() === 'you' ||
+    String(tx.service || '').toLowerCase() === 'mtn' ||
+    /\b(you|mtn)\b/.test(text) ||
+    text.includes('تسديد يو') ||
+    text.includes('رصيد يو') ||
+    text.includes('فوري يو') ||
+    text.includes('باقات يو') ||
+    text.includes('باقة يو') ||
+    text.includes('يو -');
+  if (isYou) {
     if (text.includes('فوري')) return findByKeywords(['يو', 'فوري']) || findByKeywords(['يو']);
     if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
     return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
@@ -239,8 +238,8 @@ export default async function handler(req, res) {
     const accessToken = await getAccessToken();
     const targetYmd = (req.query?.date || '').trim() || getYesterdayYemenYmd();
 
-    // 1. جلب نسب الخدمات
-    let rates = DEFAULT_RATES;
+    // 1. جلب نسب الخدمات حصراً من Firestore (settings/advanced_commissions) بدون أي نسب ثابتة في السيرفر
+    let rates = [];
     const ratesRes = await fetch(
       `${FIREBASE_CONFIG.baseUrl}/settings/advanced_commissions`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -250,14 +249,25 @@ export default async function handler(req, res) {
       const parsed = fromFsValue(rDoc.fields?.rates);
       if (Array.isArray(parsed) && parsed.length > 0) rates = parsed;
     }
+    if (rates.length === 0) {
+      return res.status(200).json({ ok: true, targetYmd, sentCount: 0, reason: 'no_rates_configured' });
+    }
 
-    // 2. جلب قائمة العملاء
-    const usersRes = await fetch(`${FIREBASE_CONFIG.baseUrl}/users?pageSize=300`, {
-      headers: { Authorization: `Bearer ${accessToken}` }
-    });
-    if (!usersRes.ok) throw new Error(`Users fetch failed ${usersRes.status}`);
-    const usersJson = await usersRes.json();
-    const userDocs = usersJson.documents || [];
+    // 2. جلب قائمة العملاء كاملة (مع التصفح pagination لأكثر من 300 عميل)
+    const userDocs = [];
+    let pageToken = '';
+    do {
+      const url = `${FIREBASE_CONFIG.baseUrl}/users?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      const usersRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!usersRes.ok) throw new Error(`Users fetch failed ${usersRes.status}`);
+      const usersJson = await usersRes.json();
+      if (Array.isArray(usersJson.documents)) {
+        userDocs.push(...usersJson.documents);
+      }
+      pageToken = usersJson.nextPageToken || '';
+    } while (pageToken);
 
     // خريطة التابعين لكل وكيل (parentAgentId => [childUid, ...])
     const childrenByAgent = new Map();
