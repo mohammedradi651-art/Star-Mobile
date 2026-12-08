@@ -7,6 +7,12 @@ function md5(str) {
   return crypto.createHash('md5').update(String(str)).digest('hex');
 }
 
+function isPendingYrbsoResponse(description) {
+  return /تم استلام طلبك|قيد (?:التنفيذ|المعالجة)|under\s+process|under\s+proccess/i.test(
+    String(description || '')
+  );
+}
+
 export function generateYrbsoToken(transid, mobile, cfg = getYrbsoConfig()) {
   const hashPassword = md5(cfg.password);
   return md5(`${hashPassword}${transid}${cfg.username}${mobile}`);
@@ -130,6 +136,8 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
     normalizedCode = '0';
   } else if (
     rawCode === '-2' ||
+    rawCode === '1' ||
+    isPendingYrbsoResponse(rawDesc) ||
     descLower.includes('under process') ||
     descLower.includes('under proccess')
   ) {
@@ -144,6 +152,9 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   return {
     ...raw,
     resultCode: normalizedCode,
+    ...(normalizedCode === '1'
+      ? { status: 'pending', readiness: 'قيد الانتظار' }
+      : {}),
     resultDesc: finalDesc,
     transid: raw.transid || transid,
   };
@@ -476,13 +487,18 @@ export async function handleYrbsoGame(body = {}) {
     cfg
   );
   const resultCode = String(data?.resultCode ?? '').trim();
+  const resultDesc = String(data?.resultDesc ?? data?.message ?? '');
+  const pending = resultCode === '1' || resultCode === '-2' ||
+    isPendingYrbsoResponse(resultDesc);
   return {
     httpStatus,
     data: {
       ...data,
-      success: resultCode === '0',
-      resultCode,
-      resultDesc: String(data?.resultDesc ?? data?.message ?? ''),
+      success: resultCode === '0' && !pending,
+      pending,
+      status: pending ? 'pending' : (resultCode === '0' ? 'success' : 'failed'),
+      resultCode: pending ? '1' : resultCode,
+      resultDesc,
       transid: data?.transid || transid,
     },
   };

@@ -489,7 +489,6 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
 
     const isSuccess = newStatus === 'completed' || newStatus === 'success';
     const isFailed = newStatus === 'failed';
-    const msg = isSuccess ? 'تم تسديد المبلغ بنجاح !' : (providerMessage || 'رفض من المزود');
 
     const updatedList = [...historyDoc.list];
     const targetItem = updatedList[idx];
@@ -504,15 +503,38 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
     const prevStatus = String(targetItem.s || targetItem.status || '').trim();
     const prevReadiness = String(targetItem.r || targetItem.readiness || '').trim();
     const wasPendingBefore = prevStatus === 'pending' || prevReadiness === 'قيد الانتظار';
+    const isPending = newStatus === 'pending';
+    const wasTerminal =
+      prevStatus === 'completed' ||
+      prevStatus === 'success' ||
+      prevStatus === 'failed' ||
+      prevReadiness === 'جاهز' ||
+      prevReadiness === 'جاهزة' ||
+      prevReadiness === 'غير جاهز' ||
+      prevReadiness === 'فاشلة';
+
+    if (isPending && wasTerminal) {
+      return {
+        item: targetItem,
+        prevItem: targetItem,
+        wasPendingBefore,
+      };
+    }
+
+    const status = isSuccess ? 'completed' : isFailed ? 'failed' : 'pending';
+    const readiness = isSuccess ? 'جاهز' : isFailed ? 'غير جاهز' : 'قيد الانتظار';
+    const msg = isSuccess
+      ? 'تم تسديد المبلغ بنجاح !'
+      : providerMessage || (isPending ? 'استلم المزود الطلب والعملية قيد التنفيذ' : 'رفض من المزود');
 
     updatedList[idx] = {
       ...targetItem,
-      s: isSuccess ? 'completed' : 'failed',
-      r: isSuccess ? 'جاهز' : 'غير جاهز',
-      readiness: isSuccess ? 'جاهز' : 'غير جاهز',
+      s: status,
+      r: readiness,
+      readiness,
       note: msg,
       notes: msg,
-      fail_reason: isFailed ? msg : null,
+      fail_reason: isFailed ? msg : (isPending ? targetItem.fail_reason : null),
       refunded: isFailed ? true : targetItem.refunded
     };
 
