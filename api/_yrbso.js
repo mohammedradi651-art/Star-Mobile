@@ -86,37 +86,52 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   const rawDesc = String(raw.resultDesc ?? raw.message ?? '').trim();
   const descLower = rawDesc.toLowerCase();
 
-  if (action === 'status' && rawCode === '0') {
-    const isDone = String(raw.isDone ?? '') === '1';
-    const isBan = String(raw.isBan ?? '') === '1';
-    if (isDone) {
+  if (action === 'status') {
+    if (rawCode === '0') {
+      const isDone = String(raw.isDone ?? '') === '1';
+      const isBan = String(raw.isBan ?? '') === '1';
+      if (isDone) {
+        return {
+          ...raw,
+          resultCode: '0',
+          status: 'success',
+          readiness: 'جاهز',
+          resultDesc: rawDesc || 'success',
+          transid: raw.transid || transid,
+        };
+      }
+      if (isBan) {
+        return {
+          ...raw,
+          resultCode: '-1',
+          status: 'failed',
+          readiness: 'فاشلة',
+          resultDesc: String(
+            raw.reason || raw.resultDesc || raw.desc || rawDesc || 'تم إلغاء العملية من المزود'
+          ),
+          transid: raw.transid || transid,
+        };
+      }
       return {
         ...raw,
-        resultCode: '0',
-        status: 'success',
-        readiness: 'جاهز',
-        resultDesc: rawDesc || 'success',
+        resultCode: '1',
+        status: 'pending',
+        readiness: 'قيد الانتظار',
+        resultDesc: rawDesc || 'قيد المعالجة',
         transid: raw.transid || transid,
       };
     }
-    if (isBan) {
+    if (/not\s*exists|not\s*found|غير\s*موجود|لا\s*يوجد/i.test(rawDesc)) {
       return {
         ...raw,
-        resultCode: '-1',
-        status: 'failed',
-        readiness: 'فاشلة',
-        resultDesc: String(raw.reason || rawDesc || 'تم إلغاء العملية من المزود'),
+        resultCode: '1',
+        status: 'pending',
+        statusUnknown: true,
+        readiness: 'قيد الانتظار',
+        resultDesc: 'قيد المراجعة لدى المزود',
         transid: raw.transid || transid,
       };
     }
-    return {
-      ...raw,
-      resultCode: '1',
-      status: 'pending',
-      readiness: 'قيد الانتظار',
-      resultDesc: rawDesc || 'قيد المعالجة',
-      transid: raw.transid || transid,
-    };
   }
 
   if (action === 'solfa' && rawCode === '0') {
@@ -224,7 +239,11 @@ export async function handleYrbsoTelecom(body = {}) {
       cfg
     );
     const norm = normalizeYrbsoResponse(data, 'status', transid);
-    if (service !== 'yemen_north' && norm.resultCode === '-1' && process.env.NORTH_PROVIDER_USERID) {
+    if (
+      service !== 'yemen_north' &&
+      (norm.resultCode !== '0' || norm.statusUnknown) &&
+      process.env.NORTH_PROVIDER_USERID
+    ) {
       try {
         const northCfg = getYrbsoNorthConfig();
         const northRes = await yrbsoRequest(

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { getFirebaseConfig, getFcmConfig, getYrbsoNorthConfig } from './_env.js';
 import {
   verifyFirebaseIdToken,
   verifyAdminFirebaseIdToken,
@@ -1044,7 +1044,20 @@ export default async function handler(req, res) {
     let status = String(payload.status || query.status || '').toLowerCase().trim();
     let readiness = String(payload.readiness || query.readiness || '').trim();
     let amount = Number(payload.amount || query.amount || 0);
-    const message = String(payload.message || query.message || payload.providerMessage || '').trim();
+    let message = String(
+      payload.reason ||
+        query.reason ||
+        payload.resultDesc ||
+        query.resultDesc ||
+        payload.desc ||
+        query.desc ||
+        payload.message ||
+        query.message ||
+        payload.providerMessage ||
+        payload.note ||
+        query.note ||
+        ''
+    ).trim();
     let serviceName = String(payload.service || query.service || payload.op || 'عملية إلكترونية').trim();
 
     if (action === 'done' || action === 'ban') {
@@ -1070,17 +1083,46 @@ export default async function handler(req, res) {
       targetUid = '';
     }
 
-    if ((!status && !readiness) && transid) {
+    const needsProviderStatusQuery = (!status && !readiness) || (status === 'failed' && !message);
+    if (needsProviderStatusQuery && transid) {
       try {
-        const { data: statusData } = await yrbsoRequest('/info', {
+        let statusRes = await yrbsoRequest('/info', {
           action: 'status',
           transid,
           mobile,
         });
-        const norm = normalizeYrbsoResponse(statusData, 'status', transid);
-        status = String(norm.status || '').toLowerCase();
-        readiness = String(norm.readiness || '');
+        let norm = normalizeYrbsoResponse(statusRes.data, 'status', transid);
+        if ((norm.statusUnknown || String(statusRes.data?.resultCode ?? '') !== '0') && process.env.NORTH_PROVIDER_USERID) {
+          try {
+            const northCfg = getYrbsoNorthConfig();
+            const northRes = await yrbsoRequest(
+              '/info',
+              { action: 'status', transid, mobile: mobile || northCfg.username },
+              northCfg
+            );
+            if (String(northRes.data?.resultCode ?? '') === '0') {
+              statusRes = northRes;
+              norm = normalizeYrbsoResponse(northRes.data, 'status', transid);
+            }
+          } catch (_) {}
+        }
+        if (!status && !readiness && !norm.statusUnknown) {
+          status = String(norm.status || '').toLowerCase();
+          readiness = String(norm.readiness || '');
+        }
         if (!amount && norm.price) amount = Number(norm.price);
+        if (!message && !norm.statusUnknown) {
+          const providerMsg = String(
+            statusRes.data?.reason ||
+              statusRes.data?.resultDesc ||
+              statusRes.data?.desc ||
+              norm.resultDesc ||
+              ''
+          ).trim();
+          if (providerMsg && providerMsg !== 'success' && providerMsg !== 'فشلت العملية') {
+            message = providerMsg;
+          }
+        }
       } catch (e) {
         console.warn('Error querying Yrbso status in webhook:', e);
       }
