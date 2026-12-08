@@ -766,6 +766,9 @@ export default async function handler(req, res) {
     const payload = req.method === 'POST' ? (req.body || {}) : (req.query || {});
     const query = req.query || {};
     const action = String(payload.action || query.action || '').trim();
+    if (action === 'done' || action === 'ban' || query.transid || payload.transid) {
+      console.log('[Webhook Hit]', req.method, req.url, 'action=', action);
+    }
 
     if (action === 'admin_verify_access') {
       if (req.method !== 'POST') {
@@ -1122,20 +1125,29 @@ export default async function handler(req, res) {
     const needsProviderStatusQuery = (!status && !readiness) || (status === 'failed' && !message);
     if (needsProviderStatusQuery && transid) {
       try {
-        let statusRes = await yrbsoRequest('/info', {
-          action: 'status',
-          transid,
-          mobile,
-        });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Provider status lookup timeout')), 2500)
+        );
+        let statusRes = await Promise.race([
+          yrbsoRequest('/info', {
+            action: 'status',
+            transid,
+            mobile,
+          }),
+          timeoutPromise,
+        ]);
         let norm = normalizeYrbsoResponse(statusRes.data, 'status', transid);
-        if ((norm.statusUnknown || String(statusRes.data?.resultCode ?? '') !== '0') && process.env.NORTH_PROVIDER_USERID) {
+        if (!status && !readiness && (norm.statusUnknown || String(statusRes.data?.resultCode ?? '') !== '0') && process.env.NORTH_PROVIDER_USERID) {
           try {
             const northCfg = getYrbsoNorthConfig();
-            const northRes = await yrbsoRequest(
-              '/info',
-              { action: 'status', transid, mobile: mobile || northCfg.username },
-              northCfg
-            );
+            const northRes = await Promise.race([
+              yrbsoRequest(
+                '/info',
+                { action: 'status', transid, mobile: mobile || northCfg.username },
+                northCfg
+              ),
+              timeoutPromise,
+            ]);
             if (String(northRes.data?.resultCode ?? '') === '0') {
               statusRes = northRes;
               norm = normalizeYrbsoResponse(northRes.data, 'status', transid);
@@ -1160,7 +1172,7 @@ export default async function handler(req, res) {
           }
         }
       } catch (e) {
-        console.warn('Error querying Yrbso status in webhook:', e);
+        console.warn('Error querying Yrbso status in webhook:', e?.message || e);
       }
     }
 
