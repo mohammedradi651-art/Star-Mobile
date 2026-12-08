@@ -458,13 +458,18 @@ export async function handleYrbsoTelecom(body = {}) {
 
   // 4. واي (Why)
   if (service === 'why') {
-    const num = String(body.num || body.packageid || body.amount || '').trim();
+    const rawNum = String(body.num || body.packageid || body.amount || '').trim();
+    const parsedNum = Number(rawNum);
+    const num =
+      rawNum && !Number.isNaN(parsedNum) && Number.isInteger(parsedNum)
+        ? String(parsedNum)
+        : rawNum;
     const { httpStatus, data } = await yrbsoRequest('/why', {
       action: 'bill',
       mobile,
       transid,
       num,
-      rasid: body.rasid,
+      rasid: body.rasid ?? body.israsid,
       packageid: body.packageid,
       backurl: WEBHOOK_BACKURL,
       backpass,
