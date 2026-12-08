@@ -116,12 +116,33 @@ function docName(docPath) {
   return `projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${docPath}`;
 }
 
-function walletOperationPath(uid, action, operationId) {
-  const key = crypto
+function walletOperationsDocPath(uid) {
+  return `users/${uid}/wallet_operations/recent`;
+}
+
+function walletOperationKey(action, operationId) {
+  return crypto
     .createHash('sha256')
     .update(`${action}:${operationId}`)
     .digest('hex');
-  return `users/${uid}/wallet_operations/${key}`;
+}
+
+function buildWalletOperationsWrite(opsPath, opsDoc, opKey, entry) {
+  const prevItems = Array.isArray(opsDoc?.items) ? opsDoc.items : [];
+  const nextItems = [
+    ...prevItems.filter((it) => it && it.key !== opKey),
+    { key: opKey, ...entry },
+  ].slice(-100);
+  return {
+    update: {
+      name: docName(opsPath),
+      fields: {
+        items: toFirestoreValue(nextItems),
+        updatedAt: toFirestoreValue(new Date()),
+      },
+    },
+    updateMask: { fieldPaths: ['items', 'updatedAt'] },
+  };
 }
 
 async function beginTransaction(accessToken) {
@@ -331,12 +352,16 @@ async function handleDeduct(uid, body, allowZero = false) {
   return runFirestoreTransaction(async (accessToken, tx) => {
     const userPath = `users/${uid}`;
     const historyPath = `users/${uid}/transactions/history`;
-    const operationPath = walletOperationPath(uid, operationAction, operationId);
+    const opsPath = walletOperationsDocPath(uid);
+    const opKey = walletOperationKey(operationAction, operationId);
 
-    const [userData, operationData] = await Promise.all([
+    const [userData, opsDoc] = await Promise.all([
       getDocInTx(accessToken, userPath, tx),
-      getDocInTx(accessToken, operationPath, tx),
+      getDocInTx(accessToken, opsPath, tx),
     ]);
+    const operationData = Array.isArray(opsDoc?.items)
+      ? opsDoc.items.find((it) => it && it.key === opKey)
+      : null;
     if (operationData) {
       if (
         operationData.action !== operationAction ||
@@ -406,20 +431,14 @@ async function handleDeduct(uid, body, allowZero = false) {
       };
       return {
         writes: [
-          {
-            update: {
-              name: docName(operationPath),
-              fields: {
-                action: toFirestoreValue(operationAction),
-                operationId: toFirestoreValue(operationId),
-                amount: toFirestoreValue(amt),
-                transactionType: toFirestoreValue(transactionType),
-                response: toFirestoreValue(response),
-                createdAt: toFirestoreValue(new Date()),
-              },
-            },
-            currentDocument: { exists: false },
-          },
+          buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+            action: operationAction,
+            operationId,
+            amount: amt,
+            transactionType,
+            response,
+            createdAt: new Date(),
+          }),
         ],
         response,
       };
@@ -457,20 +476,14 @@ async function handleDeduct(uid, body, allowZero = false) {
         },
         updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
       },
-      {
-        update: {
-          name: docName(operationPath),
-          fields: {
-            action: toFirestoreValue(operationAction),
-            operationId: toFirestoreValue(operationId),
-            amount: toFirestoreValue(amt),
-            transactionType: toFirestoreValue(transactionType),
-            response: toFirestoreValue(response),
-            createdAt: toFirestoreValue(new Date()),
-          },
-        },
-        currentDocument: { exists: false },
-      },
+      buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+        action: operationAction,
+        operationId,
+        amount: amt,
+        transactionType,
+        response,
+        createdAt: new Date(),
+      }),
     );
 
     return {
@@ -686,21 +699,25 @@ async function handleTransfer(uid, body) {
     const senderHistoryPath = `users/${uid}/transactions/history`;
     const recipientPath = `users/${recipientUid}`;
     const recipientHistoryPath = `users/${recipientUid}/transactions/history`;
-    const operationPath = walletOperationPath(uid, 'transfer', opId);
+    const opsPath = walletOperationsDocPath(uid);
+    const opKey = walletOperationKey('transfer', opId);
 
     const [
       senderData,
       recipientData,
       senderHistory,
       recipientHistory,
-      operationData,
+      opsDoc,
     ] = await Promise.all([
       getDocInTx(accessToken, senderPath, tx),
       getDocInTx(accessToken, recipientPath, tx),
       getDocInTx(accessToken, senderHistoryPath, tx),
       getDocInTx(accessToken, recipientHistoryPath, tx),
-      getDocInTx(accessToken, operationPath, tx),
+      getDocInTx(accessToken, opsPath, tx),
     ]);
+    const operationData = Array.isArray(opsDoc?.items)
+      ? opsDoc.items.find((it) => it && it.key === opKey)
+      : null;
 
     if (operationData) {
       if (
@@ -773,20 +790,14 @@ async function handleTransfer(uid, body) {
       };
       return {
         writes: [
-          {
-            update: {
-              name: docName(operationPath),
-              fields: {
-                action: toFirestoreValue('transfer'),
-                operationId: toFirestoreValue(opId),
-                amount: toFirestoreValue(amt),
-                recipientUid: toFirestoreValue(recipientUid),
-                response: toFirestoreValue(response),
-                createdAt: toFirestoreValue(new Date()),
-              },
-            },
-            currentDocument: { exists: false },
-          },
+          buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+            action: 'transfer',
+            operationId: opId,
+            amount: amt,
+            recipientUid,
+            response,
+            createdAt: new Date(),
+          }),
         ],
         response,
       };
@@ -913,20 +924,14 @@ async function handleTransfer(uid, body) {
         },
         updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
       },
-      {
-        update: {
-          name: docName(operationPath),
-          fields: {
-            action: toFirestoreValue('transfer'),
-            operationId: toFirestoreValue(opId),
-            amount: toFirestoreValue(amt),
-            recipientUid: toFirestoreValue(recipientUid),
-            response: toFirestoreValue(response),
-            createdAt: toFirestoreValue(nowDate),
-          },
-        },
-        currentDocument: { exists: false },
-      },
+      buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+        action: 'transfer',
+        operationId: opId,
+        amount: amt,
+        recipientUid,
+        response,
+        createdAt: nowDate,
+      }),
     ];
 
     return {
