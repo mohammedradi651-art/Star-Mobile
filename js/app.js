@@ -999,7 +999,8 @@ class AppController {
         </div>
       `;
 
-      const rows = (list || []).map((d) => {
+      const visibleDevices = (list || []).filter((d) => (d?.status || 'approved') !== 'pending');
+      const rows = visibleDevices.map((d) => {
         const devId = this.escapeHtml(d.deviceId || '—');
         const model = this.escapeHtml(d.model || 'جهاز غير معروف');
         const os = this.escapeHtml(d.os || '');
