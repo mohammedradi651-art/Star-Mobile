@@ -6,6 +6,11 @@ import {
   verifyAdminFirebaseIdToken,
   isAdminAuthorized,
 } from './_auth.js';
+import {
+  getMessagesConfig,
+  resolveNotificationTemplate,
+  dispatchMatchingServiceNotifications,
+} from './_messages-config.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -766,16 +771,47 @@ export default async function handler(req, res) {
 
       if (result.matched) {
         if (!result.duplicate) {
+          const msgCfg = await getMessagesConfig();
+          const depositTpl = resolveNotificationTemplate(
+            msgCfg,
+            'deposit_approved',
+            {
+              amount: result.amount,
+              bankName: result.bankName,
+              newBalance: result.newBalance,
+              reference: result.reference,
+            },
+            {
+              title: 'تم قبول طلب الإيداع',
+              body: `تم إضافة ${result.amount} ريال يمني إلى رصيدك عبر ${result.bankName} تلقائياً`,
+            }
+          );
           await Promise.all([
-            sendFcmToCustomer(
-              result.fcmToken,
-              {
-                title: 'تم قبول طلب الإيداع',
-                body: `تم إضافة ${result.amount} ريال يمني إلى رصيدك عبر ${result.bankName} تلقائياً`,
-                type: 'deposit_approved',
+            depositTpl.enabled
+              ? sendFcmToCustomer(
+                  result.fcmToken,
+                  {
+                    title: depositTpl.title,
+                    body: depositTpl.body,
+                    type: 'deposit_approved',
+                  },
+                  token
+                ).catch(() => null)
+              : Promise.resolve(null),
+            dispatchMatchingServiceNotifications({
+              uid: result.userId,
+              serviceKey: 'deposit',
+              trigger: 'on_success',
+              transid: result.reference || result.requestId || '',
+              fcmToken: result.fcmToken || '',
+              vars: {
+                serviceName: `إيداع ${result.bankName}`,
+                amount: result.amount,
+                mobile: result.userPhone,
+                transid: result.reference || result.requestId || '',
+                reason: '',
               },
-              token
-            ).catch(() => null),
+            }).catch(() => null),
             sendFcmToTopic(
               'deposit_alerts',
               {

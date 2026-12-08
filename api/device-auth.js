@@ -6,6 +6,7 @@ import {
   verifyOtpResetToken,
 } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
+import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -218,9 +219,23 @@ async function handleNotifyLogin(uid, body) {
   const model = String(body.model || '').trim();
   const deviceLabel = [os, model].filter(Boolean).join('; ') || 'جهاز غير معروف';
 
-  const alertBody =
-    `دخول للحساب الخاص بك بواسطة: ${deviceLabel}\n` +
-    `إذا لم يكن أنت، قم بتغيير كلمة المرور الخاصة بالحساب، أو تواصل مع الإدارة.`;
+  const msgCfg = await getMessagesConfig();
+  const loginTpl = resolveNotificationTemplate(
+    msgCfg,
+    'security_login_alert',
+    { deviceLabel },
+    {
+      title: 'تنبيه دخول للحساب',
+      body:
+        `دخول للحساب الخاص بك بواسطة: ${deviceLabel}\n` +
+        `إذا لم يكن أنت، قم بتغيير كلمة المرور الخاصة بالحساب، أو تواصل مع الإدارة.`,
+    }
+  );
+  if (!loginTpl.enabled) {
+    return { ok: true, fcmSent: false };
+  }
+  const alertTitle = loginTpl.title;
+  const alertBody = loginTpl.body;
 
   const fcmSent = await sendPrimaryLoginPush(
     accessToken,
@@ -236,7 +251,7 @@ async function handleNotifyLogin(uid, body) {
       : [];
     const notification = {
       id: `n_${Date.now()}`,
-      title: 'تنبيه دخول للحساب',
+      title: alertTitle,
       body: alertBody,
       type: 'security_login_alert',
       isRead: false,

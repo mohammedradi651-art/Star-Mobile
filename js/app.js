@@ -2749,6 +2749,9 @@ class AppController {
         <button class="rates-tab-btn ${activeTab === 'banners' ? 'active' : ''}" onclick="app.switchRatesTab('banners')">
           <i class="fa-solid fa-images"></i> بانرات الشاشة الرئيسية
         </button>
+        <button class="rates-tab-btn ${activeTab === 'messages' ? 'active' : ''}" onclick="app.switchRatesTab('messages')">
+          <i class="fa-solid fa-comment-dots" style="color:#0284c7;"></i> النصوص والأخطاء والإشعارات
+        </button>
       </div>
 
       <!-- محتوى التبويب 1: نسب الخدمات -->
@@ -2983,12 +2986,17 @@ class AppController {
           </div>
         </div>
       </div>
+
+      <!-- محتوى التبويب 5: النصوص والأخطاء والإشعارات -->
+      <div id="ratesTabContent_messages" style="display: ${activeTab === 'messages' ? 'block' : 'none'};">
+        ${this._renderMessagesConfigTabHtml(config, services)}
+      </div>
     `;
   }
 
   switchRatesTab(tabId) {
     this.currentRatesTab = tabId;
-    ['rates', 'vip', 'update', 'banners'].forEach(t => {
+    ['rates', 'vip', 'update', 'banners', 'messages'].forEach(t => {
       const el = document.getElementById(`ratesTabContent_${t}`);
       if (el) el.style.display = (t === tabId) ? 'block' : 'none';
     });
@@ -3045,6 +3053,291 @@ class AppController {
     wrapper.innerHTML = this._renderHomeBannerRowHtml('');
     const row = wrapper.firstElementChild;
     if (row) container.appendChild(row);
+  }
+
+  _getDefaultMessagesConfig() {
+    return {
+      provider_error_rules: [],
+      service_notifications: [],
+      notification_templates: {
+        operation_success: {
+          enabled: true,
+          title: 'اكتمال عملية سداد',
+          body: 'تم اكتمال وتنفيذ عمليتك المعلقة بنجاح (الخدمة: {serviceName} - رقم: {transid}).'
+        },
+        operation_failed: {
+          enabled: true,
+          title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+          body: 'تعذر تنفيذ عمليتك رقم {transid} ({serviceName}) - السبب: {reason}. تم استرجاع مبلغ {amount} ريال وإضافته إلى رصيدك.'
+        },
+        deposit_approved: {
+          enabled: true,
+          title: 'تم قبول طلب الإيداع',
+          body: 'تم إضافة {amount} ريال يمني إلى رصيدك عبر {bankName} تلقائياً'
+        },
+        daily_commission: {
+          enabled: true,
+          title: 'تم اضافة مبلغ عمولة',
+          body: 'تم اضافة {commission} ليوم {dayDate} اجمالي تحصيلاتكم {totalCollections} الى قسم العمولات اليومية ،للتفاصيل زور قسم العمولات المتقدم في التطبيق'
+        },
+        security_login_alert: {
+          enabled: true,
+          title: 'تنبيه دخول للحساب',
+          body: 'دخول للحساب الخاص بك بواسطة: {deviceLabel}\nإذا لم يكن أنت، قم بتغيير كلمة المرور الخاصة بالحساب، أو تواصل مع الإدارة.'
+        }
+      },
+      app_texts: {
+        network_error: 'تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وحاول مجدداً.',
+        timeout_error: 'انتهت مهلة الاتصال. حاول مرة أخرى.',
+        unauthorized_error: 'ليست لديك صلاحية لتنفيذ هذه العملية.',
+        not_found_error: 'لم يتم العثور على البيانات. تحقق من الرقم وحاول مرة أخرى.',
+        insufficient_balance_error: 'رصيدك الحالي لا يكفي لإتمام العملية.',
+        invalid_input_error: 'البيانات المدخلة غير صحيحة. يرجى التحقق والمحاولة مجدداً.',
+        too_many_requests_error: 'تجاوزت عدد المحاولات المسموح بها. حاول لاحقاً.',
+        pending_operation_message: 'تم إرسال العملية إلى المزود وهي قيد المعالجة',
+        maintenance_message: 'النظام تحت الصيانة حالياً، يرجى المحاولة لاحقاً.'
+      }
+    };
+  }
+
+  _getNormalizedMessagesConfig(config = {}) {
+    const defaults = this._getDefaultMessagesConfig();
+    const raw = (config && typeof config.messages_config === 'object' && config.messages_config) || {};
+    const templates = {};
+    for (const [k, defVal] of Object.entries(defaults.notification_templates)) {
+      const cur = (raw.notification_templates && raw.notification_templates[k]) || {};
+      templates[k] = {
+        enabled: cur.enabled !== false,
+        title: typeof cur.title === 'string' && cur.title.trim() ? cur.title : defVal.title,
+        body: typeof cur.body === 'string' && cur.body.trim() ? cur.body : defVal.body
+      };
+    }
+    const appTexts = {};
+    for (const [k, defVal] of Object.entries(defaults.app_texts)) {
+      const curVal = raw.app_texts ? raw.app_texts[k] : undefined;
+      appTexts[k] = typeof curVal === 'string' && curVal.trim() ? curVal : defVal;
+    }
+    return {
+      version: raw.version || 1,
+      provider_error_rules: Array.isArray(raw.provider_error_rules) ? raw.provider_error_rules : [],
+      service_notifications: Array.isArray(raw.service_notifications) ? raw.service_notifications : [],
+      notification_templates: templates,
+      app_texts: appTexts
+    };
+  }
+
+  _renderProviderErrorRuleRowHtml(rule = {}) {
+    const pattern = this.escapeHtml(rule.pattern || '');
+    const replacement = this.escapeHtml(rule.replacement || '');
+    const matchType = rule.matchType || 'contains';
+    const enabled = rule.enabled !== false;
+    return `
+      <div class="provider-error-rule-row" style="padding:12px; border:1px solid #e2e8f0; border-radius:12px; background:#f8fafc; display:grid; grid-template-columns:140px 1fr 1fr auto auto; gap:10px; align-items:center;">
+        <select class="form-control per-match-type" style="background:#fff; font-size:12px;">
+          <option value="contains" ${matchType === 'contains' ? 'selected' : ''}>يحتوي على</option>
+          <option value="exact" ${matchType === 'exact' ? 'selected' : ''}>مطابق تماماً</option>
+          <option value="regex" ${matchType === 'regex' ? 'selected' : ''}>Regex (نمط)</option>
+        </select>
+        <input type="text" class="form-control per-pattern" value="${pattern}" placeholder="نص الخطأ من المزود (مثلاً: insufficient أو رقم غير صحيح)" style="background:#fff; font-size:12.5px;" />
+        <input type="text" class="form-control per-replacement" value="${replacement}" placeholder="الرسالة البديلة التي تظهر للعميل..." style="background:#fff; font-size:12.5px;" />
+        <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#334155; white-space:nowrap; cursor:pointer;">
+          <input type="checkbox" class="per-enabled" ${enabled ? 'checked' : ''} /> مفعّل
+        </label>
+        <button type="button" onclick="this.closest('.provider-error-rule-row').remove()" title="حذف القاعدة" style="width:36px; height:36px; border:none; border-radius:8px; background:#fef2f2; color:#dc2626; cursor:pointer;">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+    `;
+  }
+
+  _getServiceNotificationTargetOptions(services = []) {
+    const base = [
+      { key: 'all', label: 'جميع الخدمات' },
+      ...services.map(s => ({ key: s.key, label: s.label })),
+      { key: 'deposit', label: 'الإيداع البنكي' },
+      { key: 'transfer', label: 'تحويل لمشترك' }
+    ];
+    const seen = new Set();
+    return base.filter(item => {
+      if (!item.key || seen.has(item.key)) return false;
+      seen.add(item.key);
+      return true;
+    });
+  }
+
+  _renderServiceNotificationRuleRowHtml(rule = {}, services = []) {
+    const opts = this._getServiceNotificationTargetOptions(services);
+    const serviceKey = rule.serviceKey || 'all';
+    const trigger = rule.trigger || 'on_success';
+    const title = this.escapeHtml(rule.title || '');
+    const body = this.escapeHtml(rule.body || '');
+    const storeInApp = rule.storeInApp !== false;
+    const enabled = rule.enabled !== false;
+    return `
+      <div class="service-notif-rule-row" style="padding:14px; border:1px solid #e2e8f0; border-radius:12px; background:#f8fafc; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr auto auto auto; gap:10px; align-items:center;">
+          <select class="form-control snr-service" style="background:#fff; font-size:12.5px;">
+            ${opts.map(o => `<option value="${this.escapeHtml(o.key)}" ${serviceKey === o.key ? 'selected' : ''}>${this.escapeHtml(o.label)}</option>`).join('')}
+          </select>
+          <select class="form-control snr-trigger" style="background:#fff; font-size:12.5px;">
+            <option value="on_success" ${trigger === 'on_success' ? 'selected' : ''}>عند نجاح العملية</option>
+            <option value="on_pending" ${trigger === 'on_pending' ? 'selected' : ''}>عند استلام العملية (قيد المعالجة)</option>
+            <option value="on_failed" ${trigger === 'on_failed' ? 'selected' : ''}>عند فشل العملية</option>
+          </select>
+          <label style="display:flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#334155; white-space:nowrap; cursor:pointer;" title="حفظ في سجل إشعارات التطبيق داخل Firestore">
+            <input type="checkbox" class="snr-store" ${storeInApp ? 'checked' : ''} /> حفظ بالسجل
+          </label>
+          <label style="display:flex; align-items:center; gap:5px; font-size:12px; font-weight:700; color:#334155; white-space:nowrap; cursor:pointer;">
+            <input type="checkbox" class="snr-enabled" ${enabled ? 'checked' : ''} /> مفعّل
+          </label>
+          <button type="button" onclick="this.closest('.service-notif-rule-row').remove()" title="حذف الإشعار" style="width:36px; height:36px; border:none; border-radius:8px; background:#fef2f2; color:#dc2626; cursor:pointer;">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+        <div style="display:grid; grid-template-columns:260px 1fr; gap:10px;">
+          <input type="text" class="form-control snr-title" value="${title}" placeholder="عنوان الإشعار السحابي..." style="background:#fff; font-size:12.5px;" />
+          <input type="text" class="form-control snr-body" value="${body}" placeholder="نص الإشعار — يدعم: {serviceName}, {amount}, {mobile}, {transid}, {reason}" style="background:#fff; font-size:12.5px;" />
+        </div>
+      </div>
+    `;
+  }
+
+  addProviderErrorRuleRow() {
+    const container = document.getElementById('providerErrorRulesList');
+    if (!container) return;
+    const emptyHint = container.querySelector('.empty-rules-hint');
+    if (emptyHint) emptyHint.remove();
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = this._renderProviderErrorRuleRowHtml({ matchType: 'contains', enabled: true });
+    if (wrapper.firstElementChild) container.appendChild(wrapper.firstElementChild);
+  }
+
+  addServiceNotificationRuleRow() {
+    const container = document.getElementById('serviceNotifRulesList');
+    if (!container) return;
+    const emptyHint = container.querySelector('.empty-rules-hint');
+    if (emptyHint) emptyHint.remove();
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = this._renderServiceNotificationRuleRowHtml({ serviceKey: 'all', trigger: 'on_success', storeInApp: true, enabled: true }, this.getServicesCatalog());
+    if (wrapper.firstElementChild) container.appendChild(wrapper.firstElementChild);
+  }
+
+  _renderMessagesConfigTabHtml(config, services = []) {
+    const msgCfg = this._getNormalizedMessagesConfig(config);
+    const tplMeta = [
+      { key: 'operation_success', label: 'اكتمال عملية معلقة (Webhook)', vars: '{serviceName}, {transid}, {mobile}, {amount}' },
+      { key: 'operation_failed', label: 'فشل عملية واسترجاع الرصيد (Webhook)', vars: '{serviceName}, {transid}, {mobile}, {amount}, {reason}' },
+      { key: 'deposit_approved', label: 'اعتماد الإيداع البنكي التلقائي', vars: '{amount}, {bankName}, {newBalance}, {reference}' },
+      { key: 'daily_commission', label: 'إشعار إضافة العمولات اليومية', vars: '{commission}, {totalCollections}, {dayDate}' },
+      { key: 'security_login_alert', label: 'تنبيه دخول من جهاز جديد', vars: '{deviceLabel}' }
+    ];
+    const appTextMeta = [
+      { key: 'network_error', label: 'رسالة انقطاع الإنترنت / تعذر الاتصال' },
+      { key: 'timeout_error', label: 'رسالة انتهاء مهلة الاتصال' },
+      { key: 'unauthorized_error', label: 'رسالة عدم وجود صلاحية' },
+      { key: 'not_found_error', label: 'رسالة عدم العثور على البيانات' },
+      { key: 'insufficient_balance_error', label: 'رسالة عدم كفاية الرصيد' },
+      { key: 'invalid_input_error', label: 'رسالة البيانات المدخلة غير صحيحة' },
+      { key: 'too_many_requests_error', label: 'رسالة تجاوز عدد المحاولات' },
+      { key: 'pending_operation_message', label: 'رسالة استلام العملية قيد المعالجة' },
+      { key: 'maintenance_message', label: 'رسالة الصيانة العامة عند إيقاف الخدمات' }
+    ];
+
+    return `
+      <div style="display:flex; flex-direction:column; gap:20px;">
+        <div class="finance-card" style="padding:14px 18px; border-top-color:#0284c7; background:#f0f9ff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:12.5px; color:#0369a1; font-weight:700;">
+            <i class="fa-solid fa-bolt" style="margin-left:6px;"></i>
+            كل التعديلات هنا تُحفظ داخل مستند <span dir="ltr">Lineage/app_config</span> وتُخزّن محلياً في التطبيق (<strong>0 قراءات إضافية</strong> في Firestore).
+          </div>
+          <button type="button" class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:8px 20px; font-weight:700;">
+            <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ ونشر النصوص والإشعارات
+          </button>
+        </div>
+
+        <!-- 1. قواعد ترجمة وتعديل أخطاء المزود -->
+        <div class="finance-card" style="padding:20px; border-top-color:#f59e0b;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0 0 4px 0; font-size:15.5px; font-weight:800;">
+                <i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b; margin-left:8px;"></i> قواعد ترجمة وتعديل أخطاء المزود
+              </h3>
+              <span style="font-size:12px; color:var(--text-muted);">أي رسالة خطأ ترجع من المزود وتطابق إحدى القواعد هنا سيتم استبدالها بالرسالة البديلة تلقائياً في السيرفر والتطبيق.</span>
+            </div>
+            <button type="button" class="btn-secondary" onclick="app.addProviderErrorRuleRow()" style="font-weight:700;">
+              <i class="fa-solid fa-plus" style="margin-left:6px;"></i> إضافة قاعدة خطأ
+            </button>
+          </div>
+          <div id="providerErrorRulesList" style="display:flex; flex-direction:column; gap:10px;">
+            ${msgCfg.provider_error_rules.length === 0
+              ? '<div class="empty-rules-hint" style="padding:18px; text-align:center; color:#64748b; background:#f8fafc; border-radius:10px; font-size:12.5px;">لا توجد قواعد مخصصة حالياً. اضغط «إضافة قاعدة خطأ» لتخصيص أي رد قادم من المزود.</div>'
+              : msgCfg.provider_error_rules.map(r => this._renderProviderErrorRuleRowHtml(r)).join('')}
+          </div>
+        </div>
+
+        <!-- 2. إشعارات سحابية مخصصة حسب الخدمة -->
+        <div class="finance-card" style="padding:20px; border-top-color:#8b5cf6;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0 0 4px 0; font-size:15.5px; font-weight:800;">
+                <i class="fa-solid fa-bell" style="color:#8b5cf6; margin-left:8px;"></i> إشعارات سحابية مخصصة حسب الخدمة
+              </h3>
+              <span style="font-size:12px; color:var(--text-muted);">أضف إشعاراً سحابياً يُرسل تلقائياً للعميل عند نجاح أو تعليق أو فشل خدمة معينة (يدعم: {serviceName}, {amount}, {mobile}, {transid}, {reason}).</span>
+            </div>
+            <button type="button" class="btn-secondary" onclick="app.addServiceNotificationRuleRow()" style="font-weight:700;">
+              <i class="fa-solid fa-plus" style="margin-left:6px;"></i> إضافة إشعار لخدمة
+            </button>
+          </div>
+          <div id="serviceNotifRulesList" style="display:flex; flex-direction:column; gap:10px;">
+            ${msgCfg.service_notifications.length === 0
+              ? '<div class="empty-rules-hint" style="padding:18px; text-align:center; color:#64748b; background:#f8fafc; border-radius:10px; font-size:12.5px;">لا توجد إشعارات مخصصة للخدمات بعد. اضغط «إضافة إشعار لخدمة» لإنشاء إشعار سحابي بعد التسديد أو الشحن.</div>'
+              : msgCfg.service_notifications.map(r => this._renderServiceNotificationRuleRowHtml(r, services)).join('')}
+          </div>
+        </div>
+
+        <!-- 3. قوالب الإشعارات السحابية التلقائية -->
+        <div class="finance-card" style="padding:20px; border-top-color:#10b981;">
+          <h3 style="margin:0 0 4px 0; font-size:15.5px; font-weight:800;">
+            <i class="fa-solid fa-paper-plane" style="color:#10b981; margin-left:8px;"></i> قوالب الإشعارات السحابية التلقائية في النظام
+          </h3>
+          <span style="font-size:12px; color:var(--text-muted); display:block; margin-bottom:14px;">عدّل صيغة أي إشعار سحابي يرسله السيرفر تلقائياً للعملاء في أي وقت.</span>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px;">
+            ${tplMeta.map(meta => {
+              const tpl = msgCfg.notification_templates[meta.key] || {};
+              return `
+                <div class="notif-template-card" data-tpl-key="${meta.key}" style="padding:14px; border:1px solid #e2e8f0; border-radius:12px; background:#f8fafc;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <strong style="font-size:13px; color:#0f172a;">${meta.label}</strong>
+                    <label style="display:flex; align-items:center; gap:5px; font-size:12px; font-weight:700; cursor:pointer;">
+                      <input type="checkbox" class="tpl-enabled" ${tpl.enabled !== false ? 'checked' : ''} /> مفعّل
+                    </label>
+                  </div>
+                  <div style="font-size:11px; color:#64748b; margin-bottom:8px;" dir="ltr">المتغيرات: ${meta.vars}</div>
+                  <input type="text" class="form-control tpl-title" value="${this.escapeHtml(tpl.title || '')}" placeholder="عنوان الإشعار" style="background:#fff; margin-bottom:8px; font-size:12.5px;" />
+                  <textarea class="form-control tpl-body" rows="2" placeholder="نص الإشعار" style="background:#fff; font-size:12.5px; resize:vertical;">${this.escapeHtml(tpl.body || '')}</textarea>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- 4. نصوص ورسائل التطبيق العامة -->
+        <div class="finance-card" style="padding:20px; border-top-color:#0284c7;">
+          <h3 style="margin:0 0 4px 0; font-size:15.5px; font-weight:800;">
+            <i class="fa-solid fa-font" style="color:#0284c7; margin-left:8px;"></i> رسائل الأخطاء والنصوص داخل التطبيق
+          </h3>
+          <span style="font-size:12px; color:var(--text-muted); display:block; margin-bottom:14px;">نصوص موحدة تظهر داخل التطبيق عند حدوث أخطاء اتصال أو صيانة أو عدم كفاية الرصيد.</span>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px;">
+            ${appTextMeta.map(item => `
+              <div style="padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc;">
+                <label style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:6px;">${item.label}</label>
+                <input type="text" class="form-control app-text-input" data-text-key="${item.key}" value="${this.escapeHtml(msgCfg.app_texts[item.key] || '')}" style="background:#fff; font-size:12.5px;" />
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   filterRatesCards(query) {
@@ -3260,6 +3553,56 @@ class AppController {
       this.appConfigData.home_banners = Array.from(bannerInputs)
         .map(input => input.value.trim())
         .filter(url => /^https?:\/\//i.test(url));
+    }
+
+    if (document.getElementById('ratesTabContent_messages')) {
+      const existingMsgCfg = this._getNormalizedMessagesConfig(this.appConfigData);
+      const errorRules = Array.from(document.querySelectorAll('.provider-error-rule-row'))
+        .map(row => ({
+          matchType: row.querySelector('.per-match-type')?.value || 'contains',
+          pattern: (row.querySelector('.per-pattern')?.value || '').trim(),
+          replacement: (row.querySelector('.per-replacement')?.value || '').trim(),
+          enabled: row.querySelector('.per-enabled')?.checked !== false
+        }))
+        .filter(r => r.pattern && r.replacement);
+
+      const serviceNotifs = Array.from(document.querySelectorAll('.service-notif-rule-row'))
+        .map(row => ({
+          serviceKey: row.querySelector('.snr-service')?.value || 'all',
+          trigger: row.querySelector('.snr-trigger')?.value || 'on_success',
+          title: (row.querySelector('.snr-title')?.value || '').trim(),
+          body: (row.querySelector('.snr-body')?.value || '').trim(),
+          storeInApp: row.querySelector('.snr-store')?.checked !== false,
+          enabled: row.querySelector('.snr-enabled')?.checked !== false
+        }))
+        .filter(r => r.title && r.body);
+
+      const notificationTemplates = { ...existingMsgCfg.notification_templates };
+      document.querySelectorAll('.notif-template-card').forEach(card => {
+        const key = card.dataset.tplKey;
+        if (!key) return;
+        notificationTemplates[key] = {
+          enabled: card.querySelector('.tpl-enabled')?.checked !== false,
+          title: (card.querySelector('.tpl-title')?.value || '').trim(),
+          body: (card.querySelector('.tpl-body')?.value || '').trim()
+        };
+      });
+
+      const appTexts = { ...existingMsgCfg.app_texts };
+      document.querySelectorAll('.app-text-input').forEach(inp => {
+        const key = inp.dataset.textKey;
+        if (!key) return;
+        const val = (inp.value || '').trim();
+        if (val) appTexts[key] = val;
+      });
+
+      this.appConfigData.messages_config = {
+        version: Date.now(),
+        provider_error_rules: errorRules,
+        service_notifications: serviceNotifs,
+        notification_templates: notificationTemplates,
+        app_texts: appTexts
+      };
     }
 
     const oldBtnHtml = btn ? btn.innerHTML : '';

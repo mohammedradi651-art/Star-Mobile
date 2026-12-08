@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -333,8 +334,23 @@ export default async function handler(req, res) {
       const dayName = Number.isNaN(dObj.getTime()) ? '' : arabicDays[dObj.getUTCDay()];
       const dayDateFull = dayName ? `${dayName} ${targetYmd}` : targetYmd;
 
-      const title = 'تم اضافة مبلغ عمولة';
-      const body = `تم اضافة ${formatNum(totalCom)} ليوم ${dayDateFull} اجمالي تحصيلاتكم ${formatNum(totalCol)} الى قسم العمولات اليومية ،للتفاصيل زور قسم العمولات المتقدم في التطبيق`;
+      const msgCfg = await getMessagesConfig();
+      const comTpl = resolveNotificationTemplate(
+        msgCfg,
+        'daily_commission',
+        {
+          commission: formatNum(totalCom),
+          totalCollections: formatNum(totalCol),
+          dayDate: dayDateFull,
+        },
+        {
+          title: 'تم اضافة مبلغ عمولة',
+          body: `تم اضافة ${formatNum(totalCom)} ليوم ${dayDateFull} اجمالي تحصيلاتكم ${formatNum(totalCol)} الى قسم العمولات اليومية ،للتفاصيل زور قسم العمولات المتقدم في التطبيق`,
+        }
+      );
+      if (!comTpl.enabled) continue;
+      const title = comTpl.title;
+      const body = comTpl.body;
 
       const ok = await sendFcm(accessToken, fcmToken, title, body);
       if (ok) sentCount++;

@@ -7,6 +7,28 @@ import {
   verifyOtpResetToken,
 } from './_auth.js';
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
+import {
+  getMessagesConfig,
+  applyProviderErrorRules,
+  resolveNotificationTemplate,
+  dispatchMatchingServiceNotifications,
+} from './_messages-config.js';
+
+function inferServiceKeyFromName(name) {
+  const s = String(name || '').toLowerCase();
+  if (s.includes('موبايل') || s.includes('yemen mobile') || s.includes('yem')) return 'yemen_mobile';
+  if (s.includes('يو') || s.includes('you') || s.includes('mtn')) return 'you';
+  if (s.includes('سبأفون') || s.includes('sabafon')) return 'sabafon';
+  if (s.includes('واي') || s.includes('why')) return 'why';
+  if (s.includes('عدن نت') || s.includes('aden')) return 'aden_net';
+  if (s.includes('4g') || s.includes('فورجي')) return 'yemen_4g';
+  if (s.includes('adsl') || s.includes('انترنت') || s.includes('إنترنت')) return 'adsl';
+  if (s.includes('ثابت') || s.includes('هاتف')) return 'line';
+  if (s.includes('مياه') || s.includes('ماء')) return 'water';
+  if (s.includes('كهرباء')) return 'electricity';
+  if (s.includes('ألعاب') || s.includes('لعبة') || s.includes('ببجي') || s.includes('فري فاير')) return 'games';
+  return 'all';
+}
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -1115,21 +1137,46 @@ export default async function handler(req, res) {
     const elapsedSeconds = txDateMs > 0 ? (Date.now() - txDateMs) / 1000 : 0;
     const shouldSendNotification = wasPendingBefore && elapsedSeconds > DELAY_THRESHOLD_SECONDS;
 
+    const msgCfg = await getMessagesConfig();
+    const translatedReason = applyProviderErrorRules(
+      message || 'رفض من المزود',
+      msgCfg?.provider_error_rules
+    );
+    const inferredServiceKey = inferServiceKeyFromName(serviceName);
+
     if (isSuccess) {
       if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit')) {
         return res.status(200).send('OK (Deposit ignored in success notification)');
       }
       if (shouldSendNotification) {
-        await sendCustomerAppNotification(
-          targetUid,
-          'اكتمال عملية سداد',
-          `تم اكتمال وتنفيذ عمليتك المعلقة بنجاح (الخدمة: ${serviceName} - رقم: ${finalTransid}).`,
+        const tpl = resolveNotificationTemplate(
+          msgCfg,
           'operation_success',
-          finalTransid,
-          null,
-          { storeInFirestore: false }
+          { serviceName, transid: finalTransid, mobile, amount },
+          {
+            title: 'اكتمال عملية سداد',
+            body: `تم اكتمال وتنفيذ عمليتك المعلقة بنجاح (الخدمة: ${serviceName} - رقم: ${finalTransid}).`,
+          }
         );
+        if (tpl.enabled) {
+          await sendCustomerAppNotification(
+            targetUid,
+            tpl.title,
+            tpl.body,
+            'operation_success',
+            finalTransid,
+            null,
+            { storeInFirestore: false }
+          );
+        }
       }
+      await dispatchMatchingServiceNotifications({
+        uid: targetUid,
+        serviceKey: inferredServiceKey,
+        trigger: 'on_success',
+        transid: finalTransid,
+        vars: { serviceName, amount, mobile, transid: finalTransid, reason: '' },
+      });
       console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked SUCCESS for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, cloudPush=${shouldSendNotification})`);
       return res.status(200).send('OK');
     }
@@ -1150,16 +1197,35 @@ export default async function handler(req, res) {
       }
 
       if (shouldSendNotification) {
-        await sendCustomerAppNotification(
-          targetUid,
-          'تعذر تنفيذ العملية واسترجاع الرصيد',
-          `تعذر تنفيذ عمليتك رقم ${finalTransid} (${serviceName}) - السبب: ${message || 'رفض من المزود'}. تم استرجاع مبلغ ${amount} ريال وإضافته إلى رصيدك.`,
+        const tpl = resolveNotificationTemplate(
+          msgCfg,
           'operation_failed',
-          finalTransid,
-          userFcmToken,
-          { storeInFirestore: false }
+          { serviceName, transid: finalTransid, mobile, amount, reason: translatedReason },
+          {
+            title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+            body: `تعذر تنفيذ عمليتك رقم ${finalTransid} (${serviceName}) - السبب: ${translatedReason}. تم استرجاع مبلغ ${amount} ريال وإضافته إلى رصيدك.`,
+          }
         );
+        if (tpl.enabled) {
+          await sendCustomerAppNotification(
+            targetUid,
+            tpl.title,
+            tpl.body,
+            'operation_failed',
+            finalTransid,
+            userFcmToken,
+            { storeInFirestore: false }
+          );
+        }
       }
+      await dispatchMatchingServiceNotifications({
+        uid: targetUid,
+        serviceKey: inferredServiceKey,
+        trigger: 'on_failed',
+        transid: finalTransid,
+        fcmToken: userFcmToken || '',
+        vars: { serviceName, amount, mobile, transid: finalTransid, reason: translatedReason },
+      });
       console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked FAILED and REFUNDED for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, cloudPush=${shouldSendNotification})`);
       return res.status(200).send('OK');
     }

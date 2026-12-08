@@ -1,6 +1,61 @@
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
+import {
+  getMessagesConfig,
+  applyProviderErrorRules,
+  dispatchMatchingServiceNotifications,
+} from './_messages-config.js';
+
+function mapStarServiceKey(rawService) {
+  const s = String(rawService || '').trim().toLowerCase();
+  if (s === 'yem') return 'yemen_mobile';
+  if (s === 'mtn') return 'you';
+  if (s === 'sabafon' || s === 'saba') return 'sabafon';
+  if (s === 'why') return 'why';
+  if (s === 'aden' || s === 'adennet') return 'aden_net';
+  if (s === '4g' || s === 'yemen4g') return 'yemen_4g';
+  if (s === 'post' || s === 'adsl') return 'adsl';
+  if (s === 'line') return 'line';
+  if (s === 'water') return 'water';
+  if (s === 'elec' || s === 'electricity') return 'electricity';
+  if (s === 'games') return 'games';
+  return s || 'all';
+}
+
+async function finalizeProviderResult(
+  result,
+  { uid = '', serviceKey = 'all', serviceName = '', mobile = '', amount = '', isQuery = false } = {}
+) {
+  const data = result?.data;
+  if (!data || typeof data !== 'object') return result;
+  const msgCfg = await getMessagesConfig();
+  const code = String(data.resultCode ?? '').trim();
+  if (code !== '0' && data.resultDesc) {
+    data.resultDesc = applyProviderErrorRules(
+      data.resultDesc,
+      msgCfg?.provider_error_rules
+    );
+  }
+  if (!isQuery && uid) {
+    const trigger =
+      code === '0' ? 'on_success' : code === '1' ? 'on_pending' : 'on_failed';
+    await dispatchMatchingServiceNotifications({
+      uid,
+      serviceKey,
+      trigger,
+      transid: String(data.transid || ''),
+      vars: {
+        serviceName: serviceName || serviceKey,
+        amount: amount || data.price || '',
+        mobile: mobile || '',
+        transid: String(data.transid || ''),
+        reason: data.resultDesc || '',
+      },
+    });
+  }
+  return result;
+}
 
 function decodeFirestoreValue(value) {
   if (!value || typeof value !== 'object') return value;
@@ -265,12 +320,34 @@ export default async function handler(req, res) {
           message: validation.error,
         });
       }
-      const result = await handleYrbsoGame(upstreamBody);
+      const result = await finalizeProviderResult(
+        await handleYrbsoGame(upstreamBody),
+        {
+          uid: user.uid,
+          serviceKey: 'games',
+          serviceName: validation.game?.name || 'شحن ألعاب',
+          mobile: upstreamBody?.fields?.playerid || upstreamBody?.fields?.mobile || '',
+          amount: validation.category?.price || '',
+          isQuery: false,
+        }
+      );
       return res.status(result.httpStatus).json(result.data);
     }
 
     if (target === 'telecom') {
-      const result = await handleYrbsoTelecom(upstreamBody);
+      const actionName = String(upstreamBody.action || '').trim().toLowerCase();
+      const isQuery = actionName === 'query' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
+      const result = await finalizeProviderResult(
+        await handleYrbsoTelecom(upstreamBody),
+        {
+          uid: user?.uid || '',
+          serviceKey: mapStarServiceKey(upstreamBody.service),
+          serviceName: String(upstreamBody.serviceName || upstreamBody.service || ''),
+          mobile: String(upstreamBody.mobile || ''),
+          amount: String(upstreamBody.amount || upstreamBody.packageAmount || ''),
+          isQuery,
+        }
+      );
       return res.status(result.httpStatus).json(result.data);
     }
 
