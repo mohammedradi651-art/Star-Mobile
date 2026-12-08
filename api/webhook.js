@@ -336,9 +336,9 @@ function fromFirestoreValue(val) {
   return null;
 }
 
-async function getFirestoreDoc(docPath) {
+async function getFirestoreDoc(docPath, existingToken = '') {
   try {
-    const accessToken = await getFcmAccessToken();
+    const accessToken = existingToken || await getFcmAccessToken();
     const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -469,16 +469,25 @@ function findTransactionIndex(list, transid, mobile) {
 }
 
 async function findUserByTransaction(transid, mobile) {
-
+  const accessToken = await getFcmAccessToken();
   const userIds = await listAllUserIds();
-  for (const uid of userIds) {
-    const hist = await getFirestoreDoc(`users/${uid}/transactions/history`);
-    if (hist && Array.isArray(hist.list)) {
-      const idx = findTransactionIndex(hist.list, transid, mobile);
-      if (idx !== -1) {
-        return { uid, opData: hist.list[idx] };
-      }
-    }
+  const BATCH_SIZE = 25;
+  for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
+    const batch = userIds.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (uid) => {
+        const hist = await getFirestoreDoc(`users/${uid}/transactions/history`, accessToken);
+        if (hist && Array.isArray(hist.list)) {
+          const idx = findTransactionIndex(hist.list, transid, mobile);
+          if (idx !== -1) {
+            return { uid, opData: hist.list[idx] };
+          }
+        }
+        return null;
+      })
+    );
+    const hit = results.find(Boolean);
+    if (hit) return hit;
   }
 
   return { uid: null, opData: null };
