@@ -300,6 +300,9 @@ class AppController {
           }).catch(() => {});
         }
         break;
+      case 'bank-deposits':
+        this.renderBankDepositsMonitorView();
+        break;
       case 'cash':
         pageContent.innerHTML = this.renderCashView();
         break;
@@ -3329,6 +3332,206 @@ class AppController {
         btn.disabled = false;
       }
     }
+  }
+
+  async renderBankDepositsMonitorView() {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+    if (!this._bankMonitorFilter) this._bankMonitorFilter = 'all';
+
+    pageContent.innerHTML = `
+      <div class="page-header" style="flex-wrap:wrap; gap:14px;">
+        <div class="page-title-box">
+          <h1 style="display:flex; align-items:center; gap:10px;">
+            <i class="fa-solid fa-satellite-dish" style="color:#059669;"></i> مراقبة الإيداعات التلقائية
+          </h1>
+          <span style="font-size:12.5px; color:var(--text-muted);">مراقبة إشعارات المشقاص (omqy.jawal) ورسائل بنك الكريمي (MFloos) مباشرة بدون مفتاح</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div id="bdListenerPill" style="display:inline-flex; align-items:center; gap:8px; padding:8px 14px; border-radius:999px; background:#f1f5f9; font-size:12.5px; font-weight:800; color:#334155;">
+            <span id="bdListenerDot" style="width:10px; height:10px; border-radius:50%; background:#94a3b8;"></span>
+            <span id="bdListenerText">جاري التحقق...</span>
+          </div>
+          <button class="btn-primary" onclick="app.loadBankMonitorData()" style="padding:9px 18px; border-radius:10px; font-weight:700;">
+            <i class="fa-solid fa-rotate"></i> تحديث
+          </button>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:16px;">
+        <div class="finance-card" style="padding:16px;">
+          <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">إجمالي الوارد</span>
+          <div id="bdKpiTotal" style="font-size:24px; font-weight:900; color:#B20443; margin-top:6px;">0</div>
+        </div>
+        <div class="finance-card" style="padding:16px;">
+          <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">مطابقة ومعتمدة</span>
+          <div id="bdKpiMatched" style="font-size:24px; font-weight:900; color:#059669; margin-top:6px;">0</div>
+        </div>
+        <div class="finance-card" style="padding:16px;">
+          <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">متاحة للمطابقة</span>
+          <div id="bdKpiAvailable" style="font-size:24px; font-weight:900; color:#d97706; margin-top:6px;">0</div>
+        </div>
+        <div class="finance-card" style="padding:16px;">
+          <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">إجمالي المبالغ (ر.ي)</span>
+          <div id="bdKpiAmount" style="font-size:24px; font-weight:900; color:#0f172a; margin-top:6px;">0</div>
+        </div>
+      </div>
+
+      <div class="finance-card" style="padding:18px; border-top:3px solid #B20443;">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:14px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px;" id="bdFilterGroup">
+            <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'all' ? 'active' : ''}" onclick="app.setBankMonitorFilter('all', this)">الكل</button>
+            <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'mashqas' ? 'active' : ''}" onclick="app.setBankMonitorFilter('mashqas', this)">المشقاص</button>
+            <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'kuraimi' ? 'active' : ''}" onclick="app.setBankMonitorFilter('kuraimi', this)">الكريمي</button>
+            <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'matched' ? 'active' : ''}" onclick="app.setBankMonitorFilter('matched', this)">مطابقة</button>
+            <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'available' ? 'active' : ''}" onclick="app.setBankMonitorFilter('available', this)">متاحة</button>
+          </div>
+          <input type="text" id="bdSearchInput" class="form-control" placeholder="بحث بالمرجع أو الحساب أو الاسم..." oninput="app.renderBankMonitorTable()" style="max-width:280px;" />
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; min-width:760px;">
+            <thead>
+              <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">البنك</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">المبلغ</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">المرجع / العملية</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">حساب المحوّل</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">المرسل</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">الحالة</th>
+                <th style="padding:12px 10px; text-align:right; font-size:13px;">الوقت</th>
+                <th style="padding:12px 10px; text-align:center; font-size:13px;">التفاصيل</th>
+              </tr>
+            </thead>
+            <tbody id="bdLogsBody">
+              <tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل السجل...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    await this.loadBankMonitorData();
+  }
+
+  async loadBankMonitorData() {
+    const tbody = document.getElementById('bdLogsBody');
+    try {
+      const res = await this.firebase._authFetch('/api/bank-deposit-webhook');
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'تعذر جلب سجل الإيداعات');
+      }
+      this._bankMonitorLogs = data.logs || [];
+      const st = data.listenerStatus || {};
+      const dot = document.getElementById('bdListenerDot');
+      const txt = document.getElementById('bdListenerText');
+      if (dot && txt) {
+        if (st.online) {
+          dot.style.background = '#10b981';
+          dot.style.boxShadow = '0 0 8px #10b981';
+          txt.textContent = 'جوال الأدمن متصل 24/7';
+        } else {
+          dot.style.background = '#ef4444';
+          dot.style.boxShadow = 'none';
+          txt.textContent = 'جوال الأدمن غير متصل';
+        }
+      }
+
+      const logs = this._bankMonitorLogs;
+      const total = logs.length;
+      const matched = logs.filter(x => x.status === 'matched').length;
+      const available = total - matched;
+      const sum = logs.reduce((acc, x) => acc + Number(x.amount || 0), 0);
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+      setTxt('bdKpiTotal', total);
+      setTxt('bdKpiMatched', matched);
+      setTxt('bdKpiAvailable', available);
+      setTxt('bdKpiAmount', sum.toLocaleString('en-US'));
+
+      this.renderBankMonitorTable();
+    } catch (e) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:26px; color:#dc2626; font-weight:700;">${e.message || 'تعذر الاتصال بالخادم'}</td></tr>`;
+      }
+    }
+  }
+
+  setBankMonitorFilter(filter, btn) {
+    this._bankMonitorFilter = filter;
+    document.querySelectorAll('#bdFilterGroup button').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    this.renderBankMonitorTable();
+  }
+
+  renderBankMonitorTable() {
+    const tbody = document.getElementById('bdLogsBody');
+    if (!tbody) return;
+    const logs = this._bankMonitorLogs || [];
+    const q = (document.getElementById('bdSearchInput')?.value || '').trim().toLowerCase();
+    const f = this._bankMonitorFilter || 'all';
+
+    const filtered = logs.filter(x => {
+      if (f === 'mashqas' && x.bank !== 'mashqas') return false;
+      if (f === 'kuraimi' && x.bank !== 'kuraimi') return false;
+      if (f === 'matched' && x.status !== 'matched') return false;
+      if (f === 'available' && x.status !== 'available') return false;
+      if (!q) return true;
+      return [x.referenceNumber, x.accountNumber, x.senderName, x.bankName, x.amount, x.matchedUserName]
+        .some(v => String(v || '').toLowerCase().includes(q));
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);">لا توجد عمليات مطابقة</td></tr>';
+      return;
+    }
+
+    const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    this._bankMonitorFiltered = filtered;
+
+    tbody.innerHTML = filtered.map((x, idx) => `
+      <tr style="border-bottom:1px solid #f1f5f9;">
+        <td style="padding:11px 10px;"><span style="background:#faf0f4; color:#9e1946; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:800;">${esc(x.bankName || x.bank)}</span></td>
+        <td style="padding:11px 10px;"><strong>${Number(x.amount || 0).toLocaleString('en-US')} ر.ي</strong></td>
+        <td style="padding:11px 10px;">${esc(x.referenceNumber || x.operationId || '-')}</td>
+        <td style="padding:11px 10px;">${esc(x.accountNumber || '-')}</td>
+        <td style="padding:11px 10px;">${esc(x.senderName || '-')}</td>
+        <td style="padding:11px 10px;">
+          <span style="background:${x.status === 'matched' ? '#ecfdf5' : '#fef7ec'}; color:${x.status === 'matched' ? '#059669' : '#d97706'}; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:800;">
+            ${x.status === 'matched' ? 'مطابقة ✓' : 'متاحة'}
+          </span>
+        </td>
+        <td style="padding:11px 10px; font-size:12px; color:var(--text-muted);">${esc(x.createdAt || '')}</td>
+        <td style="padding:11px 10px; text-align:center;">
+          <button type="button" class="btn-secondary" style="padding:5px 12px; font-size:12px; border-radius:8px;" onclick="app.openBankMonitorDetail(${idx})">عرض</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  openBankMonitorDetail(idx) {
+    const item = (this._bankMonitorFiltered || [])[idx];
+    if (!item) return;
+    const old = document.getElementById('bdDetailModal');
+    if (old) old.remove();
+    const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    const modal = document.createElement('div');
+    modal.id = 'bdDetailModal';
+    modal.style.cssText = 'position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    modal.innerHTML = `
+      <div style="background:#fff; border-radius:20px; max-width:540px; width:100%; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.25); direction:rtl;">
+        <h3 style="margin-top:0; font-size:16px; font-weight:800;">تفاصيل العملية الواردة</h3>
+        <div style="font-size:13px; color:var(--text-muted); margin-bottom:10px;">
+          ${esc(item.bankName || '')} — ${Number(item.amount || 0).toLocaleString('en-US')} ر.ي ${item.matchedUserName ? `— تم الاعتماد للعميل: ${esc(item.matchedUserName)}` : ''}
+        </div>
+        <pre style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:12px; white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:13px; line-height:1.7;">${esc(item.rawText || item.notes || 'لا يوجد نص خام')}</pre>
+        <div style="text-align:left; margin-top:12px;">
+          <button type="button" class="btn-primary" onclick="document.getElementById('bdDetailModal').remove()">إغلاق</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
   }
 
   async renderAdvancedCommissionsView() {
