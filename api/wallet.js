@@ -480,16 +480,17 @@ async function handleDeduct(uid, body, allowZero = false) {
   });
 }
 
-async function handleRefund(uid, body) {
+export async function handleRefund(uid, body) {
   const transId = String(body.transId || '').trim();
   const opId = String(body.operationId || transId).trim();
   const reason = String(body.reason || 'تعذر تنفيذ العملية').trim();
+  const useItemAmount = body.useItemAmount === true;
   const requestedAmt = Number(body.amount);
 
   if (!opId && !transId) {
     throw new HttpError(400, 'معرّف العملية مطلوب للاسترجاع.');
   }
-  if (!Number.isFinite(requestedAmt) || requestedAmt <= 0) {
+  if (!useItemAmount && (!Number.isFinite(requestedAmt) || requestedAmt <= 0)) {
     throw new HttpError(400, 'مبلغ الاسترجاع غير صالح.');
   }
 
@@ -547,8 +548,20 @@ async function handleRefund(uid, body) {
     }
 
     const originalAmt = Number(item.a || 0);
-    const refundAmt =
-      originalAmt > 0 && requestedAmt > originalAmt ? originalAmt : requestedAmt;
+    const refundAmt = useItemAmount
+      ? originalAmt
+      : (originalAmt > 0 && requestedAmt > originalAmt ? originalAmt : requestedAmt);
+    if (!Number.isFinite(refundAmt) || refundAmt <= 0) {
+      return {
+        writes: [],
+        response: {
+          ok: true,
+          alreadyRefunded: true,
+          newBalance: currentBalance,
+          serviceName: String(body.serviceName || item.op || item.t || 'عملية سداد'),
+        },
+      };
+    }
     const newBalance = roundMoney(currentBalance + refundAmt);
 
     const oldNote = String(item.note || '');
@@ -591,8 +604,57 @@ async function handleRefund(uid, body) {
         alreadyRefunded: false,
         refundedAmount: refundAmt,
         newBalance,
-        serviceName: String(body.serviceName || item.t || 'عملية سداد'),
+        operationId: String(item.id || transId),
+        fcmToken: String(userData.fcmToken || ''),
+        mobile: String(item.p || item.phone || ''),
+        serviceName: String(body.serviceName || item.op || item.t || 'عملية سداد'),
       },
+    };
+  });
+}
+
+export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد المبلغ بنجاح !' } = {}) {
+  const tid = String(transId || '').trim();
+  if (!uid || !tid) return { ok: false };
+  return runFirestoreTransaction(async (accessToken, tx) => {
+    const historyPath = `users/${uid}/transactions/history`;
+    const historyData = await getDocInTx(accessToken, historyPath, tx);
+    if (!historyData || !Array.isArray(historyData.list)) return { writes: [], response: { ok: false } };
+    const list = [...historyData.list];
+    let foundIdx = -1;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const it = list[i];
+      if (!it || typeof it !== 'object') continue;
+      if (String(it.transid || '') === tid || String(it.id || '') === tid) {
+        foundIdx = i;
+        break;
+      }
+    }
+    if (foundIdx === -1) return { writes: [], response: { ok: false } };
+    const item = { ...list[foundIdx] };
+    if (String(item.s || '') !== 'pending') {
+      return { writes: [], response: { ok: true, alreadyUpdated: true } };
+    }
+    item.s = 'completed';
+    item.r = 'جاهز';
+    item.note = notes;
+    item.pd = new Date().toISOString();
+    list[foundIdx] = item;
+    return {
+      writes: [
+        {
+          update: {
+            name: docName(historyPath),
+            fields: {
+              lastUpdated: toFirestoreValue(new Date()),
+              list: toFirestoreValue(list),
+            },
+          },
+          updateMask: { fieldPaths: ['lastUpdated', 'list'] },
+          currentDocument: { exists: true },
+        },
+      ],
+      response: { ok: true },
     };
   });
 }

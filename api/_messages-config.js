@@ -308,3 +308,118 @@ export async function dispatchMatchingServiceNotifications({
     console.warn('[ServiceNotifications Error]:', e?.message || e);
   }
 }
+
+export async function sendCustomerPushAndRecord({
+  uid,
+  fcmToken = '',
+  title,
+  body,
+  type = 'operation_status',
+  transid = '',
+  storeInApp = true,
+} = {}) {
+  if (!uid || (!title && !body)) return;
+  try {
+    const accessToken = await getGoogleCloudAccessToken();
+    if (!accessToken) return;
+    const { baseUrl } = getFirebaseConfig();
+    const fcm = getFcmConfig();
+
+    let resolvedToken = String(fcmToken || '').trim();
+    if (!resolvedToken) {
+      const userRes = await fetch(`${baseUrl}/users/${encodeURIComponent(uid)}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (userRes.ok) {
+        const userDoc = await userRes.json();
+        resolvedToken = String(userDoc.fields?.fcmToken?.stringValue || '').trim();
+      }
+    }
+
+    if (resolvedToken.length >= 10 && fcm.projectId) {
+      await fetch(
+        `https://fcm.googleapis.com/v1/projects/${fcm.projectId}/messages:send`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: {
+              token: resolvedToken,
+              notification: { title: String(title || '').trim(), body: String(body || '').trim() },
+              android: {
+                priority: 'HIGH',
+                notification: {
+                  channel_id: 'wefaq_notifications_channel',
+                  tag: `alqahoum_tx_${transid || Date.now()}`,
+                  icon: 'ic_notification',
+                  sound: 'default',
+                  notification_priority: 'PRIORITY_MAX',
+                  click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                },
+              },
+              data: {
+                title: String(title || '').trim(),
+                body: String(body || '').trim(),
+                type,
+                transid: String(transid || ''),
+                click_action: 'FLUTTER_NOTIFICATION_CLICK',
+              },
+            },
+          }),
+        }
+      ).catch(() => null);
+    }
+
+    if (storeInApp) {
+      const notifUrl = `${baseUrl}/users/${encodeURIComponent(uid)}/notifications/${encodeURIComponent(uid)}`;
+      const existingRes = await fetch(notifUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      let existingList = [];
+      if (existingRes.ok) {
+        const existingDoc = await existingRes.json();
+        const parsed = decodeFirestoreValue(existingDoc.fields?.notifications);
+        if (Array.isArray(parsed)) existingList = parsed;
+      }
+      const yemenIso = new Date(Date.now() + 3 * 60 * 60 * 1000)
+        .toISOString()
+        .replace('Z', '+03:00');
+      const updatedList = [
+        {
+          id: `n_${Date.now()}`,
+          title: String(title || '').trim(),
+          body: String(body || '').trim(),
+          type,
+          transid: String(transid || ''),
+          isRead: false,
+          createdAt: yemenIso,
+        },
+        ...existingList,
+      ].slice(0, 35);
+      const unreadCount = updatedList.filter((n) => n && n.isRead !== true).length;
+      const params = ['userId', 'notifications', 'unreadCount', 'updatedAt']
+        .map((f) => `updateMask.fieldPaths=${f}`)
+        .join('&');
+      await fetch(`${notifUrl}?${params}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            userId: { stringValue: uid },
+            notifications: toFsValue(updatedList),
+            unreadCount: { integerValue: String(unreadCount) },
+            updatedAt: { stringValue: new Date().toISOString() },
+          },
+        }),
+      }).catch(() => null);
+    }
+  } catch (e) {
+    console.warn('[sendCustomerPushAndRecord Error]:', e?.message || e);
+  }
+}

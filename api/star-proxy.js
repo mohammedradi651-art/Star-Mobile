@@ -1,10 +1,13 @@
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
+import { handleRefund, markTransactionCompleted } from './wallet.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
+  resolveNotificationTemplate,
   dispatchMatchingServiceNotifications,
+  sendCustomerPushAndRecord,
 } from './_messages-config.js';
 
 function mapStarServiceKey(rawService) {
@@ -38,6 +41,47 @@ async function finalizeProviderResult(
     );
   }
   if (!isQuery && uid) {
+    const txId = String(data.transid || '').trim();
+    if (txId) {
+      if (code === '0') {
+        await markTransactionCompleted(uid, { transId: txId }).catch(() => null);
+      } else if (code !== '1') {
+        const reasonText = String(data.resultDesc || 'فشلت العملية').trim();
+        const refundRes = await handleRefund(uid, {
+          transId: txId,
+          reason: reasonText,
+          useItemAmount: true,
+        }).catch(() => null);
+        if (refundRes?.ok && !refundRes.alreadyRefunded && Number(refundRes.refundedAmount || 0) > 0) {
+          const tpl = resolveNotificationTemplate(
+            msgCfg,
+            'operation_failed',
+            {
+              serviceName: refundRes.serviceName || serviceName || serviceKey,
+              transid: refundRes.operationId || txId,
+              mobile: refundRes.mobile || mobile || '',
+              amount: refundRes.refundedAmount,
+              reason: reasonText,
+            },
+            {
+              title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+              body: `تعذر تنفيذ عمليتك رقم ${refundRes.operationId || txId} (${refundRes.serviceName || serviceName || serviceKey}) - السبب: ${reasonText}. تم استرجاع مبلغ ${refundRes.refundedAmount} ريال وإضافته إلى رصيدك.`,
+            }
+          );
+          if (tpl.enabled) {
+            await sendCustomerPushAndRecord({
+              uid,
+              fcmToken: refundRes.fcmToken || '',
+              title: tpl.title,
+              body: tpl.body,
+              type: 'operation_failed',
+              transid: refundRes.operationId || txId,
+              storeInApp: true,
+            });
+          }
+        }
+      }
+    }
     const trigger =
       code === '0' ? 'on_success' : code === '1' ? 'on_pending' : 'on_failed';
     await dispatchMatchingServiceNotifications({
@@ -273,6 +317,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
+  let authUid = '';
+  let reqTarget = '';
+  let reqPath = '';
+  let reqUpstreamBody = {};
+
   try {
     const user = await verifyFirebaseIdToken(req);
     const adminOk = isAdminAuthorized(req);
@@ -282,6 +331,7 @@ export default async function handler(req, res) {
         message: 'غير مصرح. يرجى تسجيل الدخول أولاً.',
       });
     }
+    authUid = user?.uid || '';
 
     const reqBody =
       typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
@@ -289,6 +339,9 @@ export default async function handler(req, res) {
     const target = String(reqBody.target || 'external').trim();
     const path = String(reqBody.path || '').trim();
     const upstreamBody = reqBody.body || {};
+    reqTarget = target;
+    reqPath = path;
+    reqUpstreamBody = upstreamBody;
 
     if (path === '/api/external/v1/games') {
       if (!user) {
@@ -404,6 +457,60 @@ export default async function handler(req, res) {
       message: 'هذه الخدمة غير متاحة حالياً وسيتم ربطها بالمزود الجديد قريباً.',
     });
   } catch (err) {
+    const actionName = String(reqUpstreamBody?.action || '').trim().toLowerCase();
+    const isQuery =
+      actionName === 'query' ||
+      actionName === 'solfa' ||
+      actionName === 'status' ||
+      actionName === 'offers' ||
+      actionName === 'balance';
+    const txId = String(reqUpstreamBody?.transid || '').trim();
+    if (
+      authUid &&
+      txId &&
+      ((reqTarget === 'telecom' && !isQuery) || reqPath === '/api/external/v1/games')
+    ) {
+      try {
+        const msgCfg = await getMessagesConfig();
+        const translatedErr = applyProviderErrorRules(
+          err?.message || 'تعذر الاتصال بمزود الخدمة',
+          msgCfg?.provider_error_rules
+        );
+        const refundRes = await handleRefund(authUid, {
+          transId: txId,
+          reason: translatedErr,
+          useItemAmount: true,
+        }).catch(() => null);
+        if (refundRes?.ok && !refundRes.alreadyRefunded && Number(refundRes.refundedAmount || 0) > 0) {
+          const tpl = resolveNotificationTemplate(
+            msgCfg,
+            'operation_failed',
+            {
+              serviceName: refundRes.serviceName || 'عملية سداد',
+              transid: refundRes.operationId || txId,
+              mobile: refundRes.mobile || String(reqUpstreamBody?.mobile || ''),
+              amount: refundRes.refundedAmount,
+              reason: translatedErr,
+            },
+            {
+              title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+              body: `تعذر تنفيذ عمليتك رقم ${refundRes.operationId || txId} (${refundRes.serviceName || 'عملية سداد'}) - السبب: ${translatedErr}. تم استرجاع مبلغ ${refundRes.refundedAmount} ريال وإضافته إلى رصيدك.`,
+            }
+          );
+          if (tpl.enabled) {
+            await sendCustomerPushAndRecord({
+              uid: authUid,
+              fcmToken: refundRes.fcmToken || '',
+              title: tpl.title,
+              body: tpl.body,
+              type: 'operation_failed',
+              transid: refundRes.operationId || txId,
+              storeInApp: true,
+            });
+          }
+        }
+      } catch (_) {}
+    }
     return res.status(500).json({
       success: false,
       message: err.message || 'Internal Server Error',
