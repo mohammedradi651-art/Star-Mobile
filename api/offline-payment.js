@@ -146,6 +146,65 @@ function fromFsValue(v) {
   if ('nullValue' in v) return null;
   if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFsValue);
   if ('mapValue' in v) return fromFsFields(v.mapValue.fields || {});
+  if (text.toUpperCase().startsWith('WF*')) {
+    const parts = text.split('*').map((p) => p.trim());
+    if (parts.length >= 4) {
+      const code = parts[1].toUpperCase();
+      const target = normalizePhone9(parts[2]);
+      const amount = Number(parts[3]);
+      const offerId = parts.length >= 5 ? parts[4] : '';
+      if (!target || !Number.isFinite(amount) || amount <= 0) return null;
+
+      let service = 'yemen';
+      let label = 'يمن موبايل';
+      let isPackage = false;
+      let isNorth = false;
+      let isFawry = false;
+      let itemCategory = 'رصيد';
+
+      if (code === 'YM' || code === 'YMP' || code === 'YMF') {
+        service = 'yemen';
+        isPackage = code === 'YMP';
+        isFawry = code === 'YMF';
+        label = 'يمن موبايل';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === 'YMN' || code === 'YMNP' || code === 'YMNF') {
+        service = 'yemen_north';
+        isPackage = code === 'YMNP';
+        isNorth = true;
+        isFawry = code === 'YMNF';
+        label = 'يمن موبايل (بوابة الشمال)';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === '4G' || code === '4GP') {
+        service = 'yem4g';
+        isPackage = code === '4GP';
+        label = 'يمن فورجي';
+        itemCategory = isPackage ? 'باقة' : 'رصيد';
+      } else if (code === 'NET') {
+        service = 'post';
+        label = 'الإنترنت الأرضي';
+        itemCategory = 'سداد فاتورة';
+      } else {
+        return null;
+      }
+
+      return {
+        kind: 'telecom',
+        isShortOffline: true,
+        service,
+        label,
+        itemCategory,
+        target,
+        amount,
+        isPackage,
+        isNorth,
+        isFawry,
+        offerId,
+        timestamp: 0,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -290,6 +349,65 @@ async function findUserByPhone(phone9, token) {
       }
     }
   }
+  if (text.toUpperCase().startsWith('WF*')) {
+    const parts = text.split('*').map((p) => p.trim());
+    if (parts.length >= 4) {
+      const code = parts[1].toUpperCase();
+      const target = normalizePhone9(parts[2]);
+      const amount = Number(parts[3]);
+      const offerId = parts.length >= 5 ? parts[4] : '';
+      if (!target || !Number.isFinite(amount) || amount <= 0) return null;
+
+      let service = 'yemen';
+      let label = 'يمن موبايل';
+      let isPackage = false;
+      let isNorth = false;
+      let isFawry = false;
+      let itemCategory = 'رصيد';
+
+      if (code === 'YM' || code === 'YMP' || code === 'YMF') {
+        service = 'yemen';
+        isPackage = code === 'YMP';
+        isFawry = code === 'YMF';
+        label = 'يمن موبايل';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === 'YMN' || code === 'YMNP' || code === 'YMNF') {
+        service = 'yemen_north';
+        isPackage = code === 'YMNP';
+        isNorth = true;
+        isFawry = code === 'YMNF';
+        label = 'يمن موبايل (بوابة الشمال)';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === '4G' || code === '4GP') {
+        service = 'yem4g';
+        isPackage = code === '4GP';
+        label = 'يمن فورجي';
+        itemCategory = isPackage ? 'باقة' : 'رصيد';
+      } else if (code === 'NET') {
+        service = 'post';
+        label = 'الإنترنت الأرضي';
+        itemCategory = 'سداد فاتورة';
+      } else {
+        return null;
+      }
+
+      return {
+        kind: 'telecom',
+        isShortOffline: true,
+        service,
+        label,
+        itemCategory,
+        target,
+        amount,
+        isPackage,
+        isNorth,
+        isFawry,
+        offerId,
+        timestamp: 0,
+      };
+    }
+  }
+
   return null;
 }
 
@@ -495,6 +613,65 @@ function parseOfflinePayload(raw) {
         timestamp,
         senderPhone,
         nonce,
+      };
+    }
+  }
+
+  if (text.toUpperCase().startsWith('WF*')) {
+    const parts = text.split('*').map((p) => p.trim());
+    if (parts.length >= 4) {
+      const code = parts[1].toUpperCase();
+      const target = normalizePhone9(parts[2]);
+      const amount = Number(parts[3]);
+      const offerId = parts.length >= 5 ? parts[4] : '';
+      if (!target || !Number.isFinite(amount) || amount <= 0) return null;
+
+      let service = 'yemen';
+      let label = 'يمن موبايل';
+      let isPackage = false;
+      let isNorth = false;
+      let isFawry = false;
+      let itemCategory = 'رصيد';
+
+      if (code === 'YM' || code === 'YMP' || code === 'YMF') {
+        service = 'yemen';
+        isPackage = code === 'YMP';
+        isFawry = code === 'YMF';
+        label = 'يمن موبايل';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === 'YMN' || code === 'YMNP' || code === 'YMNF') {
+        service = 'yemen_north';
+        isPackage = code === 'YMNP';
+        isNorth = true;
+        isFawry = code === 'YMNF';
+        label = 'يمن موبايل (بوابة الشمال)';
+        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
+      } else if (code === '4G' || code === '4GP') {
+        service = 'yem4g';
+        isPackage = code === '4GP';
+        label = 'يمن فورجي';
+        itemCategory = isPackage ? 'باقة' : 'رصيد';
+      } else if (code === 'NET') {
+        service = 'post';
+        label = 'الإنترنت الأرضي';
+        itemCategory = 'سداد فاتورة';
+      } else {
+        return null;
+      }
+
+      return {
+        kind: 'telecom',
+        isShortOffline: true,
+        service,
+        label,
+        itemCategory,
+        target,
+        amount,
+        isPackage,
+        isNorth,
+        isFawry,
+        offerId,
+        timestamp: 0,
       };
     }
   }
@@ -838,7 +1015,7 @@ export default async function handler(req, res) {
     if (parsed.error === 'invalid_signature') {
       return res.status(200).json({ success: false, reason: 'invalid_signature' });
     }
-    if (parsed.senderPhone !== senderPhone) {
+    if (!parsed.isShortOffline && parsed.senderPhone !== senderPhone) {
       return res.status(200).json({ success: false, reason: 'sender_mismatch' });
     }
 
@@ -857,9 +1034,12 @@ export default async function handler(req, res) {
 
     const token = await getAccessToken();
 
+    const lockSource = parsed.isShortOffline
+      ? `${senderPhone}_${rawCode}_${smsTimestampMs || Math.floor(Date.now() / 60000)}`
+      : `${senderPhone}_${rawCode}`;
     const lockId = crypto
       .createHash('sha256')
-      .update(`${senderPhone}_${rawCode}`)
+      .update(lockSource)
       .digest('hex');
     const lockCreated = await fsCreateDoc(
       `offline_sms_locks/${lockId}`,
