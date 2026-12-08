@@ -338,8 +338,11 @@ function fromFirestoreValue(val) {
 
 async function getFirestoreDoc(docPath) {
   try {
-    const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}?key=${FIREBASE_CONFIG.apiKey}`;
-    const res = await fetch(url);
+    const accessToken = await getFcmAccessToken();
+    const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
     if (!res.ok) return null;
     const json = await res.json();
     const data = {};
@@ -361,12 +364,13 @@ async function getFirestoreDoc(docPath) {
 
 async function patchFirestoreDoc(docPath, fieldsToUpdate, updateTime = '') {
   try {
+    const accessToken = await getFcmAccessToken();
     const fieldPaths = Object.keys(fieldsToUpdate);
     const updateMaskParams = fieldPaths.map(f => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&');
     const updateTimeParam = updateTime
       ? `&currentDocument.updateTime=${encodeURIComponent(updateTime)}`
       : '';
-    const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}?${updateMaskParams}${updateTimeParam}&key=${FIREBASE_CONFIG.apiKey}`;
+    const url = `${FIREBASE_CONFIG.baseUrl}/${docPath}?${updateMaskParams}${updateTimeParam}`;
 
     const firestoreFields = {};
     for (const k of fieldPaths) {
@@ -375,7 +379,10 @@ async function patchFirestoreDoc(docPath, fieldsToUpdate, updateTime = '') {
 
     const res = await fetch(url, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({ fields: firestoreFields })
     });
     return res.ok;
@@ -387,11 +394,24 @@ async function patchFirestoreDoc(docPath, fieldsToUpdate, updateTime = '') {
 
 async function listAllUserIds() {
   try {
-    const url = `${FIREBASE_CONFIG.baseUrl}/users?pageSize=100&key=${FIREBASE_CONFIG.apiKey}`;
-    const res = await fetch(url);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.documents || []).map(d => d.name.split('/').pop());
+    const accessToken = await getFcmAccessToken();
+    const ids = [];
+    let pageToken = '';
+    for (let page = 0; page < 10; page++) {
+      const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const url = `${FIREBASE_CONFIG.baseUrl}/users?pageSize=300${tokenParam}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) break;
+      const data = await res.json();
+      for (const d of data.documents || []) {
+        ids.push(d.name.split('/').pop());
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+    return ids;
   } catch (e) {
     console.error('Error listing user IDs:', e);
     return [];
@@ -1168,7 +1188,7 @@ export default async function handler(req, res) {
     }
     const finalTransid = transid || resolvedItem?.transid || resolvedItem?.id || `${Date.now()}`;
 
-    const DELAY_THRESHOLD_SECONDS = 30;
+    const DELAY_THRESHOLD_SECONDS = 15;
     const wasPendingBefore = historyResult
       ? Boolean(historyResult.wasPendingBefore)
       : Boolean(
@@ -1177,7 +1197,9 @@ export default async function handler(req, res) {
         );
     const txDateMs = parseTxCreatedAtMs(prevHistoryItem || resolvedItem);
     const elapsedSeconds = txDateMs > 0 ? (Date.now() - txDateMs) / 1000 : 0;
-    const shouldSendNotification = wasPendingBefore && elapsedSeconds > DELAY_THRESHOLD_SECONDS;
+    const shouldSendNotification = isFailed
+      ? wasPendingBefore
+      : wasPendingBefore && elapsedSeconds > DELAY_THRESHOLD_SECONDS;
 
     const msgCfg = await getMessagesConfig();
     const translatedReason = applyProviderErrorRules(
@@ -1208,7 +1230,7 @@ export default async function handler(req, res) {
             'operation_success',
             finalTransid,
             null,
-            { storeInFirestore: false }
+            { storeInFirestore: true }
           );
         }
       }
@@ -1225,8 +1247,9 @@ export default async function handler(req, res) {
 
     if (isFailed) {
       let userFcmToken = null;
+      const alreadyRefundedBefore = Boolean(prevHistoryItem?.refunded);
 
-      if (amount > 0 && !resolvedItem?.refunded) {
+      if (amount > 0 && !alreadyRefundedBefore) {
         const userDoc = await getFirestoreDoc(`users/${targetUid}`);
         if (userDoc) {
           userFcmToken = userDoc.fcmToken || null;
@@ -1256,7 +1279,7 @@ export default async function handler(req, res) {
             'operation_failed',
             finalTransid,
             userFcmToken,
-            { storeInFirestore: false }
+            { storeInFirestore: true }
           );
         }
       }
