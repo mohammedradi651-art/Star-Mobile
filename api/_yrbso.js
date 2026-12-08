@@ -3,11 +3,6 @@ import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
 const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
 
-function getWebhookBackurl(uid = '') {
-  const clean = String(uid || '').trim();
-  return clean ? `${WEBHOOK_BACKURL}/${encodeURIComponent(clean)}` : WEBHOOK_BACKURL;
-}
-
 function md5(str) {
   return crypto.createHash('md5').update(String(str)).digest('hex');
 }
@@ -216,13 +211,13 @@ async function verifyYemenMobilePackageBalance(body, mobile, transid, cfg) {
   return { phoneBalance };
 }
 
-export async function handleYrbsoTelecom(body = {}, uid = '') {
+export async function handleYrbsoTelecom(body = {}) {
   const service = String(body.service || '').trim().toLowerCase();
   const action = String(body.action || '').trim().toLowerCase();
   const mobile = String(body.mobile || '').trim();
   const transid = String(body.transid || Date.now().toString().slice(-8)).trim();
   const backpass = signBackpass(transid);
-  const backurl = getWebhookBackurl(uid);
+  const backurl = WEBHOOK_BACKURL;
 
   if (action === 'balance') {
     const { httpStatus, data } = await yrbsoRequest('/info', {

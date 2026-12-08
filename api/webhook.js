@@ -1180,8 +1180,14 @@ export default async function handler(req, res) {
 
     let matchedOpData = null;
     if (!targetUid) {
-      console.warn(`[AlQahoum Webhook] Missing uid in webhook callback for transid=${transid}, mobile=${mobile} (skipping full scan to save reads)`);
-      return res.status(200).send('OK (No uid provided)');
+      const searchRes = await findUserByTransaction(transid, mobile);
+      targetUid = searchRes.uid;
+      matchedOpData = searchRes.opData;
+    }
+
+    if (!targetUid) {
+      console.warn(`[AlQahoum Webhook] Could not resolve user for transid=${transid}, mobile=${mobile}`);
+      return res.status(200).send('OK (User not found)');
     }
 
     if (!targetUid) {

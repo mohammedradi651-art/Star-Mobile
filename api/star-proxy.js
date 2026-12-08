@@ -338,7 +338,7 @@ export default async function handler(req, res) {
       const actionName = String(upstreamBody.action || '').trim().toLowerCase();
       const isQuery = actionName === 'query' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
       const result = await finalizeProviderResult(
-        await handleYrbsoTelecom(upstreamBody, user?.uid || ''),
+        await handleYrbsoTelecom(upstreamBody),
         {
           uid: user?.uid || '',
           serviceKey: mapStarServiceKey(upstreamBody.service),
