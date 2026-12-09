@@ -3466,6 +3466,274 @@ class FirebaseService {
       return false;
     }
   }
+
+  // =========================================================
+  // إدارة مالكين الشبكات وطلبات السحب (لوحة التحكم)
+  // =========================================================
+
+  async fetchAllLocalNetworks() {
+    const queryUrl = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
+    const res = await this._authFetch(queryUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'local_networks', allDescendants: true }]
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`تعذر جلب الشبكات (${res.status})`);
+    }
+    const rows = await res.json();
+    const list = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const doc = row?.document;
+      if (!doc || !doc.fields) continue;
+      const parts = String(doc.name || '').split('/');
+      const netIdx = parts.lastIndexOf('local_networks');
+      const networkId = netIdx >= 0 ? parts[netIdx + 1] : '';
+      const usersIdx = parts.indexOf('users');
+      const f = doc.fields;
+      const ownerUid =
+        String(this._fromFirestoreValue(f.ownerUid) || '').trim() ||
+        (usersIdx >= 0 ? parts[usersIdx + 1] : '') ||
+        networkId;
+      const categories = this._fromFirestoreValue(f.categories);
+      const coverageAreas = this._fromFirestoreValue(f.coverageAreas || f.locations);
+      list.push({
+        networkId,
+        ownerUid,
+        name: String(this._fromFirestoreValue(f.networkName) || this._fromFirestoreValue(f.name) || 'شبكة محلية').trim(),
+        location: String(this._fromFirestoreValue(f.location) || this._fromFirestoreValue(f.neighborhood) || '').trim(),
+        governorate: String(this._fromFirestoreValue(f.governorate) || '').trim(),
+        city: String(this._fromFirestoreValue(f.city) || '').trim(),
+        ownerName: String(this._fromFirestoreValue(f.ownerName) || '').trim(),
+        status: String(this._fromFirestoreValue(f.status) || 'pending').trim().toLowerCase(),
+        isSalesPaused: Boolean(this._fromFirestoreValue(f.isSalesPaused)),
+        rejectReason: String(this._fromFirestoreValue(f.rejectReason) || '').trim(),
+        categories: Array.isArray(categories) ? categories : [],
+        coverageAreas: Array.isArray(coverageAreas) ? coverageAreas : [],
+        createdAt: this._fromFirestoreValue(f.createdAt) || '',
+        updatedAt: this._fromFirestoreValue(f.updatedAt) || ''
+      });
+    }
+    return list;
+  }
+
+  async fetchNetworkCards(ownerUid, networkId) {
+    const netId = String(networkId || ownerUid || '').trim();
+    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}/cards_data/cards?key=${this.apiKey}`;
+    const res = await this._authFetch(url);
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error(`تعذر جلب كروت الشبكة (${res.status})`);
+    const doc = await res.json();
+    const raw = this._fromFirestoreValue(doc.fields?.cards);
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  async fetchAllNetworkWithdrawals() {
+    const url = `${this.baseUrl}/network_withdrawals?pageSize=200&key=${this.apiKey}`;
+    const res = await this._authFetch(url);
+    if (!res.ok) throw new Error(`تعذر جلب طلبات السحب (${res.status})`);
+    const data = await res.json();
+    const docs = Array.isArray(data.documents) ? data.documents : [];
+    const items = [];
+    for (const doc of docs) {
+      const parts = String(doc.name || '').split('/');
+      const ownerUid = parts[parts.length - 1] || '';
+      const rawList = this._fromFirestoreValue(doc.fields?.list);
+      if (!Array.isArray(rawList)) continue;
+      for (const entry of rawList) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rawStatus = String(entry.status || entry.s || 'pending').toLowerCase().trim();
+        const readiness = String(entry.readiness || entry.r || '').trim();
+        let normStatus = 'pending';
+        if (rawStatus === 'approved' || rawStatus === 'completed' || rawStatus === 'موافق' || readiness === 'جاهز') {
+          normStatus = 'approved';
+        } else if (rawStatus === 'failed' || rawStatus === 'rejected' || rawStatus === 'فاشلة' || readiness === 'غير جاهز') {
+          normStatus = 'failed';
+        }
+        items.push({
+          ...entry,
+          ownerUid,
+          operationId: String(entry.id || entry.operationId || ''),
+          amount: Number(entry.amount ?? entry.a ?? 0) || 0,
+          status: normStatus,
+          readiness: readiness || (normStatus === 'approved' ? 'جاهز' : normStatus === 'failed' ? 'غير جاهز' : 'قيد الانتظار'),
+          reason: String(entry.reason || entry.rejectReason || '').trim(),
+          createdAt: entry.d || entry.date || entry.createdAt || entry.updatedAt || ''
+        });
+      }
+    }
+    return items;
+  }
+
+  async approveLocalNetwork({ ownerUid, networkId, networkName, fcmToken = '' }) {
+    const netId = String(networkId || ownerUid).trim();
+    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=approvedAt&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          status: { stringValue: 'approved' },
+          approvedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) throw new Error(`تعذر اعتماد الشبكة (${res.status})`);
+    await this.sendPersonalNotification(ownerUid, {
+      title: 'تم اعتماد وتفعيل شبكتك',
+      body: `تمت مراجعة واعتماد شبكتك (${networkName}) بنجاح، وأصبحت الآن ظاهرة ومتاحة لجميع العملاء في منطقتك.`,
+      type: 'network',
+      data: { networkName, networkId: netId },
+      fcmToken
+    }).catch(() => {});
+  }
+
+  async rejectLocalNetwork({ ownerUid, networkId, networkName, reason, fcmToken = '' }) {
+    const netId = String(networkId || ownerUid).trim();
+    const cleanReason = String(reason || '').trim();
+    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=rejectReason&updateMask.fieldPaths=rejectedAt&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          status: { stringValue: 'rejected' },
+          rejectReason: { stringValue: cleanReason },
+          rejectedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) throw new Error(`تعذر رفض الشبكة (${res.status})`);
+    await this.sendPersonalNotification(ownerUid, {
+      title: 'إشعار بخصوص طلب إضافة شبكة',
+      body: `نعتذر، لم تتم الموافقة على طلب شبكتك (${networkName}). السبب: ${cleanReason}.`,
+      type: 'network',
+      data: { networkName, reason: cleanReason },
+      fcmToken
+    }).catch(() => {});
+  }
+
+  async updateLocalNetworkSettings({ ownerUid, networkId, name, location, isSalesPaused }) {
+    const netId = String(networkId || ownerUid).trim();
+    const cleanName = String(name || '').trim();
+    const cleanLoc = String(location || '').trim();
+    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=name&updateMask.fieldPaths=networkName&updateMask.fieldPaths=location&updateMask.fieldPaths=neighborhood&updateMask.fieldPaths=isSalesPaused&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          name: { stringValue: cleanName },
+          networkName: { stringValue: cleanName },
+          location: { stringValue: cleanLoc },
+          neighborhood: { stringValue: cleanLoc },
+          isSalesPaused: { booleanValue: Boolean(isSalesPaused) },
+          updatedAt: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!res.ok) throw new Error(`تعذر تحديث إعدادات الشبكة (${res.status})`);
+  }
+
+  async deleteLocalNetwork({ ownerUid, networkId, networkName, fcmToken = '' }) {
+    const netId = String(networkId || ownerUid).trim();
+    const cardsUrl = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}/cards_data/cards?key=${this.apiKey}`;
+    const legacyUrl = `${this.baseUrl}/network_cards/${encodeURIComponent(ownerUid)}?key=${this.apiKey}`;
+    const netUrl = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?key=${this.apiKey}`;
+    await this._authFetch(cardsUrl, { method: 'DELETE' }).catch(() => {});
+    await this._authFetch(legacyUrl, { method: 'DELETE' }).catch(() => {});
+    const res = await this._authFetch(netUrl, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`تعذر حذف الشبكة (${res.status})`);
+    }
+    await this.sendPersonalNotification(ownerUid, {
+      title: 'تم حذف الشبكة من الإدارة',
+      body: `تم حذف شبكة (${networkName}) وكافة كروتها من النظام بواسطة الإدارة.`,
+      type: 'network',
+      data: { networkName, networkId: netId },
+      fcmToken
+    }).catch(() => {});
+  }
+
+  async updateNetworkWithdrawalStatus({ ownerUid, operationId, newStatus, reason = '', fcmToken = '' }) {
+    const docUrl = `${this.baseUrl}/network_withdrawals/${encodeURIComponent(ownerUid)}?key=${this.apiKey}`;
+    const getRes = await this._authFetch(docUrl);
+    if (!getRes.ok) throw new Error(`تعذر قراءة طلبات السحب (${getRes.status})`);
+    const doc = await getRes.json();
+    const rawList = this._fromFirestoreValue(doc.fields?.list);
+    if (!Array.isArray(rawList)) throw new Error('لا توجد طلبات سحب مسجلة.');
+
+    const opStr = String(operationId);
+    const idx = rawList.findIndex(i => String(i?.id ?? i?.operationId ?? '') === opStr);
+    if (idx === -1) throw new Error('طلب السحب غير موجود.');
+
+    const item = { ...rawList[idx] };
+    const isApproved = newStatus === 'approved' || newStatus === 'موافق';
+    const isFailed = newStatus === 'failed' || newStatus === 'فاشلة';
+    const readinessText = isApproved ? 'جاهز' : isFailed ? 'غير جاهز' : 'قيد الانتظار';
+    const cleanReason = String(reason || '').trim();
+
+    item.status = newStatus;
+    item.s = newStatus;
+    item.readiness = readinessText;
+    item.r = readinessText;
+    if (cleanReason) {
+      item.reason = cleanReason;
+      item.rejectReason = cleanReason;
+    }
+    item.updatedAt = this._yemenIso();
+    rawList[idx] = item;
+
+    const amount = Number(item.amount ?? item.a ?? 0) || 0;
+    if (isFailed && amount > 0) {
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents:commit?key=${this.apiKey}`;
+      await this._authFetch(commitUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [{
+            transform: {
+              document: `projects/${this.projectId}/databases/(default)/documents/users/${ownerUid}`,
+              fieldTransforms: [{
+                fieldPath: 'balance',
+                increment: { doubleValue: amount }
+              }]
+            }
+          }]
+        })
+      });
+    }
+
+    const patchUrl = `${this.baseUrl}/network_withdrawals/${encodeURIComponent(ownerUid)}?updateMask.fieldPaths=list&updateMask.fieldPaths=lastUpdated&key=${this.apiKey}`;
+    const patchRes = await this._authFetch(patchUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          list: this._toFirestoreValue(rawList),
+          lastUpdated: { timestampValue: new Date().toISOString() }
+        }
+      })
+    });
+    if (!patchRes.ok) throw new Error(`تعذر تحديث طلب السحب (${patchRes.status})`);
+
+    const title = isApproved ? 'تمت الموافقة على طلب السحب' : 'طلب سحب الرصيد: فشلت العملية';
+    const body = isApproved
+      ? `تم تنفيذ وتحويل طلب سحب الرصيد بمبلغ (${amount} ريال) بنجاح.`
+      : `تعذر تنفيذ طلب سحب الرصيد بمبلغ (${amount} ريال). السبب: ${cleanReason || 'فشل التحويل وتمت إعادة الرصيد لمحفظتك'}.`;
+
+    await this.sendPersonalNotification(ownerUid, {
+      title,
+      body,
+      type: 'withdrawal',
+      data: { operationId: opStr, status: newStatus, readiness: readinessText, amount },
+      fcmToken
+    }).catch(() => {});
+  }
 }
 
 window.firebaseService = new FirebaseService(window.accountingEngine);

@@ -9,6 +9,11 @@ class AppController {
     this.liveRecentTransactions = [];
     this._recentTrxLoadedOnce = false;
     this._recentTrxPromise = null;
+    this._customersSubTab = 'regular';
+    this._networkOwnersFilter = 'all';
+    this._networkWithdrawFilter = 'all';
+    this._networkOwnersData = { loaded: false, loading: false, networks: [], withdrawals: [] };
+    this._networkModalState = null;
     this.init();
   }
 
@@ -829,22 +834,49 @@ class AppController {
   // ========================================================
   renderCustomersView() {
     const state = this.engine.getState();
-    const customers = state.customers || [];
-    const audit = this.engine.getCustomersBalanceAudit();
+    const allCustomers = state.customers || [];
+    this.ensureNetworkOwnersLoaded();
+
+    const noData = this._networkOwnersData || { networks: [], withdrawals: [] };
+    const ownerUidSet = new Set();
+    (noData.networks || []).forEach(n => { if (n.ownerUid) ownerUidSet.add(n.ownerUid); });
+    (noData.withdrawals || []).forEach(w => { if (w.ownerUid) ownerUidSet.add(w.ownerUid); });
+
+    const regularCustomers = allCustomers.filter(c => !ownerUidSet.has(c.id));
+    const regularBalanceSum = regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+    const pendingNetsCount = (noData.networks || []).filter(n => n.status === 'pending').length;
+    const pendingWdCount = (noData.withdrawals || []).filter(w => w.status === 'pending').length;
+    const isNetworkTab = this._customersSubTab === 'network_owners';
 
     return `
       <div class="page-header">
         <div class="page-title-box">
-          <h1>حسابات وأرصدة العملاء</h1>
+          <h1>حسابات وأرصدة العملاء ومالكين الشبكات</h1>
         </div>
       </div>
 
+      <!-- تبويبات عزل العملاء العاديين عن مالكين الشبكات -->
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
+        <button class="btn-bank-action" onclick="app.switchCustomersSubTab('regular')"
+          style="padding:10px 18px; border-radius:12px; font-size:13.5px; font-weight:800; ${!isNetworkTab ? 'background:var(--primary); color:#fff; border-color:var(--primary);' : 'background:#fff; color:var(--text-main);'}">
+          <i class="fa-solid fa-users"></i> العملاء العاديين (${regularCustomers.length})
+        </button>
+        <button class="btn-bank-action" onclick="app.switchCustomersSubTab('network_owners')"
+          style="padding:10px 18px; border-radius:12px; font-size:13.5px; font-weight:800; ${isNetworkTab ? 'background:var(--primary); color:#fff; border-color:var(--primary);' : 'background:#fff; color:var(--text-main);'}">
+          <i class="fa-solid fa-wifi"></i> مالكين الشبكات (${(noData.networks || []).length})
+          ${(pendingNetsCount + pendingWdCount) > 0
+            ? `<span style="background:${isNetworkTab ? '#fff' : '#dc2626'}; color:${isNetworkTab ? 'var(--primary)' : '#fff'}; padding:2px 7px; border-radius:10px; font-size:11px; margin-right:6px;">${pendingNetsCount + pendingWdCount} معلق</span>`
+            : ''}
+        </button>
+      </div>
+
+      ${isNetworkTab ? this.renderNetworkOwnersTab(allCustomers) : `
       <!-- شريط المطابقة السريع -->
-      <div class="audit-reconciliation-banner ${audit.isMatched ? '' : 'discrepancy'}" style="margin-bottom:18px;">
+      <div class="audit-reconciliation-banner" style="margin-bottom:18px;">
         <div class="reconcile-info">
           <div class="reconcile-icon"><i class="fa-solid fa-users"></i></div>
           <div class="reconcile-text">
-            <h4>إجمالي أرصدة العملاء: ${audit.calculatedSum.toLocaleString()} ريال</h4>
+            <h4>إجمالي أرصدة العملاء العاديين: ${regularBalanceSum.toLocaleString()} ريال</h4>
           </div>
         </div>
       </div>
@@ -857,7 +889,7 @@ class AppController {
               class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
             <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
           </div>
-          <span style="font-size:13px; color:var(--text-muted);">${customers.length} عملاء مسجلين</span>
+          <span style="font-size:13px; color:var(--text-muted);">${regularCustomers.length} عميل عادي</span>
         </div>
 
         <div class="table-responsive">
@@ -876,7 +908,7 @@ class AppController {
               </tr>
             </thead>
             <tbody>
-              ${customers.map(c => `
+              ${regularCustomers.map(c => `
                 <tr id="cust-row-${c.id}" style="cursor:pointer;" onclick="app.showCustomerDetails('${c.id}')" title="اضغط لعرض كشف حساب وعمليات العميل مباشرة من فايربيس">
                   <td>
                     <div style="font-weight:800; color:var(--text-main);">${c.name}</div>
@@ -925,6 +957,7 @@ class AppController {
           </table>
         </div>
       </div>
+      `}
     `;
   }
 
@@ -6094,6 +6127,593 @@ class AppController {
         btn.disabled = false;
         btn.innerHTML = orig;
       }
+    }
+  }
+
+  // =========================================================
+  // إدارة مالكين الشبكات في صفحة العملاء
+  // =========================================================
+
+  switchCustomersSubTab(tab) {
+    this._customersSubTab = tab === 'network_owners' ? 'network_owners' : 'regular';
+    const pageContent = document.getElementById('pageContent');
+    if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+    if (this._customersSubTab === 'network_owners' && !this._networkOwnersData?.loaded) {
+      this.ensureNetworkOwnersLoaded(true);
+    }
+  }
+
+  setNetworkOwnersFilter(filter) {
+    this._networkOwnersFilter = filter || 'all';
+    const pageContent = document.getElementById('pageContent');
+    if (pageContent && this.currentView === 'customers') {
+      pageContent.innerHTML = this.renderCustomersView();
+    }
+  }
+
+  setNetworkWithdrawFilter(filter) {
+    this._networkWithdrawFilter = filter || 'all';
+    const pageContent = document.getElementById('pageContent');
+    if (pageContent && this.currentView === 'customers') {
+      pageContent.innerHTML = this.renderCustomersView();
+    }
+  }
+
+  async ensureNetworkOwnersLoaded(force = false) {
+    if (!this.firebase) return;
+    if (this._networkOwnersData.loading) return;
+    if (this._networkOwnersData.loaded && !force) return;
+
+    this._networkOwnersData.loading = true;
+    try {
+      const [networks, withdrawals] = await Promise.all([
+        this.firebase.fetchAllLocalNetworks().catch(() => []),
+        this.firebase.fetchAllNetworkWithdrawals().catch(() => [])
+      ]);
+      this._networkOwnersData = {
+        loaded: true,
+        loading: false,
+        networks: Array.isArray(networks) ? networks : [],
+        withdrawals: Array.isArray(withdrawals) ? withdrawals : []
+      };
+    } catch (_) {
+      this._networkOwnersData.loading = false;
+      this._networkOwnersData.loaded = true;
+    }
+
+    if (this.currentView === 'customers' || this.currentView === 'customer-balances') {
+      const pageContent = document.getElementById('pageContent');
+      if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+    }
+  }
+
+  _escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  _netStatusBadge(status, isSalesPaused = false) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'approved' || s === 'مقبول' || s === 'موافق' || s === 'نشطة') {
+      return isSalesPaused
+        ? '<span class="status-pill" style="background:rgba(245,158,11,0.14);color:#b45309;border:1px solid rgba(245,158,11,0.35);">معتمدة (متوقفة مؤقتاً)</span>'
+        : '<span class="status-pill active">معتمدة ونشطة</span>';
+    }
+    if (s === 'rejected' || s === 'مرفوض') {
+      return '<span class="status-pill" style="background:rgba(239,68,68,0.12);color:#dc2626;border:1px solid rgba(239,68,68,0.3);">مرفوضة</span>';
+    }
+    return '<span class="status-pill" style="background:rgba(217,119,6,0.12);color:#d97706;border:1px solid rgba(217,119,6,0.35);">طلب جديد (قيد الانتظار)</span>';
+  }
+
+  renderNetworkOwnersTab(allCustomers) {
+    const noData = this._networkOwnersData || {};
+    if (noData.loading && !noData.loaded) {
+      return `<div class="content-box" style="text-align:center;padding:42px;">
+        <i class="fa-solid fa-spinner fa-spin" style="font-size:26px;color:var(--primary);"></i>
+        <div style="margin-top:10px;font-weight:700;color:var(--text-muted);">جاري تحميل مالكين الشبكات وطلبات السحب...</div>
+      </div>`;
+    }
+
+    const custMap = new Map((allCustomers || []).map(c => [c.id, c]));
+    const networks = noData.networks || [];
+    const withdrawals = noData.withdrawals || [];
+
+    const pendingNets = networks.filter(n => n.status === 'pending');
+    const approvedNets = networks.filter(n => ['approved', 'مقبول', 'موافق', 'نشطة'].includes(n.status));
+    const pendingWds = withdrawals.filter(w => w.status === 'pending');
+    const approvedWds = withdrawals.filter(w => w.status === 'approved');
+    const failedWds = withdrawals.filter(w => w.status === 'failed');
+
+    const filter = this._networkOwnersFilter || 'all';
+    let filteredNets = networks;
+    if (filter === 'pending') filteredNets = pendingNets;
+    else if (filter === 'approved') filteredNets = approvedNets;
+
+    const wdFilter = this._networkWithdrawFilter || 'all';
+    let filteredWds = withdrawals;
+    if (wdFilter === 'pending') filteredWds = pendingWds;
+    else if (wdFilter === 'approved') filteredWds = approvedWds;
+    else if (wdFilter === 'failed') filteredWds = failedWds;
+
+    return `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">
+        <div class="content-box" style="padding:14px 16px;">
+          <div style="font-size:12px;color:var(--text-muted);">إجمالي الشبكات المسجلة</div>
+          <div style="font-size:22px;font-weight:900;margin-top:4px;">${networks.length}</div>
+        </div>
+        <div class="content-box" style="padding:14px 16px;">
+          <div style="font-size:12px;color:var(--text-muted);">طلبات إضافة شبكة (قيد الانتظار)</div>
+          <div style="font-size:22px;font-weight:900;color:#d97706;margin-top:4px;">${pendingNets.length}</div>
+        </div>
+        <div class="content-box" style="padding:14px 16px;">
+          <div style="font-size:12px;color:var(--text-muted);">الشبكات المعتمدة</div>
+          <div style="font-size:22px;font-weight:900;color:#059669;margin-top:4px;">${approvedNets.length}</div>
+        </div>
+        <div class="content-box" style="padding:14px 16px;">
+          <div style="font-size:12px;color:var(--text-muted);">طلبات سحب رصيد (معلقة)</div>
+          <div style="font-size:22px;font-weight:900;color:#dc2626;margin-top:4px;">${pendingWds.length}</div>
+        </div>
+      </div>
+
+      <div class="content-box">
+        <div class="box-title-row" style="flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-bank-action" onclick="app.setNetworkOwnersFilter('all')"
+              style="${filter === 'all' ? 'background:var(--primary);color:#fff;border-color:var(--primary);' : ''}">
+              الكل (${networks.length})
+            </button>
+            <button class="btn-bank-action" onclick="app.setNetworkOwnersFilter('pending')"
+              style="${filter === 'pending' ? 'background:#d97706;color:#fff;border-color:#d97706;' : ''}">
+              طلبات إضافة شبكة (${pendingNets.length})
+            </button>
+            <button class="btn-bank-action" onclick="app.setNetworkOwnersFilter('approved')"
+              style="${filter === 'approved' ? 'background:#059669;color:#fff;border-color:#059669;' : ''}">
+              الشبكات المعتمدة (${approvedNets.length})
+            </button>
+            <button class="btn-bank-action" onclick="app.setNetworkOwnersFilter('withdrawals')"
+              style="${filter === 'withdrawals' ? 'background:#0f172a;color:#fff;border-color:#0f172a;' : ''}">
+              طلبات سحب الرصيد (${withdrawals.length})
+            </button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${filter !== 'withdrawals' ? `
+              <input type="text" placeholder="بحث باسم الشبكة أو المالك..." oninput="app.filterCustomersTable(this.value)"
+                class="form-control" style="width:240px;border-radius:20px;font-size:12.5px;" />
+            ` : ''}
+            <button class="btn-bank-action" onclick="app.ensureNetworkOwnersLoaded(true)" title="تحديث من السيرفر">
+              <i class="fa-solid fa-rotate"></i> تحديث
+            </button>
+          </div>
+        </div>
+
+        ${filter === 'withdrawals' ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <button class="btn-bank-action" onclick="app.setNetworkWithdrawFilter('all')" style="${wdFilter === 'all' ? 'background:var(--primary);color:#fff;' : ''}">الكل (${withdrawals.length})</button>
+            <button class="btn-bank-action" onclick="app.setNetworkWithdrawFilter('pending')" style="${wdFilter === 'pending' ? 'background:#d97706;color:#fff;' : ''}">قيد الانتظار (${pendingWds.length})</button>
+            <button class="btn-bank-action" onclick="app.setNetworkWithdrawFilter('approved')" style="${wdFilter === 'approved' ? 'background:#059669;color:#fff;' : ''}">مقبولة (${approvedWds.length})</button>
+            <button class="btn-bank-action" onclick="app.setNetworkWithdrawFilter('failed')" style="${wdFilter === 'failed' ? 'background:#dc2626;color:#fff;' : ''}">مرفوضة (${failedWds.length})</button>
+          </div>
+          <div class="table-responsive">
+            <table class="finance-table">
+              <thead>
+                <tr>
+                  <th>رقم العملية</th>
+                  <th>مالك الشبكة</th>
+                  <th>المبلغ</th>
+                  <th>التفاصيل / البنك</th>
+                  <th>الحالة</th>
+                  <th>إجراء</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredWds.length === 0 ? `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">لا توجد طلبات سحب في هذا التصنيف</td></tr>` : filteredWds.map(w => {
+                  const owner = custMap.get(w.ownerUid) || {};
+                  const statusBadge = w.status === 'approved'
+                    ? '<span class="status-pill active">مقبولة</span>'
+                    : w.status === 'failed'
+                    ? '<span class="status-pill" style="background:rgba(239,68,68,0.12);color:#dc2626;">مرفوضة</span>'
+                    : '<span class="status-pill" style="background:rgba(217,119,6,0.12);color:#d97706;">قيد الانتظار</span>';
+                  return `<tr>
+                    <td style="font-family:monospace;font-weight:700;">#${this._escapeHtml(w.operationId)}</td>
+                    <td>
+                      <div style="font-weight:800;">${this._escapeHtml(owner.name || w.ownerName || w.ownerUid)}</div>
+                      <div style="font-size:11px;color:var(--text-muted);">${this._escapeHtml(owner.phone || '')}</div>
+                    </td>
+                    <td class="trx-amount-cell">${Number(w.amount || 0).toLocaleString()} ريال</td>
+                    <td style="font-size:12px;">
+                      ${this._escapeHtml(w.bankName || w.bank || w.note || w.notes || '—')}
+                      ${w.reason ? `<div style="color:#dc2626;font-size:11px;margin-top:2px;">السبب: ${this._escapeHtml(w.reason)}</div>` : ''}
+                    </td>
+                    <td>${statusBadge}</td>
+                    <td>
+                      ${w.status === 'pending' ? `
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                          <button class="btn-bank-action" style="color:#059669;border-color:rgba(5,150,105,0.4);" onclick="app.handleWithdrawalDecision('${w.ownerUid}','${w.operationId}','approved')">موافقة</button>
+                          <button class="btn-bank-action" style="color:#dc2626;border-color:rgba(220,38,38,0.4);" onclick="app.handleWithdrawalDecision('${w.ownerUid}','${w.operationId}','failed')">رفض</button>
+                        </div>
+                      ` : '<span style="font-size:11.5px;color:var(--text-muted);">تمت المعالجة</span>'}
+                    </td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : `
+          <div class="table-responsive">
+            <table class="finance-table" id="customersMainTable">
+              <thead>
+                <tr>
+                  <th>الشبكة</th>
+                  <th>المالك والهاتف</th>
+                  <th>العنوان / المنطقة</th>
+                  <th>رصيد المالك</th>
+                  <th>الفئات</th>
+                  <th>الحالة</th>
+                  <th>طلبات السحب</th>
+                  <th>إدارة وتحكم</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredNets.length === 0 ? `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">لا توجد شبكات في هذا التصنيف</td></tr>` : filteredNets.map(n => {
+                  const owner = custMap.get(n.ownerUid) || {};
+                  const ownerPendingWds = pendingWds.filter(w => w.ownerUid === n.ownerUid).length;
+                  return `<tr>
+                    <td>
+                      <div style="font-weight:800;color:var(--text-main);">${this._escapeHtml(n.name)}</div>
+                      <div style="font-size:11px;color:var(--text-muted);">${this._escapeHtml(n.networkId)}</div>
+                    </td>
+                    <td>
+                      <div style="font-weight:700;">${this._escapeHtml(owner.name || n.ownerName || 'مالك شبكة')}</div>
+                      <div style="font-size:11.5px;font-family:monospace;color:var(--text-muted);">${this._escapeHtml(owner.phone || '')}</div>
+                    </td>
+                    <td style="font-size:12.5px;">${this._escapeHtml(n.location || `${n.governorate} ${n.city}`.trim() || '—')}</td>
+                    <td class="trx-amount-cell positive">${Number(owner.balance || 0).toLocaleString()} ريال</td>
+                    <td><span class="tag-pill">${(n.categories || []).length} فئات</span></td>
+                    <td>${this._netStatusBadge(n.status, n.isSalesPaused)}</td>
+                    <td>${ownerPendingWds > 0 ? `<span class="tag-pill" style="background:rgba(220,38,38,0.12);color:#dc2626;">${ownerPendingWds} معلق</span>` : '—'}</td>
+                    <td>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                        ${n.status === 'pending' ? `
+                          <button class="btn-bank-action" style="color:#059669;border-color:rgba(5,150,105,0.4);" onclick="app.handleApproveNetwork('${n.ownerUid}','${n.networkId}')">
+                            <i class="fa-solid fa-check"></i> موافقة
+                          </button>
+                          <button class="btn-bank-action" style="color:#dc2626;border-color:rgba(220,38,38,0.4);" onclick="app.handleRejectNetwork('${n.ownerUid}','${n.networkId}')">
+                            <i class="fa-solid fa-xmark"></i> رفض
+                          </button>
+                        ` : ''}
+                        <button class="btn-bank-action" style="color:var(--primary);border-color:var(--primary);" onclick="app.openNetworkOwnerModal('${n.ownerUid}','${n.networkId}')">
+                          <i class="fa-solid fa-sliders"></i> إدارة الشبكة
+                        </button>
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  async handleApproveNetwork(ownerUid, networkId) {
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === ownerUid && n.networkId === networkId);
+    if (!net) return;
+    if (!confirm(`هل تريد اعتماد وتفعيل شبكة "${net.name}" وإرسال إشعار سحابي للمالك؟`)) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    try {
+      await this.firebase.approveLocalNetwork({
+        ownerUid,
+        networkId,
+        networkName: net.name,
+        fcmToken: owner?.fcmToken || ''
+      });
+      window.showToast('تم اعتماد الشبكة وإرسال الإشعار السحابي للمالك بنجاح.', 'success');
+      await this.ensureNetworkOwnersLoaded(true);
+    } catch (e) {
+      window.showToast(e.message || 'تعذر اعتماد الشبكة', 'error');
+    }
+  }
+
+  async handleRejectNetwork(ownerUid, networkId) {
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === ownerUid && n.networkId === networkId);
+    if (!net) return;
+    const reason = prompt(`أدخل سبب رفض شبكة "${net.name}":`, 'البيانات غير مكتملة');
+    if (!reason || !reason.trim()) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    try {
+      await this.firebase.rejectLocalNetwork({
+        ownerUid,
+        networkId,
+        networkName: net.name,
+        reason: reason.trim(),
+        fcmToken: owner?.fcmToken || ''
+      });
+      window.showToast('تم رفض الشبكة وإرسال الإشعار السحابي للمالك.', 'success');
+      await this.ensureNetworkOwnersLoaded(true);
+    } catch (e) {
+      window.showToast(e.message || 'تعذر رفض الشبكة', 'error');
+    }
+  }
+
+  async handleWithdrawalDecision(ownerUid, operationId, newStatus, insideModal = false) {
+    let reason = '';
+    if (newStatus === 'failed') {
+      reason = prompt('أدخل سبب رفض طلب السحب (سيتم إرجاع المبلغ لمحفظة المالك):', 'تعذر التحويل للحساب المحدد');
+      if (reason === null) return;
+    } else {
+      if (!confirm('هل تريد الموافقة على طلب السحب وإرسال إشعار سحابي لمالك الشبكة؟')) return;
+    }
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    try {
+      await this.firebase.updateNetworkWithdrawalStatus({
+        ownerUid,
+        operationId,
+        newStatus,
+        reason,
+        fcmToken: owner?.fcmToken || ''
+      });
+      window.showToast(
+        newStatus === 'approved' ? 'تمت الموافقة وإرسال الإشعار السحابي.' : 'تم رفض الطلب وإعادة الرصيد وإرسال الإشعار السحابي.',
+        'success'
+      );
+      await this.ensureNetworkOwnersLoaded(true);
+      if (insideModal && this._networkModalState) {
+        this.renderNetworkOwnerModalContent();
+      }
+    } catch (e) {
+      window.showToast(e.message || 'تعذر تحديث طلب السحب', 'error');
+    }
+  }
+
+  async openNetworkOwnerModal(ownerUid, networkId, initialTab = 'categories') {
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === ownerUid && n.networkId === networkId);
+    if (!net) return;
+
+    let modal = document.getElementById('networkOwnerManageModal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'networkOwnerManageModal';
+      modal.className = 'modal-overlay';
+      modal.innerHTML = '<div class="modal-card" style="max-width:860px;width:95%;max-height:90vh;overflow-y:auto;" id="networkOwnerModalBody"></div>';
+      document.body.appendChild(modal);
+    }
+
+    this._networkModalState = {
+      ownerUid,
+      networkId,
+      tab: initialTab,
+      cardFilter: 'all',
+      withdrawFilter: 'all',
+      cardsLoading: true,
+      cards: []
+    };
+    this.openModal('networkOwnerManageModal');
+    this.renderNetworkOwnerModalContent();
+
+    try {
+      const cards = await this.firebase.fetchNetworkCards(ownerUid, networkId);
+      if (this._networkModalState && this._networkModalState.networkId === networkId) {
+        this._networkModalState.cards = cards;
+        this._networkModalState.cardsLoading = false;
+        this.renderNetworkOwnerModalContent();
+      }
+    } catch (e) {
+      if (this._networkModalState) {
+        this._networkModalState.cardsLoading = false;
+        this.renderNetworkOwnerModalContent();
+      }
+    }
+  }
+
+  setNetworkModalTab(tab) {
+    if (!this._networkModalState) return;
+    this._networkModalState.tab = tab;
+    this.renderNetworkOwnerModalContent();
+  }
+
+  renderNetworkOwnerModalContent() {
+    const st = this._networkModalState;
+    const container = document.getElementById('networkOwnerModalBody');
+    if (!st || !container) return;
+
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === st.ownerUid && n.networkId === st.networkId);
+    if (!net) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid) || {};
+    const ownerWds = (this._networkOwnersData.withdrawals || []).filter(w => w.ownerUid === st.ownerUid);
+
+    const cards = st.cards || [];
+    const availCards = cards.filter(c => c.u !== true && c.isUsed !== true);
+    const soldCards = cards.filter(c => c.u === true || c.isUsed === true);
+    const totalSales = soldCards.reduce((s, c) => s + (Number(c.p ?? c.price ?? 0) || 0), 0);
+    const ownerShare = Math.round(totalSales * 0.90);
+
+    const catMap = {};
+    (net.categories || []).forEach(c => { catMap[String(c.id || '')] = c.name || ''; });
+
+    let bodyHtml = '';
+    if (st.tab === 'categories') {
+      const cats = net.categories || [];
+      bodyHtml = cats.length === 0
+        ? '<div style="text-align:center;padding:24px;color:var(--text-muted);">لا توجد فئات مضافة لهذه الشبكة.</div>'
+        : `<table class="finance-table"><thead><tr><th>الفئة</th><th>السعر</th><th>الكروت المتاحة</th><th>الكروت المباعة</th></tr></thead><tbody>
+            ${cats.map(cat => {
+              const cid = String(cat.id || '');
+              const av = availCards.filter(c => String(c.cat ?? c.categoryId ?? '') === cid).length;
+              const sd = soldCards.filter(c => String(c.cat ?? c.categoryId ?? '') === cid).length;
+              return `<tr>
+                <td style="font-weight:800;">${this._escapeHtml(cat.name)}</td>
+                <td>${Number(cat.price || 0).toLocaleString()} ريال</td>
+                <td><span class="status-pill active">${av}</span></td>
+                <td><span class="tag-pill">${sd}</span></td>
+              </tr>`;
+            }).join('')}
+          </tbody></table>`;
+    } else if (st.tab === 'cards') {
+      if (st.cardsLoading) {
+        bodyHtml = '<div style="text-align:center;padding:24px;"><i class="fa-solid fa-spinner fa-spin"></i> جاري تحميل الكروت...</div>';
+      } else {
+        const cf = st.cardFilter || 'all';
+        const showCards = cf === 'available' ? availCards : cf === 'sold' ? soldCards : cards;
+        bodyHtml = `
+          <div style="display:flex;gap:8px;margin-bottom:12px;">
+            <button class="btn-bank-action" onclick="app._networkModalState.cardFilter='all';app.renderNetworkOwnerModalContent()" style="${cf==='all'?'background:var(--primary);color:#fff;':''}">الكل (${cards.length})</button>
+            <button class="btn-bank-action" onclick="app._networkModalState.cardFilter='available';app.renderNetworkOwnerModalContent()" style="${cf==='available'?'background:#059669;color:#fff;':''}">متاحة (${availCards.length})</button>
+            <button class="btn-bank-action" onclick="app._networkModalState.cardFilter='sold';app.renderNetworkOwnerModalContent()" style="${cf==='sold'?'background:#0f172a;color:#fff;':''}">مباعة (${soldCards.length})</button>
+          </div>
+          <div style="max-height:340px;overflow-y:auto;">
+            <table class="finance-table"><thead><tr><th>رقم الكرت</th><th>الفئة</th><th>السعر</th><th>الحالة</th><th>تاريخ البيع</th></tr></thead><tbody>
+              ${showCards.slice(0, 150).map(c => {
+                const used = c.u === true || c.isUsed === true;
+                const catName = c.categoryName || catMap[String(c.cat ?? c.categoryId ?? '')] || 'فئة';
+                return `<tr>
+                  <td style="font-family:monospace;font-weight:700;">${this._escapeHtml(c.c || c.cardNo || '')}</td>
+                  <td>${this._escapeHtml(catName)}</td>
+                  <td>${Number(c.p ?? c.price ?? 0).toLocaleString()} ر.ي</td>
+                  <td>${used ? '<span class="tag-pill">مباع</span>' : '<span class="status-pill active">متاح</span>'}</td>
+                  <td style="font-size:11.5px;color:var(--text-muted);">${this._escapeHtml(c.soldAt || '—')}</td>
+                </tr>`;
+              }).join('')}
+            </tbody></table>
+          </div>`;
+      }
+    } else if (st.tab === 'sales') {
+      bodyHtml = `
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;">
+          <div class="content-box" style="padding:12px;"><div style="font-size:11.5px;color:var(--text-muted);">عدد الكروت المباعة</div><div style="font-size:20px;font-weight:900;">${soldCards.length}</div></div>
+          <div class="content-box" style="padding:12px;"><div style="font-size:11.5px;color:var(--text-muted);">إجمالي المبيعات</div><div style="font-size:20px;font-weight:900;color:var(--primary);">${totalSales.toLocaleString()} ر.ي</div></div>
+          <div class="content-box" style="padding:12px;"><div style="font-size:11.5px;color:var(--text-muted);">صافي حصة المالك (90%)</div><div style="font-size:20px;font-weight:900;color:#059669;">${ownerShare.toLocaleString()} ر.ي</div></div>
+        </div>
+        <div style="max-height:300px;overflow-y:auto;">
+          <table class="finance-table"><thead><tr><th>رقم الكرت</th><th>الفئة</th><th>السعر</th><th>وقت البيع</th></tr></thead><tbody>
+            ${soldCards.length === 0 ? '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text-muted);">لا توجد مبيعات حتى الآن</td></tr>' : soldCards.slice(0, 100).map(c => `<tr>
+              <td style="font-family:monospace;">${this._escapeHtml(c.c || c.cardNo || '')}</td>
+              <td>${this._escapeHtml(c.categoryName || catMap[String(c.cat ?? c.categoryId ?? '')] || 'فئة')}</td>
+              <td>${Number(c.p ?? c.price ?? 0).toLocaleString()} ر.ي</td>
+              <td style="font-size:11.5px;">${this._escapeHtml(c.soldAt || '—')}</td>
+            </tr>`).join('')}
+          </tbody></table>
+        </div>`;
+    } else if (st.tab === 'settings') {
+      bodyHtml = `
+        <div class="form-group" style="margin-bottom:12px;">
+          <label style="font-weight:700;display:block;margin-bottom:6px;">اسم الشبكة</label>
+          <input type="text" id="netEditNameInput" class="form-control" value="${this._escapeHtml(net.name)}" />
+        </div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label style="font-weight:700;display:block;margin-bottom:6px;">عنوان / موقع الشبكة</label>
+          <input type="text" id="netEditLocationInput" class="form-control" value="${this._escapeHtml(net.location)}" />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;margin:14px 0;cursor:pointer;">
+          <input type="checkbox" id="netEditPausedCheck" ${net.isSalesPaused ? 'checked' : ''} />
+          إيقاف مبيعات الشبكة مؤقتاً
+        </label>
+        <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:16px;">
+          <button class="btn-primary-action" onclick="app.saveNetworkModalSettings()">
+            <i class="fa-solid fa-floppy-disk"></i> حفظ التغييرات
+          </button>
+          <button class="btn-bank-action" style="color:#dc2626;border-color:#dc2626;padding:10px 16px;" onclick="app.deleteNetworkFromModal()">
+            <i class="fa-solid fa-trash"></i> حذف الشبكة نهائياً
+          </button>
+        </div>`;
+    } else if (st.tab === 'withdrawals') {
+      const wf = st.withdrawFilter || 'all';
+      const list = wf === 'all' ? ownerWds : ownerWds.filter(w => w.status === wf);
+      bodyHtml = `
+        <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+          <button class="btn-bank-action" onclick="app._networkModalState.withdrawFilter='all';app.renderNetworkOwnerModalContent()" style="${wf==='all'?'background:var(--primary);color:#fff;':''}">الكل (${ownerWds.length})</button>
+          <button class="btn-bank-action" onclick="app._networkModalState.withdrawFilter='pending';app.renderNetworkOwnerModalContent()" style="${wf==='pending'?'background:#d97706;color:#fff;':''}">قيد الانتظار</button>
+          <button class="btn-bank-action" onclick="app._networkModalState.withdrawFilter='approved';app.renderNetworkOwnerModalContent()" style="${wf==='approved'?'background:#059669;color:#fff;':''}">مقبولة</button>
+          <button class="btn-bank-action" onclick="app._networkModalState.withdrawFilter='failed';app.renderNetworkOwnerModalContent()" style="${wf==='failed'?'background:#dc2626;color:#fff;':''}">مرفوضة</button>
+        </div>
+        <table class="finance-table"><thead><tr><th>رقم العملية</th><th>المبلغ</th><th>التفاصيل</th><th>الحالة</th><th>إجراء</th></tr></thead><tbody>
+          ${list.length === 0 ? '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted);">لا توجد طلبات سحب</td></tr>' : list.map(w => {
+            const sb = w.status === 'approved' ? '<span class="status-pill active">مقبولة</span>'
+              : w.status === 'failed' ? '<span class="status-pill" style="background:rgba(239,68,68,0.12);color:#dc2626;">مرفوضة</span>'
+              : '<span class="status-pill" style="background:rgba(217,119,6,0.12);color:#d97706;">قيد الانتظار</span>';
+            return `<tr>
+              <td style="font-family:monospace;">#${this._escapeHtml(w.operationId)}</td>
+              <td class="trx-amount-cell">${Number(w.amount || 0).toLocaleString()} ر.ي</td>
+              <td style="font-size:12px;">${this._escapeHtml(w.bankName || w.bank || w.note || '—')}</td>
+              <td>${sb}</td>
+              <td>${w.status === 'pending' ? `
+                <button class="btn-bank-action" style="color:#059669;" onclick="app.handleWithdrawalDecision('${st.ownerUid}','${w.operationId}','approved',true)">موافقة</button>
+                <button class="btn-bank-action" style="color:#dc2626;" onclick="app.handleWithdrawalDecision('${st.ownerUid}','${w.operationId}','failed',true)">رفض</button>
+              ` : '—'}</td>
+            </tr>`;
+          }).join('')}
+        </tbody></table>`;
+    }
+
+    container.innerHTML = `
+      <div class="modal-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <div>
+          <h3 style="margin:0;">${this._escapeHtml(net.name)}</h3>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+            المالك: ${this._escapeHtml(owner.name || net.ownerName || st.ownerUid)} | الرصيد: ${Number(owner.balance || 0).toLocaleString()} ر.ي
+          </div>
+        </div>
+        <button class="modal-close" onclick="app.closeModal('networkOwnerManageModal')">&times;</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border-light);padding-bottom:10px;margin-bottom:14px;">
+        <button class="btn-bank-action" onclick="app.setNetworkModalTab('categories')" style="${st.tab==='categories'?'background:var(--primary);color:#fff;':''}">الفئات (${(net.categories||[]).length})</button>
+        <button class="btn-bank-action" onclick="app.setNetworkModalTab('cards')" style="${st.tab==='cards'?'background:var(--primary);color:#fff;':''}">الكروت (${cards.length})</button>
+        <button class="btn-bank-action" onclick="app.setNetworkModalTab('sales')" style="${st.tab==='sales'?'background:var(--primary);color:#fff;':''}">المبيعات (${soldCards.length})</button>
+        <button class="btn-bank-action" onclick="app.setNetworkModalTab('settings')" style="${st.tab==='settings'?'background:var(--primary);color:#fff;':''}">الإعدادات</button>
+        <button class="btn-bank-action" onclick="app.setNetworkModalTab('withdrawals')" style="${st.tab==='withdrawals'?'background:var(--primary);color:#fff;':''}">طلبات السحب (${ownerWds.length})</button>
+      </div>
+      ${bodyHtml}
+    `;
+  }
+
+  async saveNetworkModalSettings() {
+    const st = this._networkModalState;
+    if (!st) return;
+    const name = document.getElementById('netEditNameInput')?.value?.trim() || '';
+    const location = document.getElementById('netEditLocationInput')?.value?.trim() || '';
+    const isSalesPaused = Boolean(document.getElementById('netEditPausedCheck')?.checked);
+    if (!name) {
+      window.showToast('يرجى إدخال اسم الشبكة.', 'error');
+      return;
+    }
+    try {
+      await this.firebase.updateLocalNetworkSettings({
+        ownerUid: st.ownerUid,
+        networkId: st.networkId,
+        name,
+        location,
+        isSalesPaused
+      });
+      window.showToast('تم حفظ إعدادات الشبكة بنجاح.', 'success');
+      await this.ensureNetworkOwnersLoaded(true);
+      this.renderNetworkOwnerModalContent();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حفظ الإعدادات', 'error');
+    }
+  }
+
+  async deleteNetworkFromModal() {
+    const st = this._networkModalState;
+    if (!st) return;
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === st.ownerUid && n.networkId === st.networkId);
+    if (!net) return;
+    if (!confirm(`تحذير: هل أنت متأكد من حذف شبكة "${net.name}" وكافة كروتها نهائياً؟`)) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid);
+    try {
+      await this.firebase.deleteLocalNetwork({
+        ownerUid: st.ownerUid,
+        networkId: st.networkId,
+        networkName: net.name,
+        fcmToken: owner?.fcmToken || ''
+      });
+      this.closeModal('networkOwnerManageModal');
+      window.showToast('تم حذف الشبكة وإشعار المالك بنجاح.', 'success');
+      await this.ensureNetworkOwnersLoaded(true);
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حذف الشبكة', 'error');
     }
   }
 }
