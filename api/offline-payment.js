@@ -227,10 +227,29 @@ async function appendUserHistory(uid, entry, token) {
     const histDoc = await fsGetDoc(`users/${uid}/transactions/history`, token);
     const list = Array.isArray(histDoc?.list) ? [...histDoc.list] : [];
     list.unshift(entry);
+    let kept = list;
+    if (list.length > 500) {
+      const sorted = [...list].sort((a, b) => (Date.parse(b?.d || 0) || 0) - (Date.parse(a?.d || 0) || 0));
+      kept = sorted.slice(0, 300);
+      const overflow = sorted.slice(300);
+      const fallbackYm = yemenIsoNow().slice(0, 7).replace('-', '_');
+      const byMonth = new Map();
+      for (const item of overflow) {
+        const m = /^\d{4}-\d{2}/.test(String(item?.d || '')) ? String(item.d).slice(0, 7).replace('-', '_') : fallbackYm;
+        if (!byMonth.has(m)) byMonth.set(m, []);
+        byMonth.get(m).push(item);
+      }
+      for (const [ym, chunk] of byMonth) {
+        const archPath = `users/${uid}/transactions/archive_${ym}`;
+        const archDoc = await fsGetDoc(archPath, token);
+        const merged = [...(Array.isArray(archDoc?.list) ? archDoc.list : []), ...chunk];
+        await fsSetDoc(archPath, { list: merged, schema: 'compact_v1', lastUpdated: new Date().toISOString() }, token, ['list', 'schema', 'lastUpdated']);
+      }
+    }
     await fsSetDoc(
       `users/${uid}/transactions/history`,
       {
-        list: list.slice(0, 500),
+        list: kept,
         schema: 'compact_v1',
         lastUpdated: new Date().toISOString(),
       },
