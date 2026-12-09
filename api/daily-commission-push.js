@@ -103,6 +103,30 @@ function isNorthGatewayTx(tx) {
   );
 }
 
+function parseIsoWithYemenFallbackMs(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return NaN;
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
+  const norm = (!hasTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(str)) ? `${str}+03:00` : str;
+  return Date.parse(norm);
+}
+
+function resolveEffectiveRate(matched, rawTxDate) {
+  if (!matched) return 0;
+  const history = Array.isArray(matched.history) ? matched.history : [];
+  if (history.length === 0) return Number(matched.rate || 0);
+  const txMs = parseIsoWithYemenFallbackMs(rawTxDate);
+  if (Number.isNaN(txMs)) return Number(matched.rate || 0);
+  let chosen = null;
+  for (const h of history) {
+    const effMs = parseIsoWithYemenFallbackMs(h?.effectiveFrom);
+    if (!Number.isNaN(effMs) && effMs <= txMs) {
+      chosen = Number(h.rate || 0);
+    }
+  }
+  return chosen === null ? 0 : chosen;
+}
+
 function matchRate(tx, rates) {
   const rateServiceKey = String(tx.rateServiceKey || '').trim().toLowerCase();
   const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.operationType || ''} ${tx.net || ''} ${tx.network || ''} ${tx.cat || ''} ${tx.category || ''} ${tx.itemType || ''} ${tx.serviceName || ''} ${tx.note || ''} ${tx.notes || ''} ${tx.networkName || ''}`.toLowerCase();
@@ -329,12 +353,14 @@ export default async function handler(req, res) {
           }
 
           const matched = matchRate(tx, rates);
-          if (!matched || matched.rate <= 0) continue;
+          if (!matched) continue;
+          const effRate = resolveEffectiveRate(matched, rawDate);
+          if (effRate <= 0) continue;
           const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
           if (!amt) continue;
 
           totalCol += amt;
-          totalCom += amt * Number(matched.rate);
+          totalCom += amt * effRate;
         }
       }
 

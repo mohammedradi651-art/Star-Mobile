@@ -2176,14 +2176,45 @@ class FirebaseService {
   }
 
   async saveAdvancedCommissionsConfig(rates) {
-    const cleanRates = (rates || [])
-      .map(r => ({ service: String(r.service || '').trim(), rate: Number(r.rate || 0) }))
-      .filter(r => r.service.length > 0 && !Number.isNaN(r.rate) && r.rate >= 0);
-
     const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
+    let existingRates = [];
+    try {
+      const prevRes = await this._authFetch(url);
+      if (prevRes.ok) {
+        const prevDoc = await prevRes.json();
+        const parsedPrev = this._fromFirestoreValue(prevDoc.fields?.rates);
+        if (Array.isArray(parsedPrev)) existingRates = parsedPrev;
+      }
+    } catch (_) {}
+
+    const nowIso = this._yemenIso();
+    const cleanRates = (rates || [])
+      .map(r => {
+        const service = String(r.service || '').trim();
+        const rate = Number(r.rate || 0);
+        if (!service || Number.isNaN(rate) || rate < 0) return null;
+        const prev = existingRates.find(
+          p => String(p?.service || '').trim().toLowerCase() === service.toLowerCase()
+        );
+        let history = [];
+        if (prev) {
+          const prevRate = Number(prev.rate || 0);
+          history = Array.isArray(prev.history) && prev.history.length > 0
+            ? prev.history.map(h => ({ rate: Number(h?.rate || 0), effectiveFrom: String(h?.effectiveFrom || '') })).filter(h => h.effectiveFrom)
+            : [{ rate: prevRate, effectiveFrom: '2020-01-01T00:00:00+03:00' }];
+          if (prevRate !== rate) {
+            history.push({ rate, effectiveFrom: nowIso });
+          }
+        } else {
+          history = [{ rate, effectiveFrom: nowIso }];
+        }
+        return { service, rate, history };
+      })
+      .filter(Boolean);
+
     const fields = {
       rates: this._toFirestoreValue(cleanRates),
-      updatedAt: this._toFirestoreValue(this._yemenIso())
+      updatedAt: this._toFirestoreValue(nowIso)
     };
     const res = await this._authFetch(url, {
       method: 'PATCH',
@@ -2195,6 +2226,30 @@ class FirebaseService {
       throw new Error(`فشل حفظ نسب العمولات (${res.status}): ${text}`);
     }
     return cleanRates;
+  }
+
+  _parseTxDateMs(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return NaN;
+    const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
+    const norm = (!hasTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(str)) ? `${str}+03:00` : str;
+    return Date.parse(norm);
+  }
+
+  _resolveEffectiveCommissionRate(matched, rawTxDate) {
+    if (!matched) return 0;
+    const history = Array.isArray(matched.history) ? matched.history : [];
+    if (history.length === 0) return Number(matched.rate || 0);
+    const txMs = this._parseTxDateMs(rawTxDate);
+    if (Number.isNaN(txMs)) return Number(matched.rate || 0);
+    let chosen = null;
+    for (const h of history) {
+      const effMs = this._parseTxDateMs(h?.effectiveFrom);
+      if (!Number.isNaN(effMs) && effMs <= txMs) {
+        chosen = Number(h.rate || 0);
+      }
+    }
+    return chosen === null ? 0 : chosen;
   }
 
   _matchCommissionRate(tx, rates) {
@@ -2379,17 +2434,20 @@ class FirebaseService {
       if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;
 
       const matched = this._matchCommissionRate(tx, rates);
-      if (!matched || matched.rate <= 0) continue;
+      if (!matched) continue;
+      const effRate = this._resolveEffectiveCommissionRate(matched, rawDate);
+      if (effRate <= 0) continue;
 
       const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
       if (!amt || Number.isNaN(amt)) continue;
 
-      if (!svcMap[matched.service]) {
-        svcMap[matched.service] = { service: matched.service, rate: matched.rate, collection: 0, commission: 0 };
+      const svcKey = `${matched.service}|${effRate}`;
+      if (!svcMap[svcKey]) {
+        svcMap[svcKey] = { service: matched.service, rate: effRate, collection: 0, commission: 0 };
       }
-      const com = amt * matched.rate;
-      svcMap[matched.service].collection += amt;
-      svcMap[matched.service].commission += com;
+      const com = amt * effRate;
+      svcMap[svcKey].collection += amt;
+      svcMap[svcKey].commission += com;
       totalCollection += amt;
       totalCommission += com;
     }
@@ -2641,7 +2699,9 @@ class FirebaseService {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
 
       const matched = this._matchCommissionRate(tx, rates);
-      if (!matched || matched.rate <= 0) continue;
+      if (!matched) continue;
+      const effRate = this._resolveEffectiveCommissionRate(matched, rawDate);
+      if (effRate <= 0) continue;
 
       const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
       if (!amt || Number.isNaN(amt)) continue;
@@ -2649,17 +2709,18 @@ class FirebaseService {
       if (!dayMap[dayKey]) {
         dayMap[dayKey] = { dayKey, totalCollection: 0, totalCommission: 0, svcMap: {} };
       }
-      if (!dayMap[dayKey].svcMap[matched.service]) {
-        dayMap[dayKey].svcMap[matched.service] = {
+      const svcKey = `${matched.service}|${effRate}`;
+      if (!dayMap[dayKey].svcMap[svcKey]) {
+        dayMap[dayKey].svcMap[svcKey] = {
           service: matched.service,
-          rate: matched.rate,
+          rate: effRate,
           collection: 0,
           commission: 0
         };
       }
-      const com = amt * matched.rate;
-      dayMap[dayKey].svcMap[matched.service].collection += amt;
-      dayMap[dayKey].svcMap[matched.service].commission += com;
+      const com = amt * effRate;
+      dayMap[dayKey].svcMap[svcKey].collection += amt;
+      dayMap[dayKey].svcMap[svcKey].commission += com;
       dayMap[dayKey].totalCollection += amt;
       dayMap[dayKey].totalCommission += com;
     }

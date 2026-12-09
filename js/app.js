@@ -4459,11 +4459,13 @@ class AppController {
   _syncAdvancedCommissionInputs() {
     const names = document.querySelectorAll('.adv-rate-name');
     const vals = document.querySelectorAll('.adv-rate-val');
+    const prevCache = Array.isArray(this._advRatesCache) ? this._advRatesCache : [];
     const updated = [];
     for (let i = 0; i < names.length; i++) {
       updated.push({
         service: names[i].value.trim(),
-        rate: Number(vals[i]?.value || 0)
+        rate: Number(vals[i]?.value || 0),
+        ...(Array.isArray(prevCache[i]?.history) ? { history: prevCache[i].history } : {})
       });
     }
     this._advRatesCache = updated;
