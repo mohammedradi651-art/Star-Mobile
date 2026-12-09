@@ -2914,6 +2914,14 @@ class AppController {
               <input type="text" id="updatePlayStoreUrl" class="form-control" value="${appUpdate.play_store_url || appUpdate.playStoreUrl || 'https://play.google.com/store/apps/details?id=com.alqahoum.app'}" placeholder="رابط التحميل المباشر..." style="direction:ltr; text-align:left;" oninput="app.updatePreviewFromInputs()" />
             </div>
 
+            <div class="login-field" style="margin-bottom:20px; padding:12px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0;">
+              <label style="font-size:13px; font-weight:700; margin-bottom:6px; display:block;">
+                <i class="fa-solid fa-dollar-sign" style="color:#059669; margin-left:4px;"></i> سعر صرف الدولار لفئات الألعاب (ريال لكل 1 دولار)
+              </label>
+              <input type="number" step="0.01" min="1" id="gamesUsdRateInput" class="form-control" value="${Number(config.games_usd_rate) > 0 ? Number(config.games_usd_rate) : 550}" placeholder="550" style="direction:ltr; text-align:left; background:#fff;" />
+              <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">يحسب التطبيق سعر الدولار تلقائياً بقسمة سعر الفئة بالريال على هذا الرقم (0 قراءات إضافية).</span>
+            </div>
+
             <div style="display:flex; justify-content:flex-end;">
               <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
                 <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ إعدادات التحديث في فايربيس
@@ -3539,6 +3547,14 @@ class AppController {
         message: msg.trim(),
         play_store_url: playUrl.trim()
       };
+    }
+
+    const usdRateInp = document.getElementById('gamesUsdRateInput');
+    if (usdRateInp) {
+      const rateVal = parseFloat(usdRateInp.value);
+      if (!isNaN(rateVal) && rateVal > 0) {
+        this.appConfigData.games_usd_rate = rateVal;
+      }
     }
 
     if (!Array.isArray(this.appConfigData.vip_numbers)) {
