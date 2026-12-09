@@ -2792,12 +2792,17 @@ class AppController {
 
       <!-- محتوى التبويب 1: نسب الخدمات -->
       <div id="ratesTabContent_rates" style="display: ${activeTab === 'rates' ? 'block' : 'none'};">
-        <div class="finance-card" style="padding:16px 20px; margin-bottom:20px; border-top-color:var(--primary); display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:14px;">
-          <div style="display:flex; align-items:center; gap:12px; width:100%; max-width:420px;">
+        <div class="finance-card" style="padding:16px 20px; margin-bottom:20px; border-top-color:var(--primary); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px;">
+          <div style="display:flex; align-items:center; gap:12px; flex:1; min-width:240px; max-width:420px;">
             <div class="input-with-icon" style="flex:1;">
               <i class="fa-solid fa-magnifying-glass icon-prefix"></i>
               <input type="text" id="serviceSearchInput" class="form-control" placeholder="ابحث عن خدمة (يمن موبايل، يو، عدن نت، الألعاب)..." oninput="app.filterRatesCards(this.value)" style="padding-right:34px;" />
             </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px;">
+            <i class="fa-solid fa-wifi" style="color:var(--primary);"></i>
+            <span style="font-size:12.5px; font-weight:700; white-space:nowrap;">أرباح الشبكات (خصم %)</span>
+            <input type="number" step="0.1" min="0" max="100" id="networkOwnerFeeInput" class="form-control" value="${config.network_owner_fee_percent !== undefined ? Number(config.network_owner_fee_percent) : 10}" style="width:76px; direction:ltr; text-align:center; padding:6px 8px; background:#fff;" />
           </div>
         </div>
 
@@ -3589,6 +3594,14 @@ class AppController {
       const rateVal = parseFloat(usdRateInp.value);
       if (!isNaN(rateVal) && rateVal > 0) {
         this.appConfigData.games_usd_rate = rateVal;
+      }
+    }
+
+    const netFeeInp = document.getElementById('networkOwnerFeeInput');
+    if (netFeeInp) {
+      const feeVal = parseFloat(netFeeInp.value);
+      if (!isNaN(feeVal) && feeVal >= 0 && feeVal <= 100) {
+        this.appConfigData.network_owner_fee_percent = feeVal;
       }
     }
 
@@ -6568,7 +6581,8 @@ class AppController {
     const availCards = cards.filter(c => c.u !== true && c.isUsed !== true);
     const soldCards = cards.filter(c => c.u === true || c.isUsed === true);
     const totalSales = soldCards.reduce((s, c) => s + (Number(c.p ?? c.price ?? 0) || 0), 0);
-    const ownerShare = Math.round(totalSales * 0.90);
+    const feePct = Number(this.appConfigData?.network_owner_fee_percent ?? 10);
+    const ownerShare = Math.round(totalSales * ((100 - feePct) / 100));
 
     const catMap = {};
     (net.categories || []).forEach(c => { catMap[String(c.id || '')] = c.name || ''; });
