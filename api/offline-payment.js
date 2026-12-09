@@ -513,11 +513,110 @@ async function issueOfflineToken(authUser, request, token) {
   return { status: 200, body: { success: true, code } };
 }
 
+const OFFLINE_V2_HMAC_KEY = 'WFQ_SMS_V2_9f4c2a8e7b1d5036';
+
 function parseOfflinePayload(raw) {
   const text = String(raw || '').trim();
 
+  // الصيغة الموحدة الجديدة V2 (بدون إنترنت على جوال العميل):
+  // ##@{32-char md5}@{timestamp}@{phone}@{amount}@{offerId}@{service}@{flags}
   if (text.startsWith('##@')) {
     const parts = text.split('@');
+    if (parts.length === 8 && /^[a-f0-9]{32}$/i.test(parts[1])) {
+      const hash = parts[1].toLowerCase();
+      const tsStr = String(parts[2] || '').trim();
+      const timestamp = Number(tsStr);
+      const cleanPhone = String(parts[3] || '').replace(/[^\d]/g, '');
+      const amtStr = String(parts[4] || '').trim();
+      const amount = Number(amtStr);
+      const offerId = String(parts[5] || '').trim();
+      const svcCode = String(parts[6] || '').trim().toUpperCase();
+      const flags = String(parts[7] || '').trim().toUpperCase();
+
+      const rawToSign = `${OFFLINE_V2_HMAC_KEY}|${tsStr}|${cleanPhone}|${amtStr}|${offerId}|${svcCode}|${flags}`;
+      const expectedMd5 = crypto.createHash('md5').update(rawToSign, 'utf8').digest('hex').toLowerCase();
+      if (
+        expectedMd5.length !== hash.length ||
+        !crypto.timingSafeEqual(Buffer.from(hash, 'utf8'), Buffer.from(expectedMd5, 'utf8'))
+      ) {
+        return { error: 'invalid_signature' };
+      }
+
+      if (!Number.isFinite(timestamp) || timestamp <= 0 || !cleanPhone || !Number.isFinite(amount) || amount <= 0) {
+        return null;
+      }
+
+      if (svcCode === 'Y') {
+        const target = normalizePhone9(cleanPhone);
+        const isNorth = flags.startsWith('N');
+        const isBalanceActivation = flags.endsWith('B');
+        const isPackage = flags.endsWith('P') || isBalanceActivation;
+        const isFawry = flags.endsWith('F');
+        const service = isNorth ? 'yemen_north' : 'yemen';
+        const label = isNorth ? 'يمن موبايل (بوابة الشمال)' : 'يمن موبايل';
+        const itemCategory = isBalanceActivation
+          ? 'تفعيل باقة من الرصيد'
+          : (isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد'));
+        return {
+          kind: 'telecom',
+          isShortOffline: true,
+          service,
+          label,
+          itemCategory,
+          target,
+          amount,
+          isPackage,
+          isNorth,
+          isFawry,
+          isBalanceActivation,
+          offerId,
+          timestamp,
+        };
+      }
+
+      if (svcCode === '4G') {
+        const target = normalizePhone9(cleanPhone);
+        const isPackage = flags === 'P';
+        return {
+          kind: 'telecom',
+          isShortOffline: true,
+          service: 'yem4g',
+          label: 'يمن فورجي',
+          itemCategory: isPackage ? 'باقة' : 'رصيد',
+          target,
+          amount,
+          isPackage,
+          isNorth: false,
+          isFawry: false,
+          isBalanceActivation: false,
+          offerId,
+          timestamp,
+        };
+      }
+
+      if (svcCode === 'NET' || svcCode === 'TEL') {
+        const isLandline = svcCode === 'TEL';
+        return {
+          kind: 'telecom',
+          isShortOffline: true,
+          service: 'post',
+          postType: isLandline ? 'line' : 'adsl',
+          label: isLandline ? 'الهاتف الثابت' : 'الإنترنت الأرضي',
+          itemCategory: isLandline ? 'تسديد الهاتف الثابت' : 'تسديد رصيد الإنترنت',
+          target: cleanPhone,
+          amount,
+          isPackage: false,
+          isNorth: false,
+          isFawry: false,
+          isBalanceActivation: false,
+          offerId: '',
+          timestamp,
+        };
+      }
+
+      return null;
+    }
+
     if (parts.length >= 8) {
       const hash = parts[1];
       const timestamp = Number(parts[2]);
@@ -689,13 +788,53 @@ async function queryYemenMobileSolfa(mobile, serviceName = 'yemen') {
     const json = res?.data || {};
     if (json.isLoan === false) return 0;
     const loanAmt = json.loan_amount ?? json.loanAmount ?? json.solfa_amount ?? json.solfa;
-    if (json.isLoan === true && loanAmt && Number(loanAmt) > 0) {
+    if (loanAmt && Number(loanAmt) > 0 && (json.isLoan === true || String(loanAmt) !== '0')) {
       return Number(loanAmt);
     }
     return 0;
   } catch (_) {
     return 0;
   }
+}
+
+async function queryYemenMobilePhoneBalance(mobile, serviceName = 'yemen') {
+  try {
+    const res = await handleYrbsoTelecom({
+      service: serviceName,
+      action: 'query',
+      mobile: mobile.trim(),
+    });
+    const json = res?.data || {};
+    if (String(json.resultCode ?? '') !== '0') return null;
+    const match = String(json.balance ?? '')
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/,/g, '')
+      .match(/-?\d+(?:\.\d+)?/);
+    if (!match) return null;
+    const val = Number(match[0]);
+    return Number.isFinite(val) && val >= 0 ? val : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function resolveCatalogYmPackagePrice(appConfig, offerId, fallbackPrice) {
+  if (!offerId || !appConfig || typeof appConfig !== 'object') return fallbackPrice;
+  const catalog = appConfig.telecom_catalog?.yemen_mobile;
+  if (!catalog || typeof catalog !== 'object') return fallbackPrice;
+  const categories = Array.isArray(catalog.categories) ? catalog.categories : [];
+  const cleanId = String(offerId).trim().toLowerCase();
+  for (const cat of categories) {
+    const offers = Array.isArray(cat?.offers) ? cat.offers : [];
+    for (const o of offers) {
+      const code = String(o?.offertype ?? o?.offerId ?? o?.code ?? o?.id ?? '').trim().toLowerCase();
+      const p = Number(o?.price ?? 0);
+      if (code && code === cleanId && Number.isFinite(p) && p > 0) {
+        return p;
+      }
+    }
+  }
+  return fallbackPrice;
 }
 
 async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token }) {
@@ -1019,24 +1158,26 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: false, reason: 'sender_mismatch' });
     }
 
-    if (parsed.timestamp) {
-      const tokenTime = parsed.timestamp || smsTimestampMs || Date.now();
-      if (Date.now() - tokenTime > 5 * 60 * 1000) {
-        await dispatchSmsViaAdmin({
-          templateKey: 'offline_expired',
-          phone: senderPhone,
-          customMessage:
-            'عذراً، انتهت صلاحية طلب التسديد بدون إنترنت لتأخر وصول الرسالة، يرجى المحاولة مجدداً.',
-        }).catch(() => null);
-        return res.status(200).json({ success: false, reason: 'stale_token' });
-      }
+    const nowMs = Date.now();
+    const isExpiredByToken =
+      parsed.timestamp && Math.abs(nowMs - Number(parsed.timestamp)) > 5 * 60 * 1000;
+    const isExpiredBySms =
+      smsTimestampMs > 0 && (nowMs - smsTimestampMs) > 5 * 60 * 1000;
+    if (isExpiredByToken || isExpiredBySms) {
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_expired',
+        phone: senderPhone,
+        customMessage:
+          'عذراً، انتهت صلاحية رسالة التسديد بدون إنترنت (تجاوزت 5 دقائق). لم يتم خصم أي مبلغ، يرجى إرسال طلب جديد.',
+      }).catch(() => null);
+      return res.status(200).json({ success: false, reason: 'stale_token' });
     }
 
     const token = await getAccessToken();
 
-    const lockSource = parsed.isShortOffline
-      ? `${senderPhone}_${rawCode}_${smsTimestampMs || Math.floor(Date.now() / 60000)}`
-      : `${senderPhone}_${rawCode}`;
+    const lockSource = parsed.timestamp
+      ? `${senderPhone}_${rawCode}`
+      : `${senderPhone}_${rawCode}_${smsTimestampMs || Math.floor(nowMs / 60000)}`;
     const lockId = crypto
       .createHash('sha256')
       .update(lockSource)
@@ -1094,12 +1235,35 @@ export default async function handler(req, res) {
       liveSolfa = await queryYemenMobileSolfa(parsed.target, parsed.service);
     }
 
-    const baseAmount = parsed.amount;
     const appConfig = await getAppConfigCached(token);
+    const officialPkgAmount =
+      parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north')
+        ? resolveCatalogYmPackagePrice(appConfig, parsed.offerId, parsed.amount)
+        : parsed.amount;
+
+    let baseAmount = officialPkgAmount;
+    let phoneSimBalance = null;
+    if (parsed.isBalanceActivation && (parsed.service === 'yemen' || parsed.service === 'yemen_north')) {
+      phoneSimBalance = await queryYemenMobilePhoneBalance(parsed.target, parsed.service);
+      if (phoneSimBalance === null) {
+        await dispatchSmsViaAdmin({
+          templateKey: 'offline_failed',
+          phone: senderPhone,
+          customMessage: `تعذر قراءة رصيد الرقم ${parsed.target} من المزود لتفعيل الباقة عبر الرصيد. لم يتم خصم أي مبلغ.`,
+        }).catch(() => null);
+        return res.status(200).json({ success: false, reason: 'sim_balance_query_failed' });
+      }
+      const requiredNet = officialPkgAmount * 0.826;
+      const shortfall = requiredNet - phoneSimBalance;
+      baseAmount = shortfall <= 0 ? 0 : Math.ceil(shortfall / 0.826 - 1e-8);
+    }
+
     const rateKey = resolveRateServiceKey(parsed.service);
     const rate = getRateForService(appConfig, rateKey, senderPhone);
     const calculatedBase =
-      rate > 0 ? Math.round(baseAmount * rate * 100) / 100 : baseAmount;
+      baseAmount > 0
+        ? (rate > 0 ? Math.round(baseAmount * rate * 100) / 100 : baseAmount)
+        : 0;
     const effectiveSolfa =
       parsed.isNorth && rate > 0
         ? Math.round(liveSolfa * rate * 100) / 100
@@ -1107,12 +1271,14 @@ export default async function handler(req, res) {
     const totalRequiredAmount =
       Math.round((calculatedBase + effectiveSolfa) * 100) / 100;
     const prevBalance = Number(user.balance || 0);
-    const transid = `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
+    const transid = String(Math.floor(10000000 + Math.random() * 90000000));
 
-    if (prevBalance < totalRequiredAmount || prevBalance <= 0) {
-      const msg = effectiveSolfa > 0
-        ? `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ. المطلوب لتفعيل الباقة مع السلفة (${totalRequiredAmount} ر.ي = باقة ${calculatedBase} + سلفة ${effectiveSolfa}).`
-        : `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ لإتمام العملية بمبلغ ${calculatedBase} ر.ي.`;
+    if (totalRequiredAmount > 0 && (prevBalance < totalRequiredAmount || prevBalance <= 0)) {
+      const msg = parsed.isBalanceActivation
+        ? `عذراً، رصيد محفظتك (${prevBalance} ر.ي) غير كافٍ لإكمال تفعيل الباقة عبر الرصيد. رصيد الرقم (${phoneSimBalance} ر.ي) والمطلوب تكملته (${totalRequiredAmount} ر.ي${effectiveSolfa > 0 ? ` شامل سلفة ${effectiveSolfa}` : ''}).`
+        : (effectiveSolfa > 0
+          ? `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ. المطلوب لتفعيل الباقة مع السلفة (${totalRequiredAmount} ر.ي = باقة ${calculatedBase} + سلفة ${effectiveSolfa}).`
+          : `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ لإتمام العملية بمبلغ ${calculatedBase} ر.ي.`);
       await appendUserHistory(user.uid, {
         id: transid,
         t: `${parsed.label} (بدون نت)`,
@@ -1134,8 +1300,12 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: false, reason: 'insufficient_balance' });
     }
 
-    const newBalance = Math.round((prevBalance - totalRequiredAmount) * 100) / 100;
-    await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+    const newBalance = totalRequiredAmount > 0
+      ? Math.round((prevBalance - totalRequiredAmount) * 100) / 100
+      : prevBalance;
+    if (totalRequiredAmount > 0) {
+      await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+    }
 
     const payload = {
       service: parsed.service,
@@ -1145,12 +1315,53 @@ export default async function handler(req, res) {
     };
 
     if (parsed.service === 'yemen' || parsed.service === 'yemen_north') {
-      if (parsed.isPackage) {
+      if (parsed.isBalanceActivation) {
+        payload.action = 'billoffer';
+        payload.packageid = parsed.offerId;
+        payload.offerid = parsed.offerId;
+        payload.offertype = parsed.offerId;
+        if (baseAmount === 0 && liveSolfa === 0) {
+          payload.activationFromPhoneBalance = true;
+          payload.packageAmount = officialPkgAmount;
+        } else if (baseAmount > 0 && liveSolfa === 0) {
+          payload.topUpBeforeOffer = true;
+          payload.amount = String(baseAmount);
+        } else {
+          // يوجد سلفة مع تفعيل من الرصيد
+          if (baseAmount > 0) {
+            const topupTid = `${transid.slice(0, 7)}8`;
+            const topupRes = await handleYrbsoTelecom({
+              service: parsed.service,
+              action: 'bill',
+              mobile: parsed.target,
+              transid: topupTid,
+              amount: String(baseAmount),
+              backurl: payload.backurl,
+            });
+            const topupCode = String(topupRes?.data?.resultCode ?? '');
+            if (topupCode !== '0' && topupCode !== '1') {
+              if (totalRequiredAmount > 0) {
+                await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
+              }
+              const failDesc = String(topupRes?.data?.resultDesc || 'تعذر تعبئة الرصيد التكميلي');
+              await dispatchSmsViaAdmin({
+                templateKey: 'offline_failed',
+                phone: senderPhone,
+                customMessage: `تعذر تعبئة الرصيد التكميلي للرقم ${parsed.target}. ${failDesc} (تم إرجاع المبلغ لرصيدك).`,
+              }).catch(() => null);
+              return res.status(200).json({ success: false, refunded: true, error: failDesc });
+            }
+          }
+          payload.solfa = 'Y';
+          payload.amount = String(officialPkgAmount);
+        }
+      } else if (parsed.isPackage) {
         payload.action = 'billoffer';
         payload.packageid = parsed.offerId;
         payload.offerid = parsed.offerId;
         payload.offertype = parsed.offerId;
         payload.solfa = liveSolfa > 0 ? 'Y' : 'N';
+        payload.amount = String(officialPkgAmount);
       } else {
         payload.action = 'bill';
         payload.amount = String(baseAmount);
@@ -1161,6 +1372,10 @@ export default async function handler(req, res) {
     } else if (parsed.service === 'yem4g') {
       payload.action = 'bill';
       payload.type = parsed.isPackage ? '1' : '2';
+      payload.amount = String(baseAmount);
+    } else if (parsed.service === 'post') {
+      payload.action = 'bill';
+      payload.type = parsed.postType === 'line' ? 'line' : 'adsl';
       payload.amount = String(baseAmount);
     } else {
       payload.action = 'bill';
@@ -1185,8 +1400,9 @@ export default async function handler(req, res) {
     const opTitle = 'سداد فاتورة';
 
     if (!providerOk && !providerPending) {
-
-      await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
+      if (totalRequiredAmount > 0) {
+        await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
+      }
       await appendUserHistory(user.uid, {
         id: transid,
         t: opTitle,
@@ -1264,9 +1480,13 @@ export default async function handler(req, res) {
         customMessage: `وفاق موبايل | طلبك قيد التنفيذ لمبلغ ${totalRequiredAmount} ريال للرقم ${parsed.target}. رصيدك الحالي: ${newBalance} ريال.`,
       }).catch(() => null);
     } else {
-      const successSms = effectiveSolfa > 0
-        ? `وفاق موبايل | تم تسديد باقة بمبلغ ${calculatedBase} ريال + سلفة ${effectiveSolfa} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
-        : `وفاق موبايل | تم تسديد مبلغ ${totalRequiredAmount} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`;
+      const successSms = parsed.isBalanceActivation
+        ? (totalRequiredAmount > 0
+          ? `وفاق موبايل | تم تفعيل الباقة عبر الرصيد بنجاح (خصم تكملة ${totalRequiredAmount} ريال${effectiveSolfa > 0 ? ` شاملة سلفة ${effectiveSolfa}` : ''})\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
+          : `وفاق موبايل | تم تفعيل الباقة من رصيد الرقم ${parsed.target} بنجاح بدون خصم من محفظتك. رصيدك الحالي: ${newBalance} ريال.`)
+        : (effectiveSolfa > 0
+          ? `وفاق موبايل | تم تسديد باقة بمبلغ ${calculatedBase} ريال + سلفة ${effectiveSolfa} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
+          : `وفاق موبايل | تم تسديد مبلغ ${totalRequiredAmount} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`);
       await dispatchSmsViaAdmin({
         templateKey: 'telecom_payment',
         phone: senderPhone,
