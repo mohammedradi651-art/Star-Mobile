@@ -1059,9 +1059,14 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   const card = { ...cards[idx] };
   const cardNo = String(card.c ?? card.cardNo ?? '');
   const className = String(card.categoryName ?? card.name ?? defaultClassName);
+  const cardFacePrice = Number(card.p ?? card.price ?? basePrice) || basePrice;
+  const rawFeePct = Number(appConfig?.network_owner_fee_percent ?? 10);
+  const feePct = Number.isFinite(rawFeePct) && rawFeePct >= 0 && rawFeePct <= 100 ? rawFeePct : 10;
   card.u = true;
   card.isUsed = true;
   card.soldAt = yemenIsoNow();
+  card.net = Math.round(cardFacePrice * ((100 - feePct) / 100) * 100) / 100;
+  card.feePct = feePct;
   cards[idx] = card;
 
   const newBalance = Math.round((prevBalance - price) * 100) / 100;

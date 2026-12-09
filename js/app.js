@@ -6581,8 +6581,10 @@ class AppController {
     const availCards = cards.filter(c => c.u !== true && c.isUsed !== true);
     const soldCards = cards.filter(c => c.u === true || c.isUsed === true);
     const totalSales = soldCards.reduce((s, c) => s + (Number(c.p ?? c.price ?? 0) || 0), 0);
-    const feePct = Number(this.appConfigData?.network_owner_fee_percent ?? 10);
-    const ownerShare = Math.round(totalSales * ((100 - feePct) / 100));
+    const ownerShare = Math.round(soldCards.reduce((s, c) => {
+      if (c.net !== undefined && c.net !== null && !isNaN(Number(c.net))) return s + Number(c.net);
+      return s + (Number(c.p ?? c.price ?? 0) || 0) * 0.90;
+    }, 0));
 
     const catMap = {};
     (net.categories || []).forEach(c => { catMap[String(c.id || '')] = c.name || ''; });
