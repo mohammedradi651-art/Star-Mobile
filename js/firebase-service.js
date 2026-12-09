@@ -3571,6 +3571,21 @@ class FirebaseService {
     return items;
   }
 
+  async bumpNetworksVersion() {
+    try {
+      const url = `${this.baseUrl}/Lineage/app_config?updateMask.fieldPaths=networks_version&key=${this.apiKey}`;
+      await this._authFetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            networks_version: { integerValue: String(Date.now()) }
+          }
+        })
+      });
+    } catch (_) {}
+  }
+
   async approveLocalNetwork({ ownerUid, networkId, docPath = '', networkName, fcmToken = '' }) {
     const netId = String(networkId || ownerUid).trim();
     const targetPath = docPath || `users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}`;
@@ -3586,6 +3601,7 @@ class FirebaseService {
       })
     });
     if (!res.ok) throw new Error(`تعذر اعتماد الشبكة (${res.status})`);
+    await this.bumpNetworksVersion();
     await this.sendPersonalNotification(ownerUid, {
       title: 'تم اعتماد وتفعيل شبكتك',
       body: `تمت مراجعة واعتماد شبكتك (${networkName}) بنجاح، وأصبحت الآن ظاهرة ومتاحة لجميع العملاء في منطقتك.`,
@@ -3612,6 +3628,7 @@ class FirebaseService {
       })
     });
     if (!res.ok) throw new Error(`تعذر رفض الشبكة (${res.status})`);
+    await this.bumpNetworksVersion();
     await this.sendPersonalNotification(ownerUid, {
       title: 'إشعار بخصوص طلب إضافة شبكة',
       body: `نعتذر، لم تتم الموافقة على طلب شبكتك (${networkName}). السبب: ${cleanReason}.`,
@@ -3642,6 +3659,7 @@ class FirebaseService {
       })
     });
     if (!res.ok) throw new Error(`تعذر تحديث إعدادات الشبكة (${res.status})`);
+    await this.bumpNetworksVersion();
   }
 
   async deleteLocalNetwork({ ownerUid, networkId, docPath = '', networkName, fcmToken = '' }) {
@@ -3656,6 +3674,7 @@ class FirebaseService {
     if (!res.ok && res.status !== 404) {
       throw new Error(`تعذر حذف الشبكة (${res.status})`);
     }
+    await this.bumpNetworksVersion();
     await this.sendPersonalNotification(ownerUid, {
       title: 'تم حذف الشبكة من الإدارة',
       body: `تم حذف شبكة (${networkName}) وكافة كروتها من النظام بواسطة الإدارة.`,
