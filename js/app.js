@@ -6411,8 +6411,9 @@ class AppController {
   async handleApproveNetwork(ownerUid, networkId) {
     const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === ownerUid && n.networkId === networkId);
     if (!net) return;
-    if (!confirm(`هل تريد اعتماد وتفعيل شبكة "${net.name}" وإرسال إشعار سحابي للمالك؟`)) return;
-    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    const ok = await window.confirm(`هل تريد اعتماد وتفعيل شبكة "${net.name}" وإرسال إشعار سحابي للمالك؟`, 'اعتماد شبكة');
+    if (!ok) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid || c.uid === ownerUid);
     try {
       await this.firebase.approveLocalNetwork({
         ownerUid,
@@ -6430,9 +6431,9 @@ class AppController {
   async handleRejectNetwork(ownerUid, networkId) {
     const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === ownerUid && n.networkId === networkId);
     if (!net) return;
-    const reason = prompt(`أدخل سبب رفض شبكة "${net.name}":`, 'البيانات غير مكتملة');
+    const reason = window.prompt(`أدخل سبب رفض شبكة "${net.name}":`, 'البيانات غير مكتملة');
     if (!reason || !reason.trim()) return;
-    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid || c.uid === ownerUid);
     try {
       await this.firebase.rejectLocalNetwork({
         ownerUid,
@@ -6451,12 +6452,14 @@ class AppController {
   async handleWithdrawalDecision(ownerUid, operationId, newStatus, insideModal = false) {
     let reason = '';
     if (newStatus === 'failed') {
-      reason = prompt('أدخل سبب رفض طلب السحب (سيتم إرجاع المبلغ لمحفظة المالك):', 'تعذر التحويل للحساب المحدد');
-      if (reason === null) return;
+      const input = window.prompt('أدخل سبب رفض طلب السحب (سيتم إرجاع المبلغ لمحفظة المالك):', 'تعذر التحويل للحساب المحدد');
+      if (input === null) return;
+      reason = input;
     } else {
-      if (!confirm('هل تريد الموافقة على طلب السحب وإرسال إشعار سحابي لمالك الشبكة؟')) return;
+      const ok = await window.confirm('هل تريد الموافقة على طلب السحب وإرسال إشعار سحابي لمالك الشبكة؟', 'الموافقة على السحب');
+      if (!ok) return;
     }
-    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid);
+    const owner = (this.engine.getState().customers || []).find(c => c.id === ownerUid || c.uid === ownerUid);
     try {
       await this.firebase.updateNetworkWithdrawalStatus({
         ownerUid,
@@ -6487,7 +6490,7 @@ class AppController {
       modal = document.createElement('div');
       modal.id = 'networkOwnerManageModal';
       modal.className = 'modal-overlay';
-      modal.innerHTML = '<div class="modal-card" style="max-width:860px;width:95%;max-height:90vh;overflow-y:auto;" id="networkOwnerModalBody"></div>';
+      modal.innerHTML = '<div class="modal-dialog" style="max-width:900px;width:95%;background:#ffffff;border-radius:18px;box-shadow:0 24px 60px rgba(15,23,42,0.28);overflow:hidden;" id="networkOwnerModalBody"></div>';
       document.body.appendChild(modal);
     }
 
@@ -6531,7 +6534,7 @@ class AppController {
 
     const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === st.ownerUid && n.networkId === st.networkId);
     if (!net) return;
-    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid) || {};
+    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid || c.uid === st.ownerUid) || {};
     const ownerWds = (this._networkOwnersData.withdrawals || []).filter(w => w.ownerUid === st.ownerUid);
 
     const cards = st.cards || [];
@@ -6620,11 +6623,11 @@ class AppController {
           <input type="checkbox" id="netEditPausedCheck" ${net.isSalesPaused ? 'checked' : ''} />
           إيقاف مبيعات الشبكة مؤقتاً
         </label>
-        <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:16px;">
-          <button class="btn-primary-action" onclick="app.saveNetworkModalSettings()">
+        <div style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-top:18px;">
+          <button type="button" onclick="app.saveNetworkModalSettings()" style="background:var(--primary);color:#fff;border:none;padding:10px 22px;border-radius:10px;font-weight:800;font-size:13.5px;cursor:pointer;">
             <i class="fa-solid fa-floppy-disk"></i> حفظ التغييرات
           </button>
-          <button class="btn-bank-action" style="color:#dc2626;border-color:#dc2626;padding:10px 16px;" onclick="app.deleteNetworkFromModal()">
+          <button type="button" onclick="app.deleteNetworkFromModal()" style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;padding:10px 18px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;">
             <i class="fa-solid fa-trash"></i> حذف الشبكة نهائياً
           </button>
         </div>`;
@@ -6657,24 +6660,29 @@ class AppController {
         </tbody></table>`;
     }
 
+    const tabBtnStyle = (active) =>
+      `padding:8px 14px;border-radius:10px;font-size:12.5px;font-weight:800;cursor:pointer;border:1px solid ${active ? 'var(--primary)' : '#cbd5e1'};background:${active ? 'var(--primary)' : '#f8fafc'};color:${active ? '#ffffff' : '#0f172a'};`;
+
     container.innerHTML = `
-      <div class="modal-header" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <div class="modal-header" style="display:flex;justify-content:space-between;align-items:center;padding:16px 20px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
         <div>
-          <h3 style="margin:0;">${this._escapeHtml(net.name)}</h3>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
-            المالك: ${this._escapeHtml(owner.name || net.ownerName || st.ownerUid)} | الرصيد: ${Number(owner.balance || 0).toLocaleString()} ر.ي
+          <h3 style="margin:0;font-size:17px;color:#0f172a;">${this._escapeHtml(net.name)}</h3>
+          <div style="font-size:12px;color:#64748b;margin-top:3px;">
+            المالك: ${this._escapeHtml(owner.name || net.ownerName || st.ownerUid)} | الرصيد: <strong style="color:var(--primary);">${Number(owner.balance || 0).toLocaleString()} ر.ي</strong>
           </div>
         </div>
-        <button class="modal-close" onclick="app.closeModal('networkOwnerManageModal')">&times;</button>
+        <button class="modal-close" onclick="app.closeModal('networkOwnerManageModal')" style="font-size:24px;line-height:1;background:#fff;border:1px solid #e2e8f0;width:34px;height:34px;border-radius:50%;cursor:pointer;">&times;</button>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--border-light);padding-bottom:10px;margin-bottom:14px;">
-        <button class="btn-bank-action" onclick="app.setNetworkModalTab('categories')" style="${st.tab==='categories'?'background:var(--primary);color:#fff;':''}">الفئات (${(net.categories||[]).length})</button>
-        <button class="btn-bank-action" onclick="app.setNetworkModalTab('cards')" style="${st.tab==='cards'?'background:var(--primary);color:#fff;':''}">الكروت (${cards.length})</button>
-        <button class="btn-bank-action" onclick="app.setNetworkModalTab('sales')" style="${st.tab==='sales'?'background:var(--primary);color:#fff;':''}">المبيعات (${soldCards.length})</button>
-        <button class="btn-bank-action" onclick="app.setNetworkModalTab('settings')" style="${st.tab==='settings'?'background:var(--primary);color:#fff;':''}">الإعدادات</button>
-        <button class="btn-bank-action" onclick="app.setNetworkModalTab('withdrawals')" style="${st.tab==='withdrawals'?'background:var(--primary);color:#fff;':''}">طلبات السحب (${ownerWds.length})</button>
+      <div class="modal-body" style="padding:18px 20px;max-height:76vh;overflow-y:auto;background:#ffffff;color:#0f172a;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
+          <button type="button" onclick="app.setNetworkModalTab('categories')" style="${tabBtnStyle(st.tab==='categories')}">الفئات (${(net.categories||[]).length})</button>
+          <button type="button" onclick="app.setNetworkModalTab('cards')" style="${tabBtnStyle(st.tab==='cards')}">الكروت (${cards.length})</button>
+          <button type="button" onclick="app.setNetworkModalTab('sales')" style="${tabBtnStyle(st.tab==='sales')}">المبيعات (${soldCards.length})</button>
+          <button type="button" onclick="app.setNetworkModalTab('settings')" style="${tabBtnStyle(st.tab==='settings')}">الإعدادات</button>
+          <button type="button" onclick="app.setNetworkModalTab('withdrawals')" style="${tabBtnStyle(st.tab==='withdrawals')}">طلبات السحب (${ownerWds.length})</button>
+        </div>
+        ${bodyHtml}
       </div>
-      ${bodyHtml}
     `;
   }
 
@@ -6709,8 +6717,9 @@ class AppController {
     if (!st) return;
     const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === st.ownerUid && n.networkId === st.networkId);
     if (!net) return;
-    if (!confirm(`تحذير: هل أنت متأكد من حذف شبكة "${net.name}" وكافة كروتها نهائياً؟`)) return;
-    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid);
+    const ok = await window.confirm(`تحذير: هل أنت متأكد من حذف شبكة "${net.name}" وكافة كروتها نهائياً؟`, 'حذف الشبكة نهائياً', 'danger');
+    if (!ok) return;
+    const owner = (this.engine.getState().customers || []).find(c => c.id === st.ownerUid || c.uid === st.ownerUid);
     try {
       await this.firebase.deleteLocalNetwork({
         ownerUid: st.ownerUid,
