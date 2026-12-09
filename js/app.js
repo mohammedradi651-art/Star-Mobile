@@ -6422,6 +6422,7 @@ class AppController {
       await this.firebase.approveLocalNetwork({
         ownerUid,
         networkId,
+        docPath: net.docPath || '',
         networkName: net.name,
         fcmToken: owner?.fcmToken || ''
       });
@@ -6442,6 +6443,7 @@ class AppController {
       await this.firebase.rejectLocalNetwork({
         ownerUid,
         networkId,
+        docPath: net.docPath || '',
         networkName: net.name,
         reason: reason.trim(),
         fcmToken: owner?.fcmToken || ''
@@ -6700,10 +6702,12 @@ class AppController {
       window.showToast('يرجى إدخال اسم الشبكة.', 'error');
       return;
     }
+    const net = (this._networkOwnersData.networks || []).find(n => n.ownerUid === st.ownerUid && n.networkId === st.networkId);
     try {
       await this.firebase.updateLocalNetworkSettings({
         ownerUid: st.ownerUid,
         networkId: st.networkId,
+        docPath: net?.docPath || '',
         name,
         location,
         isSalesPaused
@@ -6728,6 +6732,7 @@ class AppController {
       await this.firebase.deleteLocalNetwork({
         ownerUid: st.ownerUid,
         networkId: st.networkId,
+        docPath: net.docPath || '',
         networkName: net.name,
         fcmToken: owner?.fcmToken || ''
       });

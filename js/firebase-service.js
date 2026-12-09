@@ -3491,6 +3491,7 @@ class FirebaseService {
       const doc = row?.document;
       if (!doc || !doc.fields) continue;
       const parts = String(doc.name || '').split('/');
+      const docPath = String(doc.name || '').split('/documents/')[1] || '';
       const netIdx = parts.lastIndexOf('local_networks');
       const networkId = netIdx >= 0 ? parts[netIdx + 1] : '';
       const usersIdx = parts.indexOf('users');
@@ -3502,6 +3503,7 @@ class FirebaseService {
       const categories = this._fromFirestoreValue(f.categories);
       const coverageAreas = this._fromFirestoreValue(f.coverageAreas || f.locations);
       list.push({
+        docPath,
         networkId,
         ownerUid,
         name: String(this._fromFirestoreValue(f.networkName) || this._fromFirestoreValue(f.name) || 'شبكة محلية').trim(),
@@ -3569,9 +3571,10 @@ class FirebaseService {
     return items;
   }
 
-  async approveLocalNetwork({ ownerUid, networkId, networkName, fcmToken = '' }) {
+  async approveLocalNetwork({ ownerUid, networkId, docPath = '', networkName, fcmToken = '' }) {
     const netId = String(networkId || ownerUid).trim();
-    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=approvedAt&key=${this.apiKey}`;
+    const targetPath = docPath || `users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}`;
+    const url = `${this.baseUrl}/${targetPath}?updateMask.fieldPaths=status&updateMask.fieldPaths=approvedAt&key=${this.apiKey}`;
     const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -3592,10 +3595,11 @@ class FirebaseService {
     }).catch(() => {});
   }
 
-  async rejectLocalNetwork({ ownerUid, networkId, networkName, reason, fcmToken = '' }) {
+  async rejectLocalNetwork({ ownerUid, networkId, docPath = '', networkName, reason, fcmToken = '' }) {
     const netId = String(networkId || ownerUid).trim();
     const cleanReason = String(reason || '').trim();
-    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=rejectReason&updateMask.fieldPaths=rejectedAt&key=${this.apiKey}`;
+    const targetPath = docPath || `users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}`;
+    const url = `${this.baseUrl}/${targetPath}?updateMask.fieldPaths=status&updateMask.fieldPaths=rejectReason&updateMask.fieldPaths=rejectedAt&key=${this.apiKey}`;
     const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -3617,11 +3621,12 @@ class FirebaseService {
     }).catch(() => {});
   }
 
-  async updateLocalNetworkSettings({ ownerUid, networkId, name, location, isSalesPaused }) {
+  async updateLocalNetworkSettings({ ownerUid, networkId, docPath = '', name, location, isSalesPaused }) {
     const netId = String(networkId || ownerUid).trim();
     const cleanName = String(name || '').trim();
     const cleanLoc = String(location || '').trim();
-    const url = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?updateMask.fieldPaths=name&updateMask.fieldPaths=networkName&updateMask.fieldPaths=location&updateMask.fieldPaths=neighborhood&updateMask.fieldPaths=isSalesPaused&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+    const targetPath = docPath || `users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}`;
+    const url = `${this.baseUrl}/${targetPath}?updateMask.fieldPaths=name&updateMask.fieldPaths=networkName&updateMask.fieldPaths=location&updateMask.fieldPaths=neighborhood&updateMask.fieldPaths=isSalesPaused&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
     const res = await this._authFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -3639,11 +3644,12 @@ class FirebaseService {
     if (!res.ok) throw new Error(`تعذر تحديث إعدادات الشبكة (${res.status})`);
   }
 
-  async deleteLocalNetwork({ ownerUid, networkId, networkName, fcmToken = '' }) {
+  async deleteLocalNetwork({ ownerUid, networkId, docPath = '', networkName, fcmToken = '' }) {
     const netId = String(networkId || ownerUid).trim();
-    const cardsUrl = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}/cards_data/cards?key=${this.apiKey}`;
+    const targetPath = docPath || `users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}`;
+    const cardsUrl = `${this.baseUrl}/${targetPath}/cards_data/cards?key=${this.apiKey}`;
     const legacyUrl = `${this.baseUrl}/network_cards/${encodeURIComponent(ownerUid)}?key=${this.apiKey}`;
-    const netUrl = `${this.baseUrl}/users/${encodeURIComponent(ownerUid)}/local_networks/${encodeURIComponent(netId)}?key=${this.apiKey}`;
+    const netUrl = `${this.baseUrl}/${targetPath}?key=${this.apiKey}`;
     await this._authFetch(cardsUrl, { method: 'DELETE' }).catch(() => {});
     await this._authFetch(legacyUrl, { method: 'DELETE' }).catch(() => {});
     const res = await this._authFetch(netUrl, { method: 'DELETE' });
