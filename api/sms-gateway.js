@@ -246,7 +246,7 @@ export async function dispatchSmsViaAdmin({
 const otpRateMap = new Map();
 
 function checkOtpRateLimit(phone) {
-  const key = normalizePhone9(phone);
+  const key = normalizeYemenPhone(phone);
   if (!key) return false;
   const now = Date.now();
   const windowMs = 10 * 60 * 1000;
