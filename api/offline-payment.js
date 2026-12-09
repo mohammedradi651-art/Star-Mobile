@@ -516,14 +516,18 @@ function parseOfflinePayload(raw) {
         const isFawry = flags.endsWith('F');
         const service = isNorth ? 'yemen_north' : 'yemen';
         const label = isNorth ? 'يمن موبايل (بوابة الشمال)' : 'يمن موبايل';
+        const opName = isNorth
+          ? 'تسديد يمن موبايل (بوابة الشمال)'
+          : (isPackage ? 'تسديد باقات يمن موبايل' : 'تسديد رصيد يمن موبايل');
         const itemCategory = isBalanceActivation
           ? 'تفعيل باقة من الرصيد'
-          : (isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد'));
+          : (isPackage ? 'باقة' : 'رصيد');
         return {
           kind: 'telecom',
           isShortOffline: true,
           service,
           label,
+          opName,
           itemCategory,
           target,
           amount,
@@ -544,6 +548,7 @@ function parseOfflinePayload(raw) {
           isShortOffline: true,
           service: 'yem4g',
           label: 'يمن فورجي',
+          opName: 'تسديد يمن فورجي',
           itemCategory: isPackage ? 'باقة' : 'رصيد',
           target,
           amount,
@@ -564,7 +569,8 @@ function parseOfflinePayload(raw) {
           service: 'post',
           postType: isLandline ? 'line' : 'adsl',
           label: isLandline ? 'الهاتف الثابت' : 'الإنترنت الأرضي',
-          itemCategory: isLandline ? 'تسديد الهاتف الثابت' : 'تسديد رصيد الإنترنت',
+          opName: isLandline ? 'تسديد الهاتف الثابت' : 'تسديد الانترنت الأرضي',
+          itemCategory: 'رصيد',
           target: cleanPhone,
           amount,
           isPackage: false,
@@ -780,23 +786,50 @@ async function queryYemenMobilePhoneBalance(mobile, serviceName = 'yemen') {
   }
 }
 
-function resolveCatalogYmPackagePrice(appConfig, offerId, fallbackPrice) {
-  if (!offerId || !appConfig || typeof appConfig !== 'object') return fallbackPrice;
-  const catalog = appConfig.telecom_catalog?.yemen_mobile;
-  if (!catalog || typeof catalog !== 'object') return fallbackPrice;
+function resolveCatalogPackageInfo(appConfig, companyKey, offerId, fallbackPrice) {
+  if (!appConfig || typeof appConfig !== 'object') {
+    return { price: fallbackPrice, name: '' };
+  }
+  const catalog =
+    appConfig.telecom_catalog?.[companyKey] ||
+    (companyKey === 'yem4g' ? appConfig.telecom_catalog?.yemen_4g : null);
+  if (!catalog || typeof catalog !== 'object') {
+    return { price: fallbackPrice, name: '' };
+  }
   const categories = Array.isArray(catalog.categories) ? catalog.categories : [];
-  const cleanId = String(offerId).trim().toLowerCase();
+  const cleanId = String(offerId || '').trim().toLowerCase();
+  const targetPrice = Number(fallbackPrice || 0);
+
   for (const cat of categories) {
     const offers = Array.isArray(cat?.offers) ? cat.offers : [];
     for (const o of offers) {
       const code = String(o?.offertype ?? o?.offerId ?? o?.code ?? o?.id ?? '').trim().toLowerCase();
       const p = Number(o?.price ?? 0);
-      if (code && code === cleanId && Number.isFinite(p) && p > 0) {
-        return p;
+      const offerName = String(o?.name ?? o?.title ?? o?.offerName ?? o?.label ?? '').trim();
+      if (cleanId && code && code === cleanId) {
+        return {
+          price: Number.isFinite(p) && p > 0 ? p : fallbackPrice,
+          name: offerName,
+        };
       }
     }
   }
-  return fallbackPrice;
+
+  // Fallback by price when offerId is absent (e.g. 4G packages)
+  if (!cleanId && Number.isFinite(targetPrice) && targetPrice > 0) {
+    for (const cat of categories) {
+      const offers = Array.isArray(cat?.offers) ? cat.offers : [];
+      for (const o of offers) {
+        const p = Number(o?.price ?? 0);
+        const offerName = String(o?.name ?? o?.title ?? o?.offerName ?? o?.label ?? '').trim();
+        if (Number.isFinite(p) && Math.abs(p - targetPrice) < 0.01 && offerName) {
+          return { price: p, name: offerName };
+        }
+      }
+    }
+  }
+
+  return { price: fallbackPrice, name: '' };
 }
 
 async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token }) {
@@ -904,6 +937,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     await appendUserHistory(user.uid, {
       id: transid,
       t: 'شراء كرت شبكة',
+      op: 'شراء كرت شبكة',
       a: price,
       pb: prevBalance,
       nb: newBalance,
@@ -1018,6 +1052,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   await appendUserHistory(user.uid, {
     id: transid,
     t: 'شراء كرت شبكة',
+    op: 'شراء كرت شبكة',
     a: price,
     pb: prevBalance,
     nb: newBalance,
@@ -1173,14 +1208,16 @@ export default async function handler(req, res) {
       const prevBal = Number(user.balance || 0);
       await appendUserHistory(user.uid, {
         id: `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`,
-        t: `${parsed.label} (بدون نت)`,
+        t: 'سداد فاتورة',
+        op: parsed.opName || parsed.label,
+        net: parsed.label,
+        cat: parsed.itemCategory || 'باقة',
         a: parsed.amount,
         pb: prevBal,
         nb: prevBal,
         d: yemenIsoNow(),
         s: 'failed',
         r: 'غير جاهز',
-        net: parsed.label,
         ph: parsed.target,
         note: 'فشل التسديد بالرسائل: معرّف الباقة غير متوفر في الطلب',
       }, token);
@@ -1198,9 +1235,13 @@ export default async function handler(req, res) {
     }
 
     const appConfig = await getAppConfigCached(token);
+    const catalogKey = parsed.service === 'yem4g' ? 'yem4g' : 'yemen_mobile';
+    const catalogPkgInfo = parsed.isPackage
+      ? resolveCatalogPackageInfo(appConfig, catalogKey, parsed.offerId, parsed.amount)
+      : { price: parsed.amount, name: '' };
     const officialPkgAmount =
       parsed.isPackage && (parsed.service === 'yemen' || parsed.service === 'yemen_north')
-        ? resolveCatalogYmPackagePrice(appConfig, parsed.offerId, parsed.amount)
+        ? catalogPkgInfo.price
         : parsed.amount;
 
     let baseAmount = officialPkgAmount;
@@ -1243,14 +1284,16 @@ export default async function handler(req, res) {
           : `عذراً، رصيدك الحالي (${prevBalance} ر.ي) غير كافٍ لإتمام العملية بمبلغ ${calculatedBase} ر.ي.`);
       await appendUserHistory(user.uid, {
         id: transid,
-        t: `${parsed.label} (بدون نت)`,
+        t: 'سداد فاتورة',
+        op: parsed.opName || parsed.label,
+        net: parsed.label,
+        cat: parsed.isPackage ? (catalogPkgInfo.name || parsed.itemCategory || 'باقة') : (parsed.itemCategory || 'رصيد'),
         a: totalRequiredAmount,
         pb: prevBalance,
         nb: prevBalance,
         d: yemenIsoNow(),
         s: 'failed',
         r: 'غير جاهز',
-        net: parsed.label,
         ph: parsed.target,
         note: 'فشل التسديد بالرسائل: الرصيد غير كافٍ',
       }, token);
@@ -1358,7 +1401,12 @@ export default async function handler(req, res) {
       providerDesc = e.message || 'network_error';
     }
 
-    const itemCat = parsed.itemCategory || (parsed.isPackage ? 'باقة' : 'رصيد');
+    const itemCat = parsed.isPackage
+      ? (parsed.isBalanceActivation
+          ? (catalogPkgInfo.name ? `${catalogPkgInfo.name} (من الرصيد)` : 'تفعيل باقة من الرصيد')
+          : (catalogPkgInfo.name || parsed.itemCategory || 'باقة'))
+      : (parsed.itemCategory || 'رصيد');
+    const opName = parsed.opName || parsed.label;
     const opTitle = 'سداد فاتورة';
 
     if (!providerOk && !providerPending) {
@@ -1368,7 +1416,7 @@ export default async function handler(req, res) {
       await appendUserHistory(user.uid, {
         id: transid,
         t: opTitle,
-        op: parsed.label,
+        op: opName,
         net: parsed.label,
         cat: itemCat,
         a: totalRequiredAmount,
@@ -1407,7 +1455,7 @@ export default async function handler(req, res) {
       id: transid,
       transid,
       t: opTitle,
-      op: parsed.label,
+      op: opName,
       net: parsed.label,
       cat: itemCat,
       a: totalRequiredAmount,
