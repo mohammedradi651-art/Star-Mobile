@@ -842,7 +842,9 @@ class AppController {
     (noData.networks || []).forEach(n => { if (n.ownerUid) ownerUidSet.add(n.ownerUid); });
     (noData.withdrawals || []).forEach(w => { if (w.ownerUid) ownerUidSet.add(w.ownerUid); });
 
-    const regularCustomers = allCustomers.filter(c => !ownerUidSet.has(c.id));
+    const regularCustomers = allCustomers.filter(
+      c => !ownerUidSet.has(c.id) && !(c.uid && ownerUidSet.has(c.uid))
+    );
     const regularBalanceSum = regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
     const pendingNetsCount = (noData.networks || []).filter(n => n.status === 'pending').length;
     const pendingWdCount = (noData.withdrawals || []).filter(w => w.status === 'pending').length;
@@ -6146,7 +6148,7 @@ class AppController {
   setNetworkOwnersFilter(filter) {
     this._networkOwnersFilter = filter || 'all';
     const pageContent = document.getElementById('pageContent');
-    if (pageContent && this.currentView === 'customers') {
+    if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
       pageContent.innerHTML = this.renderCustomersView();
     }
   }
@@ -6154,7 +6156,7 @@ class AppController {
   setNetworkWithdrawFilter(filter) {
     this._networkWithdrawFilter = filter || 'all';
     const pageContent = document.getElementById('pageContent');
-    if (pageContent && this.currentView === 'customers') {
+    if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
       pageContent.innerHTML = this.renderCustomersView();
     }
   }
@@ -6165,20 +6167,27 @@ class AppController {
     if (this._networkOwnersData.loaded && !force) return;
 
     this._networkOwnersData.loading = true;
+    this._networkOwnersData.error = '';
     try {
       const [networks, withdrawals] = await Promise.all([
-        this.firebase.fetchAllLocalNetworks().catch(() => []),
+        this.firebase.fetchAllLocalNetworks(),
         this.firebase.fetchAllNetworkWithdrawals().catch(() => [])
       ]);
       this._networkOwnersData = {
         loaded: true,
         loading: false,
+        error: '',
         networks: Array.isArray(networks) ? networks : [],
         withdrawals: Array.isArray(withdrawals) ? withdrawals : []
       };
-    } catch (_) {
-      this._networkOwnersData.loading = false;
-      this._networkOwnersData.loaded = true;
+    } catch (e) {
+      this._networkOwnersData = {
+        loaded: true,
+        loading: false,
+        error: e?.message || 'تعذر جلب الشبكات',
+        networks: this._networkOwnersData.networks || [],
+        withdrawals: this._networkOwnersData.withdrawals || []
+      };
     }
 
     if (this.currentView === 'customers' || this.currentView === 'customer-balances') {
