@@ -546,6 +546,26 @@ function parseOfflinePayload(raw) {
         return null;
       }
 
+      if (svcCode === 'CARD') {
+        const rawFlags = String(parts[7] || '').trim();
+        const isExternal = rawFlags.toUpperCase().startsWith('Y_');
+        const classId = rawFlags.length > 2 ? rawFlags.slice(2).trim() : '';
+        const networkId = offerId.replace(/^local_/, '').trim();
+        const target = cleanPhone === '0' ? '' : normalizePhone9(cleanPhone);
+        if (!networkId || !classId) return null;
+        return {
+          kind: 'card',
+          isShortOffline: true,
+          isExternal,
+          networkId,
+          classId,
+          amount,
+          target,
+          label: 'شراء كرت شبكة',
+          timestamp,
+        };
+      }
+
       if (svcCode === 'Y') {
         const target = normalizePhone9(cleanPhone);
         const isNorth = flags.startsWith('N');
