@@ -6138,7 +6138,7 @@ class AppController {
 
   switchCustomersSubTab(tab) {
     this._customersSubTab = tab === 'network_owners' ? 'network_owners' : 'regular';
-    const pageContent = document.getElementById('pageContent');
+    const pageContent = document.getElementById('pageContentContainer');
     if (pageContent) pageContent.innerHTML = this.renderCustomersView();
     if (this._customersSubTab === 'network_owners' && !this._networkOwnersData?.loaded) {
       this.ensureNetworkOwnersLoaded(true);
@@ -6147,7 +6147,7 @@ class AppController {
 
   setNetworkOwnersFilter(filter) {
     this._networkOwnersFilter = filter || 'all';
-    const pageContent = document.getElementById('pageContent');
+    const pageContent = document.getElementById('pageContentContainer');
     if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
       pageContent.innerHTML = this.renderCustomersView();
     }
@@ -6155,7 +6155,7 @@ class AppController {
 
   setNetworkWithdrawFilter(filter) {
     this._networkWithdrawFilter = filter || 'all';
-    const pageContent = document.getElementById('pageContent');
+    const pageContent = document.getElementById('pageContentContainer');
     if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
       pageContent.innerHTML = this.renderCustomersView();
     }
@@ -6191,7 +6191,7 @@ class AppController {
     }
 
     if (this.currentView === 'customers' || this.currentView === 'customer-balances') {
-      const pageContent = document.getElementById('pageContent');
+      const pageContent = document.getElementById('pageContentContainer');
       if (pageContent) pageContent.innerHTML = this.renderCustomersView();
     }
   }
@@ -6226,7 +6226,11 @@ class AppController {
       </div>`;
     }
 
-    const custMap = new Map((allCustomers || []).map(c => [c.id, c]));
+    const custMap = new Map();
+    (allCustomers || []).forEach(c => {
+      if (c.id) custMap.set(c.id, c);
+      if (c.uid) custMap.set(c.uid, c);
+    });
     const networks = noData.networks || [];
     const withdrawals = noData.withdrawals || [];
 
