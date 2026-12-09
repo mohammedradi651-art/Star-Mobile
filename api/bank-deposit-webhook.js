@@ -11,7 +11,6 @@ import {
   resolveNotificationTemplate,
   dispatchMatchingServiceNotifications,
 } from './_messages-config.js';
-import { syncAgentCustomerBalance } from './_agent-sync.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -759,7 +758,6 @@ export default async function handler(req, res) {
             userName: trustedName,
             userPhone: trustedPhone,
             fcmToken: userDoc.fcmToken,
-            parentAgentId: String(userDoc.parentAgentId || ''),
           },
         };
       });
@@ -814,13 +812,6 @@ export default async function handler(req, res) {
                 reason: '',
               },
             }).catch(() => null),
-            result.parentAgentId
-              ? syncAgentCustomerBalance({
-                  agentUid: result.parentAgentId,
-                  customerUid: result.userId,
-                  newBalance: result.newBalance,
-                }).catch(() => null)
-              : Promise.resolve(null),
             sendFcmToTopic(
               'deposit_alerts',
               {

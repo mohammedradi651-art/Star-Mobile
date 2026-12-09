@@ -148,75 +148,113 @@ function normalizePhone(raw) {
   return d;
 }
 
-async function getAgentCustomersDoc(agentUid, token) {
-  const res = await fetch(
-    `${FIRESTORE_BASE}/users/${encodeURIComponent(agentUid)}/agent_data/customers`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (!res.ok) return null;
-  const doc = await res.json();
-  const list = fromFsValue(doc.fields?.customers);
-  return Array.isArray(list) ? list : [];
+function mapUserToCustomer(u) {
+  return {
+    uid: u.uid,
+    name: u.name || u.fullName || '',
+    phoneNumber: u.phoneNumber || '',
+    accountNumber: u.accountNumber || u.clientNumber || '',
+    district: u.district || u.city || '',
+    balance: Number(u.balance || 0),
+    isDisabled: u.isDisabled === true,
+    mustVerifyAccount: u.mustVerifyAccount === true,
+    createdAt: u.createdAt || '',
+  };
 }
 
-async function saveAgentCustomersDoc(agentUid, customersList, token) {
-  const url = `${FIRESTORE_BASE}/users/${encodeURIComponent(agentUid)}/agent_data/customers?updateMask.fieldPaths=customers&updateMask.fieldPaths=updatedAt`;
-  await fetch(url, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      fields: {
-        customers: toFsValue(customersList),
-        updatedAt: { stringValue: new Date().toISOString() },
+async function queryAgentCustomersPage(agentUid, token, { limit = 10, startAfterUid = '' } = {}) {
+  const pageSize = Math.min(Math.max(Number(limit) || 10, 1), 50);
+  const structuredQuery = {
+    from: [{ collectionId: 'users' }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'parentAgentId' },
+        op: 'EQUAL',
+        value: { stringValue: agentUid },
       },
-    }),
-  }).catch(() => {});
-}
+    },
+    orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+    limit: pageSize + 1,
+  };
+  if (startAfterUid) {
+    structuredQuery.startAt = {
+      values: [
+        {
+          referenceValue: `projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${startAfterUid}`,
+        },
+      ],
+      before: false,
+    };
+  }
 
-async function queryAgentCustomersFromUsers(agentUid, token) {
   const qRes = await fetch(FIRESTORE_RUN_QUERY, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId: 'users' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'parentAgentId' },
-            op: 'EQUAL',
-            value: { stringValue: agentUid },
-          },
-        },
-        limit: 500,
-      },
-    }),
+    body: JSON.stringify({ structuredQuery }),
   });
   const rows = await qRes.json();
-  const customers = [];
+  const docs = [];
   if (Array.isArray(rows)) {
     for (const r of rows) {
       if (!r.document) continue;
-      const u = docToJs(r.document);
-      customers.push({
-        uid: u.uid,
-        name: u.name || u.fullName || '',
-        phoneNumber: u.phoneNumber || '',
-        accountNumber: u.accountNumber || u.clientNumber || '',
-        district: u.district || u.city || '',
-        balance: Number(u.balance || 0),
-        isDisabled: u.isDisabled === true,
-        mustVerifyAccount: u.mustVerifyAccount === true,
-        createdAt: u.createdAt || '',
-      });
+      docs.push(mapUserToCustomer(docToJs(r.document)));
     }
   }
-  return customers;
+  const hasMore = docs.length > pageSize;
+  const customers = hasMore ? docs.slice(0, pageSize) : docs;
+  const nextCursor = customers.length > 0 ? customers[customers.length - 1].uid : '';
+  return { customers, hasMore, nextCursor };
+}
+
+async function searchAgentCustomerDirect(agentUid, token, rawQuery) {
+  const q = String(rawQuery || '').trim();
+  const digits = q.replace(/[^\d]/g, '');
+  if (!digits) return [];
+
+  const queries = [
+    { fieldPath: 'phoneNumber', value: digits },
+    { fieldPath: 'accountNumber', value: digits },
+  ];
+  const seen = new Set();
+  const results = [];
+
+  for (const item of queries) {
+    const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: item.fieldPath },
+              op: 'EQUAL',
+              value: { stringValue: item.value },
+            },
+          },
+          limit: 5,
+        },
+      }),
+    });
+    const rows = await qRes.json();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (!r.document) continue;
+        const u = docToJs(r.document);
+        if (String(u.parentAgentId || '') !== agentUid) continue;
+        if (seen.has(u.uid)) continue;
+        seen.add(u.uid);
+        results.push(mapUserToCustomer(u));
+      }
+    }
+  }
+  return results;
 }
 
 export default async function handler(req, res) {
@@ -251,19 +289,29 @@ export default async function handler(req, res) {
     const action = String(body.action || '').trim();
 
     if (action === 'list') {
-      const forceSync = body.forceSync === true;
-      let customers = null;
-      if (!forceSync) {
-        customers = await getAgentCustomersDoc(agentUid, token);
+      const search = String(body.search || '').trim();
+      if (search) {
+        const found = await searchAgentCustomerDirect(agentUid, token, search);
+        return res.status(200).json({
+          success: true,
+          permissions: perms,
+          customers: found,
+          hasMore: false,
+          nextCursor: '',
+        });
       }
-      if (!Array.isArray(customers)) {
-        customers = await queryAgentCustomersFromUsers(agentUid, token);
-        await saveAgentCustomersDoc(agentUid, customers, token);
-      }
+      const limit = Number(body.limit) || 10;
+      const startAfterUid = String(body.startAfterUid || '').trim();
+      const page = await queryAgentCustomersPage(agentUid, token, {
+        limit,
+        startAfterUid,
+      });
       return res.status(200).json({
         success: true,
         permissions: perms,
-        customers,
+        customers: page.customers,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
       });
     }
 
@@ -430,10 +478,6 @@ export default async function handler(req, res) {
         mustVerifyAccount: true,
         createdAt: nowIso,
       };
-      const existingList = (await getAgentCustomersDoc(agentUid, token)) || [];
-      existingList.unshift(newCustomerEntry);
-      await saveAgentCustomersDoc(agentUid, existingList, token);
-
       return res.status(200).json({
         success: true,
         message: 'تم إنشاء حساب العميل بنجاح',
@@ -610,13 +654,6 @@ export default async function handler(req, res) {
         }
       );
       await patchUserDoc(customerUid, { isDisabled: nextDisabled }, token);
-      const existingList = await getAgentCustomersDoc(agentUid, token);
-      if (Array.isArray(existingList)) {
-        const updatedList = existingList.map((c) =>
-          String(c?.uid || '') === customerUid ? { ...c, isDisabled: nextDisabled } : c
-        );
-        await saveAgentCustomersDoc(agentUid, updatedList, token);
-      }
       return res.status(200).json({
         success: true,
         isDisabled: nextDisabled,

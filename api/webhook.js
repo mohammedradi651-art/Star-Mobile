@@ -7,7 +7,6 @@ import {
   verifyOtpResetToken,
 } from './_auth.js';
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
-import { syncAgentCustomerBalance } from './_agent-sync.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -1339,13 +1338,6 @@ export default async function handler(req, res) {
             });
             if (commitRes.status === 409 && attempt < 2) continue;
             if (commitRes.ok) {
-              if (userDoc.parentAgentId) {
-                await syncAgentCustomerBalance({
-                  agentUid: userDoc.parentAgentId,
-                  customerUid: targetUid,
-                  newBalance,
-                });
-              }
               console.log(`[AlQahoum Webhook] Refunded ${amount} YER to ${targetUid}. New balance: ${newBalance}`);
             }
             break;

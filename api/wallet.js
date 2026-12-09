@@ -1,7 +1,6 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
-import { syncAgentCustomerBalance } from './_agent-sync.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -506,7 +505,6 @@ async function handleDeduct(uid, body, allowZero = false) {
     };
   });
   if (Array.isArray(txResult?._syncTargets)) {
-    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
     delete txResult._syncTargets;
   }
   return txResult;
@@ -669,7 +667,6 @@ export async function handleRefund(uid, body) {
     };
   });
   if (Array.isArray(txResult?._syncTargets)) {
-    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
     delete txResult._syncTargets;
   }
   return txResult;
@@ -1008,7 +1005,6 @@ async function handleTransfer(uid, body) {
     };
   });
   if (Array.isArray(txResult?._syncTargets)) {
-    await Promise.all(txResult._syncTargets.map((t) => syncAgentCustomerBalance(t)));
     delete txResult._syncTargets;
   }
   return txResult;

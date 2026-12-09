@@ -1382,9 +1382,6 @@ class FirebaseService {
     } catch (_) {}
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
-    if (customer.parentAgentId) {
-      this._syncAgentCustomerBalance(customer.parentAgentId, uid, newBalance).catch(() => {});
-    }
 
     const adminCreditBody = `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
     this.sendPersonalNotification(uid, {
@@ -1550,37 +1547,6 @@ class FirebaseService {
       amount: numAmount,
       trxId
     };
-  }
-
-  async _syncAgentCustomerBalance(agentUid, customerUid, newBalance) {
-    if (!agentUid || !customerUid) return;
-    try {
-      const url = `${this.baseUrl}/users/${encodeURIComponent(agentUid)}/agent_data/customers?key=${this.apiKey}`;
-      const res = await this._authFetch(url);
-      if (!res.ok) return;
-      const doc = await res.json();
-      const rawList = doc.fields?.customers?.arrayValue?.values || [];
-      const list = rawList.map(v => this._fromFirestoreValue(v)).filter(Boolean);
-      let changed = false;
-      const updated = list.map(c => {
-        if (String(c.uid || '') === String(customerUid)) {
-          changed = true;
-          return { ...c, balance: Number(newBalance) };
-        }
-        return c;
-      });
-      if (!changed) return;
-      await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(agentUid)}/agent_data/customers?updateMask.fieldPaths=customers&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            customers: this._toFirestoreValue(updated),
-            updatedAt: { stringValue: new Date().toISOString() }
-          }
-        })
-      });
-    } catch (_) {}
   }
 
   async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {}, fcmToken = '' }) {
