@@ -473,9 +473,10 @@ function parseOfflinePayload(raw) {
       const amount = Number(amtStr);
       const offerId = String(parts[5] || '').trim();
       const svcCode = String(parts[6] || '').trim().toUpperCase();
-      const flags = String(parts[7] || '').trim().toUpperCase();
+      const rawFlags = String(parts[7] || '').trim();
+      const flags = rawFlags.toUpperCase();
 
-      const rawToSign = `${OFFLINE_V2_HMAC_KEY}|${tsStr}|${cleanPhone}|${amtStr}|${offerId}|${svcCode}|${flags}`;
+      const rawToSign = `${OFFLINE_V2_HMAC_KEY}|${tsStr}|${cleanPhone}|${amtStr}|${offerId}|${svcCode}|${rawFlags}`;
       const expectedMd5 = crypto.createHash('md5').update(rawToSign, 'utf8').digest('hex').toLowerCase();
       if (
         expectedMd5.length !== hash.length ||
@@ -489,8 +490,7 @@ function parseOfflinePayload(raw) {
       }
 
       if (svcCode === 'CARD') {
-        const rawFlags = String(parts[7] || '').trim();
-        const isExternal = rawFlags.toUpperCase().startsWith('Y_');
+        const isExternal = flags.startsWith('Y_');
         const classId = rawFlags.length > 2 ? rawFlags.slice(2).trim() : '';
         const networkId = offerId.replace(/^local_/, '').trim();
         const target = cleanPhone === '0' ? '' : normalizePhone9(cleanPhone);
