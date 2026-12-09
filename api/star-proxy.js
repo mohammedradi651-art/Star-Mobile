@@ -420,7 +420,7 @@ export default async function handler(req, res) {
 
     if (target === 'telecom') {
       const actionName = String(upstreamBody.action || '').trim().toLowerCase();
-      const isQuery = actionName === 'query' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
+      const isQuery = actionName === 'query' || actionName === 'queryoffer' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
       const isPhoneBalanceActivation = upstreamBody.activationFromPhoneBalance === true;
       if (!isQuery && !adminOk && !isPhoneBalanceActivation) {
         if (!user) {
@@ -513,6 +513,7 @@ export default async function handler(req, res) {
     const actionName = String(reqUpstreamBody?.action || '').trim().toLowerCase();
     const isQuery =
       actionName === 'query' ||
+      actionName === 'queryoffer' ||
       actionName === 'solfa' ||
       actionName === 'status' ||
       actionName === 'offers' ||
