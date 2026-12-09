@@ -8,6 +8,7 @@ import {
 } from './_auth.js';
 
 const { baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
+const FIRESTORE_DOC_PREFIX = FIRESTORE_BASE.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '');
 const { offlineSmsTokenSecret: TOKEN_SECRET } = getSecrets();
 const FCM_CONFIG = getFcmConfig();
 
@@ -146,65 +147,6 @@ function fromFsValue(v) {
   if ('nullValue' in v) return null;
   if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromFsValue);
   if ('mapValue' in v) return fromFsFields(v.mapValue.fields || {});
-  if (text.toUpperCase().startsWith('WF*')) {
-    const parts = text.split('*').map((p) => p.trim());
-    if (parts.length >= 4) {
-      const code = parts[1].toUpperCase();
-      const target = normalizePhone9(parts[2]);
-      const amount = Number(parts[3]);
-      const offerId = parts.length >= 5 ? parts[4] : '';
-      if (!target || !Number.isFinite(amount) || amount <= 0) return null;
-
-      let service = 'yemen';
-      let label = 'يمن موبايل';
-      let isPackage = false;
-      let isNorth = false;
-      let isFawry = false;
-      let itemCategory = 'رصيد';
-
-      if (code === 'YM' || code === 'YMP' || code === 'YMF') {
-        service = 'yemen';
-        isPackage = code === 'YMP';
-        isFawry = code === 'YMF';
-        label = 'يمن موبايل';
-        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
-      } else if (code === 'YMN' || code === 'YMNP' || code === 'YMNF') {
-        service = 'yemen_north';
-        isPackage = code === 'YMNP';
-        isNorth = true;
-        isFawry = code === 'YMNF';
-        label = 'يمن موبايل (بوابة الشمال)';
-        itemCategory = isPackage ? 'باقة' : (isFawry ? 'فوري' : 'رصيد');
-      } else if (code === '4G' || code === '4GP') {
-        service = 'yem4g';
-        isPackage = code === '4GP';
-        label = 'يمن فورجي';
-        itemCategory = isPackage ? 'باقة' : 'رصيد';
-      } else if (code === 'NET') {
-        service = 'post';
-        label = 'الإنترنت الأرضي';
-        itemCategory = 'سداد فاتورة';
-      } else {
-        return null;
-      }
-
-      return {
-        kind: 'telecom',
-        isShortOffline: true,
-        service,
-        label,
-        itemCategory,
-        target,
-        amount,
-        isPackage,
-        isNorth,
-        isFawry,
-        offerId,
-        timestamp: 0,
-      };
-    }
-  }
-
   return null;
 }
 
@@ -258,7 +200,7 @@ async function fsCreateDoc(path, obj, token) {
       writes: [
         {
           update: {
-            name: `${FIRESTORE_BASE}/${path}`,
+            name: `${FIRESTORE_DOC_PREFIX}/${path}`,
             fields,
           },
           currentDocument: { exists: false },
