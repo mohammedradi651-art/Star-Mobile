@@ -6372,8 +6372,10 @@ class AppController {
               <tbody>
                 ${filteredNets.length === 0 ? `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">لا توجد شبكات في هذا التصنيف</td></tr>` : filteredNets.map(n => {
                   const owner = custMap.get(n.ownerUid) || {};
+                  const ownerId = owner.id || n.ownerUid;
+                  const isSuspended = owner.status === 'suspended' || owner.isSuspended;
                   const ownerPendingWds = pendingWds.filter(w => w.ownerUid === n.ownerUid).length;
-                  return `<tr>
+                  return `<tr style="cursor:pointer;" onclick="app.showCustomerDetails('${ownerId}')" title="اضغط لعرض كشف حساب وعمليات مالك الشبكة">
                     <td>
                       <div style="font-weight:800;color:var(--text-main);">${this._escapeHtml(n.name)}</div>
                       <div style="font-size:11px;color:var(--text-muted);">${this._escapeHtml(n.networkId)}</div>
@@ -6387,17 +6389,36 @@ class AppController {
                     <td><span class="tag-pill">${(n.categories || []).length} فئات</span></td>
                     <td>${this._netStatusBadge(n.status, n.isSalesPaused)}</td>
                     <td>${ownerPendingWds > 0 ? `<span class="tag-pill" style="background:rgba(220,38,38,0.12);color:#dc2626;">${ownerPendingWds} معلق</span>` : '—'}</td>
-                    <td>
+                    <td onclick="event.stopPropagation();">
                       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                        <button class="btn-bank-action" onclick="event.stopPropagation(); app.showCustomerDetails('${ownerId}')" title="كشف الحساب والعمليات">
+                          <i class="fa-solid fa-file-invoice"></i> كشف
+                        </button>
+                        <button class="btn-bank-action" style="color:var(--primary);" onclick="event.stopPropagation(); app.openRechargeForCustomer('${ownerId}')" title="شحن رصيد المالك">
+                          <i class="fa-solid fa-bolt"></i> شحن
+                        </button>
+                        <button class="btn-bank-action" style="color:#d97706; border-color:rgba(217,119,6,0.35); background:rgba(217,119,6,0.08);" onclick="event.stopPropagation(); app.openWithdrawForCustomer('${ownerId}')" title="سحب من رصيد المالك">
+                          <i class="fa-solid fa-hand-holding-dollar"></i> سحب
+                        </button>
+                        ${isSuspended
+                          ? `<button class="btn-bank-action" style="color:#059669; border-color:rgba(5,150,105,0.35); background:rgba(5,150,105,0.08);" onclick="event.stopPropagation(); app.toggleCustomerSuspendConfirm('${ownerId}', false)" title="إعادة تفعيل الحساب">
+                              <i class="fa-solid fa-circle-check"></i> تفعيل
+                            </button>`
+                          : `<button class="btn-bank-action" style="color:#ea580c; border-color:rgba(234,88,12,0.35); background:rgba(234,88,12,0.08);" onclick="event.stopPropagation(); app.toggleCustomerSuspendConfirm('${ownerId}', true)" title="توقيف الحساب">
+                              <i class="fa-solid fa-ban"></i> توقيف
+                            </button>`}
+                        <button class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.35); background:rgba(239,68,68,0.08);" onclick="event.stopPropagation(); app.deleteCustomerConfirm('${ownerId}')" title="حذف العميل وعملياته">
+                          <i class="fa-solid fa-trash-can"></i> حذف
+                        </button>
                         ${n.status === 'pending' ? `
-                          <button class="btn-bank-action" style="color:#059669;border-color:rgba(5,150,105,0.4);" onclick="app.handleApproveNetwork('${n.ownerUid}','${n.networkId}')">
+                          <button class="btn-bank-action" style="color:#059669;border-color:rgba(5,150,105,0.4);" onclick="event.stopPropagation(); app.handleApproveNetwork('${n.ownerUid}','${n.networkId}')">
                             <i class="fa-solid fa-check"></i> موافقة
                           </button>
-                          <button class="btn-bank-action" style="color:#dc2626;border-color:rgba(220,38,38,0.4);" onclick="app.handleRejectNetwork('${n.ownerUid}','${n.networkId}')">
+                          <button class="btn-bank-action" style="color:#dc2626;border-color:rgba(220,38,38,0.4);" onclick="event.stopPropagation(); app.handleRejectNetwork('${n.ownerUid}','${n.networkId}')">
                             <i class="fa-solid fa-xmark"></i> رفض
                           </button>
                         ` : ''}
-                        <button class="btn-bank-action" style="color:var(--primary);border-color:var(--primary);" onclick="app.openNetworkOwnerModal('${n.ownerUid}','${n.networkId}')">
+                        <button class="btn-bank-action" style="color:var(--primary);border-color:var(--primary);" onclick="event.stopPropagation(); app.openNetworkOwnerModal('${n.ownerUid}','${n.networkId}')">
                           <i class="fa-solid fa-sliders"></i> إدارة الشبكة
                         </button>
                       </div>
