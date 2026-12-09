@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { isAdminAuthorized } from './_auth.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
@@ -230,6 +231,16 @@ async function sendFcm(accessToken, fcmToken, title, body) {
 
 export default async function handler(req, res) {
   try {
+    const cronSecret = String(process.env.CRON_SECRET || '').trim();
+    const authHeader = String(req.headers?.authorization || '').trim();
+    const expectedCronAuth = cronSecret ? `Bearer ${cronSecret}` : '';
+    const cronValid =
+      Boolean(expectedCronAuth) &&
+      authHeader.length === expectedCronAuth.length &&
+      crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expectedCronAuth));
+    if (!cronValid && !isAdminAuthorized(req)) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    }
     const accessToken = await getAccessToken();
     const targetYmd = (req.query?.date || '').trim() || getYesterdayYemenYmd();
 

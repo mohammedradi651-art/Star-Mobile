@@ -204,6 +204,37 @@ async function validateGameAgainstCatalog(body, idToken, uid) {
   return { game, category };
 }
 
+async function validateTelecomAgainstHistory(body, idToken, uid) {
+  const transid = String(body.transid || '').trim();
+  if (!transid) {
+    return { error: 'رقم العملية مطلوب للتحقق من الخصم.' };
+  }
+  const { baseUrl } = getFirebaseConfig();
+  const historyResponse = await fetch(
+    `${baseUrl}/users/${encodeURIComponent(uid)}/transactions/history`,
+    { headers: { Authorization: `Bearer ${idToken}` } }
+  );
+  if (!historyResponse.ok) {
+    throw new Error('تعذر التحقق من عملية خصم الرصيد.');
+  }
+  const historyDocument = await historyResponse.json();
+  const history = decodeFirestoreFields(historyDocument.fields || {});
+  const list = Array.isArray(history.list) ? history.list : [];
+  const transaction = list.find(
+    (item) =>
+      String(item?.transid || '') === transid ||
+      String(item?.id || '') === transid
+  );
+  if (
+    !transaction ||
+    transaction.s !== 'pending' ||
+    !(Number(transaction.a) > 0)
+  ) {
+    return { error: 'لم يتم التحقق من خصم الرصيد لهذه العملية.' };
+  }
+  return { transaction };
+}
+
 const WATER_CITY_MAP = {
   '1': 'HD41',
   '2': 'HD34',
@@ -390,6 +421,28 @@ export default async function handler(req, res) {
     if (target === 'telecom') {
       const actionName = String(upstreamBody.action || '').trim().toLowerCase();
       const isQuery = actionName === 'query' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
+      const isPhoneBalanceActivation = upstreamBody.activationFromPhoneBalance === true;
+      if (!isQuery && !adminOk && !isPhoneBalanceActivation) {
+        if (!user) {
+          return res.status(401).json({ success: false, message: 'يجب تسجيل الدخول لتنفيذ العملية.' });
+        }
+        const idToken = String(req.headers?.authorization || '')
+          .replace(/^Bearer\s+/i, '')
+          .trim();
+        let txCheck;
+        try {
+          txCheck = await validateTelecomAgainstHistory(upstreamBody, idToken, user.uid);
+        } catch (error) {
+          return res.status(503).json({
+            success: false,
+            providerCalled: false,
+            message: error.message || 'تعذر التحقق من خصم الرصيد.',
+          });
+        }
+        if (txCheck.error) {
+          return res.status(400).json({ success: false, message: txCheck.error });
+        }
+      }
       const result = await finalizeProviderResult(
         await handleYrbsoTelecom(upstreamBody),
         {

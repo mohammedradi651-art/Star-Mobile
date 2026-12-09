@@ -579,6 +579,20 @@ export async function handleRefund(uid, body) {
       };
     }
 
+    const itemType = String(item.t || item.op || '').trim();
+    if (
+      itemType.includes('تغذية') ||
+      itemType.includes('إيداع') ||
+      itemType.includes('تحويل') ||
+      itemType.toLowerCase().includes('deposit')
+    ) {
+      throw new HttpError(403, 'لا يمكن استرجاع هذا النوع من العمليات.');
+    }
+
+    if (!useItemAmount && String(item.s || '') !== 'pending') {
+      throw new HttpError(403, 'لا يمكن استرجاع رصيد عملية مكتملة.');
+    }
+
     const originalAmt = Number(item.a || 0);
     const refundAmt = useItemAmount
       ? originalAmt

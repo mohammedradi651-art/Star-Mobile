@@ -243,6 +243,20 @@ export async function dispatchSmsViaAdmin({
   return { success: true, requestId, to, message };
 }
 
+const otpRateMap = new Map();
+
+function checkOtpRateLimit(phone) {
+  const key = normalizePhone9(phone);
+  if (!key) return false;
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const timestamps = (otpRateMap.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (timestamps.length >= 4) return false;
+  timestamps.push(now);
+  otpRateMap.set(key, timestamps);
+  return true;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -255,6 +269,11 @@ export default async function handler(req, res) {
       typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
 
     if (req.method === 'GET' || body.action === 'get_templates') {
+      const adminOk = isAdminAuthorized(req);
+      const userOk = adminOk ? true : Boolean(await verifyFirebaseIdToken(req));
+      if (!userOk) {
+        return res.status(401).json({ success: false, error: 'Unauthorized' });
+      }
       const templates = await getTemplatesCached(token, req.query?.refresh === '1');
       return res.status(200).json({ success: true, templates });
     }
@@ -286,10 +305,25 @@ export default async function handler(req, res) {
       }
     }
 
+    const targetPhone = String(body.phone || body.to || '').trim();
+    if (isOtpTemplate && !isAdminAuthorized(req) && !checkOtpRateLimit(targetPhone)) {
+      return res.status(429).json({
+        success: false,
+        error: 'تم تجاوز الحد المسموح لطلبات رمز التحقق. يرجى المحاولة بعد دقائق.',
+      });
+    }
+
+    const varsObj = body.vars && typeof body.vars === 'object' ? { ...body.vars } : {};
+    let serverForgotOtp = '';
+    if (templateKey === 'forgot_otp') {
+      serverForgotOtp = String(crypto.randomInt(1000, 10000));
+      varsObj.code = serverForgotOtp;
+    }
+
     const result = await dispatchSmsViaAdmin({
       templateKey,
-      phone: String(body.phone || body.to || '').trim(),
-      vars: body.vars && typeof body.vars === 'object' ? body.vars : {},
+      phone: targetPhone,
+      vars: varsObj,
       customMessage,
       accessToken: token,
     });
@@ -297,7 +331,7 @@ export default async function handler(req, res) {
     if (result?.success && templateKey === 'forgot_otp') {
       result.otpToken = signOtpResetToken({
         phone: result.to,
-        code: body.vars?.code,
+        code: serverForgotOtp,
       });
     }
 

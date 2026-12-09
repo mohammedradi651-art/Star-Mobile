@@ -1009,6 +1009,11 @@ export default async function handler(req, res) {
     }
 
     if (action === 'admin_account_deletion_request') {
+      const adminOk = isAdminAuthorized(req);
+      const userOk = adminOk ? true : Boolean(await verifyFirebaseIdToken(req));
+      if (!userOk) {
+        return res.status(401).json({ success: false, message: 'Unauthorized' });
+      }
       const userName = String(payload.userName || 'عميل').trim();
       const accountNumber = String(payload.accountNumber || '').trim();
       await sendFcmPushToAdmin({
@@ -1025,6 +1030,11 @@ export default async function handler(req, res) {
     }
 
     if (action === 'admin_alert' || action === 'admin_support_message' || action === 'admin_deposit_alert' || action === 'admin_network_alert') {
+      const adminOk = isAdminAuthorized(req);
+      const userOk = adminOk ? true : Boolean(await verifyFirebaseIdToken(req));
+      if (!userOk) {
+        return res.status(401).json({ success: false, message: 'Unauthorized' });
+      }
       const alertTitle = String(payload.title || query.title || 'تنبيه إداري جديد').trim();
       const alertBody = String(payload.body || query.body || '').trim();
       const alertType = action === 'admin_deposit_alert' ? 'deposit_alert' : (action === 'admin_network_alert' ? 'network_alert' : 'support_message');
@@ -1093,12 +1103,13 @@ export default async function handler(req, res) {
     ).trim();
     let serviceName = String(payload.service || query.service || payload.op || 'عملية إلكترونية').trim();
 
+    const backpass = String(query.backpass || payload.backpass || '').trim();
+    if (!isAdminAuthorized(req) && !verifyBackpass(transid, backpass)) {
+      console.warn(`[Yrbso Webhook] Unauthorized callback for transid=${transid}`);
+      return res.status(401).send('Unauthorized (Invalid backpass)');
+    }
+
     if (action === 'done' || action === 'ban') {
-      const backpass = String(query.backpass || payload.backpass || '').trim();
-      if (!verifyBackpass(transid, backpass)) {
-        console.warn(`[Yrbso Webhook] Invalid backpass for transid=${transid}`);
-        return res.status(401).send('Unauthorized (Invalid backpass)');
-      }
       status = action === 'done' ? 'success' : 'failed';
       readiness = action === 'done' ? 'جاهز' : 'فاشلة';
     }
@@ -1213,10 +1224,8 @@ export default async function handler(req, res) {
     const matchedHistoryItem = historyResult?.item || null;
     const prevHistoryItem = historyResult?.prevItem || matchedOpData || null;
     const resolvedItem = matchedHistoryItem || matchedOpData;
-
-    if (amount <= 0 && resolvedItem) {
-      amount = Number(resolvedItem.a || resolvedItem.amount || 0);
-    }
+    const trustedItem = prevHistoryItem || resolvedItem;
+    amount = Number(trustedItem?.a || trustedItem?.amount || 0);
     if ((!serviceName || serviceName === 'عملية إلكترونية') && resolvedItem) {
       serviceName = resolvedItem.op || resolvedItem.t || resolvedItem.service || serviceName;
     }
@@ -1284,21 +1293,65 @@ export default async function handler(req, res) {
       const alreadyRefundedBefore = Boolean(prevHistoryItem?.refunded);
 
       if (amount > 0 && !alreadyRefundedBefore) {
-        const userDoc = await getFirestoreDoc(`users/${targetUid}`);
-        if (userDoc) {
-          userFcmToken = userDoc.fcmToken || null;
-          const currentBalance = Number(userDoc.balance || 0);
-          const newBalance = Number((currentBalance + amount).toFixed(2));
-
-          await patchFirestoreDoc(`users/${targetUid}`, { balance: newBalance });
-          if (userDoc.parentAgentId) {
-            await syncAgentCustomerBalance({
-              agentUid: userDoc.parentAgentId,
-              customerUid: targetUid,
-              newBalance,
+        try {
+          const accessToken = await getFcmAccessToken();
+          const userPath = `users/${targetUid}`;
+          const fullUserName = `projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${userPath}`;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const txRes = await fetch(`${FIREBASE_CONFIG.baseUrl}:beginTransaction`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ options: { readWrite: {} } }),
             });
+            if (!txRes.ok) break;
+            const { transaction } = await txRes.json();
+            const getRes = await fetch(
+              `${FIREBASE_CONFIG.baseUrl}/${userPath}?transaction=${encodeURIComponent(transaction)}`,
+              { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            if (!getRes.ok) break;
+            const rawUser = await getRes.json();
+            const userDoc = fromFirestoreFields(rawUser.fields || {});
+            userFcmToken = userDoc.fcmToken || null;
+            const currentBalance = Number(userDoc.balance || 0);
+            const newBalance = Number((currentBalance + amount).toFixed(2));
+            const commitRes = await fetch(`${FIREBASE_CONFIG.baseUrl}:commit`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                transaction,
+                writes: [
+                  {
+                    update: {
+                      name: fullUserName,
+                      fields: { balance: toFirestoreValue(newBalance) },
+                    },
+                    updateMask: { fieldPaths: ['balance'] },
+                  },
+                ],
+              }),
+            });
+            if (commitRes.status === 409 && attempt < 2) continue;
+            if (commitRes.ok) {
+              if (userDoc.parentAgentId) {
+                await syncAgentCustomerBalance({
+                  agentUid: userDoc.parentAgentId,
+                  customerUid: targetUid,
+                  newBalance,
+                });
+              }
+              console.log(`[AlQahoum Webhook] Refunded ${amount} YER to ${targetUid}. New balance: ${newBalance}`);
+            }
+            break;
           }
-          console.log(`[AlQahoum Webhook] Refunded ${amount} YER to ${targetUid}. New balance: ${newBalance}`);
+        } catch (refundErr) {
+          console.warn('[AlQahoum Webhook] Atomic refund error:', refundErr?.message || refundErr);
         }
       }
 
