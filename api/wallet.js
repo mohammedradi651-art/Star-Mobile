@@ -444,7 +444,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       };
     }
     list.push(historyEntry);
-    const { kept: trimmedHistory, overflow: historyOverflow } = splitHistoryOverflow(list);
 
     const response = {
       ok: true,
@@ -472,7 +471,7 @@ async function handleDeduct(uid, body, allowZero = false) {
           fields: {
             lastUpdated: toFirestoreValue(new Date()),
             schema: toFirestoreValue('compact_v1'),
-            list: toFirestoreValue(trimmedHistory),
+            list: toFirestoreValue(list),
           },
         },
         updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
@@ -491,7 +490,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       writes,
       response: {
         ...response,
-        ...(historyOverflow.length > 0 ? { _archive: [{ uid, items: historyOverflow }] } : {}),
         ...(amt > 0 && userData.parentAgentId
           ? {
               _syncTargets: [
@@ -506,10 +504,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       },
     };
   });
-  if (Array.isArray(txResult?._archive)) {
-    await flushArchiveList(txResult._archive);
-    delete txResult._archive;
-  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
@@ -925,8 +919,8 @@ async function handleTransfer(uid, body) {
       },
     });
 
-    const { kept: keptSenderList, overflow: senderOverflow } = splitHistoryOverflow([...senderList, senderEntry]);
-    const { kept: keptRecipientList, overflow: recipientOverflow } = splitHistoryOverflow([...recipientList, recipientEntry]);
+    const nextSenderList = [...senderList, senderEntry];
+    const nextRecipientList = [...recipientList, recipientEntry];
 
     const response = {
       ok: true,
@@ -952,7 +946,7 @@ async function handleTransfer(uid, body) {
           fields: {
             lastUpdated: toFirestoreValue(nowDate),
             schema: toFirestoreValue('compact_v1'),
-            list: toFirestoreValue(keptSenderList),
+            list: toFirestoreValue(nextSenderList),
           },
         },
         updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
@@ -971,7 +965,7 @@ async function handleTransfer(uid, body) {
           fields: {
             lastUpdated: toFirestoreValue(nowDate),
             schema: toFirestoreValue('compact_v1'),
-            list: toFirestoreValue(keptRecipientList),
+            list: toFirestoreValue(nextRecipientList),
           },
         },
         updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
@@ -1002,73 +996,18 @@ async function handleTransfer(uid, body) {
       });
     }
 
-    const archiveQueue = [];
-    if (senderOverflow.length > 0) archiveQueue.push({ uid, items: senderOverflow });
-    if (recipientOverflow.length > 0) archiveQueue.push({ uid: recipientUid, items: recipientOverflow });
-
     return {
       writes,
       response: {
         ...response,
-        ...(archiveQueue.length > 0 ? { _archive: archiveQueue } : {}),
         ...(syncTargets.length > 0 ? { _syncTargets: syncTargets } : {}),
       },
     };
   });
-  if (Array.isArray(txResult?._archive)) {
-    await flushArchiveList(txResult._archive);
-    delete txResult._archive;
-  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
   return txResult;
-}
-
-function splitHistoryOverflow(list, maxLen = 500, keepLen = 300) {
-  if (!Array.isArray(list) || list.length <= maxLen) return { kept: list || [], overflow: [] };
-  const sorted = [...list].sort((a, b) => (Date.parse(a?.d || 0) || 0) - (Date.parse(b?.d || 0) || 0));
-  return {
-    overflow: sorted.slice(0, sorted.length - keepLen),
-    kept: sorted.slice(-keepLen),
-  };
-}
-
-async function flushArchiveList(entries) {
-  try {
-    const token = await getDatastoreAccessToken();
-    const fallbackYm = yemenIsoNow().slice(0, 7).replace('-', '_');
-    for (const { uid, items } of entries) {
-      if (!uid || !Array.isArray(items) || !items.length) continue;
-      const byMonth = new Map();
-      for (const item of items) {
-        const m = /^\d{4}-\d{2}/.test(String(item?.d || '')) ? String(item.d).slice(0, 7).replace('-', '_') : fallbackYm;
-        if (!byMonth.has(m)) byMonth.set(m, []);
-        byMonth.get(m).push(item);
-      }
-      for (const [ym, chunk] of byMonth) {
-        const path = `users/${uid}/transactions/archive_${ym}`;
-        const getRes = await fetch(`${FIREBASE_CONFIG.baseUrl}/${path}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const existing = getRes.ok ? fromFirestoreFields((await getRes.json()).fields || {}) : {};
-        const merged = [...(Array.isArray(existing?.list) ? existing.list : []), ...chunk];
-        await fetch(`${FIREBASE_CONFIG.baseUrl}/${path}?updateMask.fieldPaths=list&updateMask.fieldPaths=schema&updateMask.fieldPaths=lastUpdated`, {
-          method: 'PATCH',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: {
-              list: toFirestoreValue(merged),
-              schema: toFirestoreValue('compact_v1'),
-              lastUpdated: toFirestoreValue(new Date()),
-            },
-          }),
-        });
-      }
-    }
-  } catch (e) {
-    console.error('[wallet] flushArchiveList error:', e);
-  }
 }
 
 export default async function handler(req, res) {
