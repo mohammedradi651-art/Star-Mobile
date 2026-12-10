@@ -224,13 +224,53 @@ class FirebaseService {
 
   async appendTransactionToHistory(uid, newRecord) {
     try {
-      const historyUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
-      const res = await this._authFetch(historyUrl);
-      let list = [];
+      const baseHistUrl = `${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`;
+      const res = await this._authFetch(baseHistUrl);
+      let baseList = [];
+      let activePart = 0;
       if (res.ok) {
         const json = await res.json();
         const rawValues = json.fields?.list?.arrayValue?.values || [];
-        list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+        baseList = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+        activePart = Math.max(0, Number(json.fields?.activePart?.integerValue ?? json.fields?.activePart?.doubleValue ?? 0));
+      }
+
+      let targetDocName = 'history';
+      let list = baseList;
+      let nextActivePart = activePart;
+
+      if (activePart === 0) {
+        if (baseList.length >= 2500) {
+          nextActivePart = 1;
+          targetDocName = 'history1';
+          const pRes = await this._authFetch(`${this.baseUrl}/users/${uid}/transactions/history1?key=${this.apiKey}`);
+          if (pRes.ok) {
+            const pJson = await pRes.json();
+            list = (pJson.fields?.list?.arrayValue?.values || []).map(v => this._fromFirestoreValue(v)).filter(Boolean);
+          } else {
+            list = [];
+          }
+        }
+      } else {
+        targetDocName = `history${activePart}`;
+        const pRes = await this._authFetch(`${this.baseUrl}/users/${uid}/transactions/${targetDocName}?key=${this.apiKey}`);
+        if (pRes.ok) {
+          const pJson = await pRes.json();
+          list = (pJson.fields?.list?.arrayValue?.values || []).map(v => this._fromFirestoreValue(v)).filter(Boolean);
+        } else {
+          list = [];
+        }
+        if (list.length >= 2500) {
+          nextActivePart = activePart + 1;
+          targetDocName = `history${nextActivePart}`;
+          const p2Res = await this._authFetch(`${this.baseUrl}/users/${uid}/transactions/${targetDocName}?key=${this.apiKey}`);
+          if (p2Res.ok) {
+            const p2Json = await p2Res.json();
+            list = (p2Json.fields?.list?.arrayValue?.values || []).map(v => this._fromFirestoreValue(v)).filter(Boolean);
+          } else {
+            list = [];
+          }
+        }
       }
 
       const existingIds = list.map(item => item?.id || item?.transactionId).filter(Boolean);
@@ -259,22 +299,33 @@ class FirebaseService {
       if (newRecord.receiptNumber && newRecord.receiptNumber !== docId) compactEntry.rcpt = newRecord.receiptNumber;
 
       list.unshift(compactEntry);
-      if (list.length > 2000) {
-        list = list.slice(0, 2000);
+      const targetUrl = `${this.baseUrl}/users/${uid}/transactions/${targetDocName}?key=${this.apiKey}`;
+      const fields = {
+        totalCount: { integerValue: String(list.length) },
+        lastUpdated: { timestampValue: new Date().toISOString() },
+        schema: { stringValue: 'compact_v1' },
+        list: this._toFirestoreValue(list)
+      };
+      if (targetDocName === 'history') {
+        fields.activePart = { integerValue: String(nextActivePart) };
       }
-      const payload = JSON.stringify({
-        fields: {
-          totalCount: { integerValue: String(list.length) },
-          lastUpdated: { timestampValue: new Date().toISOString() },
-          schema: { stringValue: 'compact_v1' },
-          list: this._toFirestoreValue(list)
-        }
-      });
-      await this._authFetch(historyUrl, {
+      await this._authFetch(targetUrl, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: payload
+        body: JSON.stringify({ fields })
       });
+      if (targetDocName !== 'history') {
+        await this._authFetch(`${this.baseUrl}/users/${uid}/transactions/history?updateMask.fieldPaths=activePart&updateMask.fieldPaths=lastUpdated&key=${this.apiKey}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              activePart: { integerValue: String(nextActivePart) },
+              lastUpdated: { timestampValue: new Date().toISOString() }
+            }
+          })
+        });
+      }
     } catch (e) {
       console.warn('Failed to append transaction to history document:', e);
     }
@@ -414,6 +465,18 @@ class FirebaseService {
             if (doc.name.endsWith('/transactions/history')) return;
             const f = doc.fields || {};
             const docId = doc.name.split('/').pop();
+            if (/^history\d+$/.test(docId) && Array.isArray(f.list?.arrayValue?.values)) {
+              f.list.arrayValue.values.forEach(itemVal => {
+                const item = this._fromFirestoreValue(itemVal);
+                if (!item) return;
+                const mapped = this._mapHistoryEntryToTx(item, uid, liveCustomer.name, accNum || liveCustomer.accountNumber);
+                if (!mapped.id || mapped.id === 'history' || seenIds.has(mapped.id)) return;
+                seenIds.add(mapped.id);
+                if (mapped.trxId) seenIds.add(mapped.trxId);
+                transactions.push(mapped);
+              });
+              return;
+            }
             const trxNumber = f.transactionId?.stringValue || f.transid?.stringValue || f.operationId?.stringValue || docId;
             if (docId === 'history' || seenIds.has(docId) || seenIds.has(trxNumber)) return;
             seenIds.add(docId);
