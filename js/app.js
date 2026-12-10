@@ -1,4 +1,4 @@
-﻿class AppController {
+class AppController {
   constructor() {
     this.engine = window.accountingEngine;
     this.auth = window.authManager;
@@ -475,18 +475,32 @@
 
       <!-- 2. البطاقات الثلاث الأصغر في الأسفل -->
       <div class="dashboard-sub-cards">
-        <!-- بطاقة 1: رصيد المزود -->
-        <div class="sub-finance-card provider-card" style="cursor:pointer;" onclick="app.refreshProviderBalance()" title="انقر للتحديث المباشر من مزود الخدمات Star Mobile">
+        <!-- بطاقة 1: رصيد المزود (الجنوب + الشمال + الإجمالي) -->
+        <div class="sub-finance-card provider-card" style="cursor:pointer;" onclick="app.toggleDashboardProviderDropdown(event)" title="انقر لعرض رصيد المزود الجنوب والشمال">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
             <div style="display:flex; align-items:center; gap:8px;">
               <span>رصيد المزود</span>
-              <span class="box-action-link" style="font-size:11px; color:var(--primary);"><i class="fa-solid fa-arrows-rotate"></i> فحص حي</span>
+              <button type="button" class="box-action-link" style="font-size:11px; color:var(--primary); background:none; border:none; padding:0; cursor:pointer;" onclick="event.stopPropagation(); app.refreshProviderBalance()"><i class="fa-solid fa-arrows-rotate"></i> فحص حي</button>
             </div>
             <div class="card-icon-wrap provider-icon"><i class="fa-solid fa-tower-broadcast"></i></div>
           </div>
           <div class="card-body">
             <div class="card-value provider-val" id="dashboardProviderBalance">
               ${summary.provider.toLocaleString()} <span class="currency">ريال</span>
+            </div>
+            <button type="button" class="bank-dropdown-toggle-btn" id="providerDropdownToggleBtn">
+              <span>تفاصيل المزودين</span>
+              <i class="fa-solid fa-chevron-down" id="providerDropdownChevron"></i>
+            </button>
+            <div class="dashboard-bank-dropdown" id="dashboardProviderDropdown" style="display:none;" onclick="event.stopPropagation();">
+              <div class="bank-mini-row">
+                <span>رصيد المزود الجنوب</span>
+                <strong>${Number(state.accounts.providerSouthBalance ?? summary.provider ?? 0).toLocaleString()} ريال</strong>
+              </div>
+              <div class="bank-mini-row">
+                <span>رصيد المزود الشمال</span>
+                <strong>${Number(state.accounts.providerNorthBalance ?? 0).toLocaleString()} ريال</strong>
+              </div>
             </div>
           </div>
         </div>
@@ -2370,6 +2384,18 @@
     alert('تم حفظ إعدادات المزود بنجاح!');
   }
 
+  toggleDashboardProviderDropdown(e) {
+    if (e) e.stopPropagation();
+    const dropdown = document.getElementById('dashboardProviderDropdown');
+    const chevron = document.getElementById('providerDropdownChevron');
+    if (!dropdown) return;
+    const isHidden = dropdown.style.display === 'none' || dropdown.style.display === '';
+    dropdown.style.display = isHidden ? 'flex' : 'none';
+    if (chevron) {
+      chevron.className = isHidden ? 'fa-solid fa-chevron-up' : 'fa-solid fa-chevron-down';
+    }
+  }
+
   toggleDashboardBankDropdown(e) {
     if (e) e.stopPropagation();
     const dropdown = document.getElementById('dashboardBankDropdown');
@@ -2547,7 +2573,7 @@
   }
 
   async refreshProviderBalance() {
-    const btns = document.querySelectorAll('[onclick="app.refreshProviderBalance()"]');
+    const btns = document.querySelectorAll('[onclick*="app.refreshProviderBalance()"]');
     btns.forEach(b => {
       b.disabled = true;
       b.innerHTML = '<i class="fa-solid fa-arrows-rotate fa-spin"></i> جاري الاستعلام...';
@@ -2555,9 +2581,14 @@
     try {
       const res = await this.provider.queryBalance();
       if (res.success) {
-        const userInfo = res.user ? `\nحساب الوكيل: ${res.user}` : '';
         const curr = res.currency === 'YER' ? 'ريال يمني' : (res.currency || 'ريال');
-        alert(`تم جلب رصيد المزود بنجاح!\nالرصيد المتاح: ${Number(res.balance).toLocaleString()} ${curr}${userInfo}\nزمن الاستجابة: ${res.ping || 0} ms`);
+        const southLine = res.southBalance !== null && res.southBalance !== undefined
+          ? `\nرصيد المزود الجنوب: ${Number(res.southBalance).toLocaleString()} ${curr}`
+          : '';
+        const northLine = res.northBalance !== null && res.northBalance !== undefined
+          ? `\nرصيد المزود الشمال: ${Number(res.northBalance).toLocaleString()} ${curr}`
+          : '';
+        alert(`تم جلب رصيد المزودين بنجاح!\nالإجمالي: ${Number(res.balance).toLocaleString()} ${curr}${southLine}${northLine}\nزمن الاستجابة: ${res.ping || 0} ms`);
         this.navigate(this.currentView);
       } else {
         alert(`تعذر الاستعلام من المزود:\n${res.error || 'خطأ غير معروف'}`);
@@ -2567,7 +2598,7 @@
     } finally {
       btns.forEach(b => {
         b.disabled = false;
-        b.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> تحديث الرصيد';
+        b.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> فحص حي';
       });
     }
   }

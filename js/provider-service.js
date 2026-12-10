@@ -130,11 +130,19 @@ class ProviderService {
     const res = await this.request('balance', { method: 'GET' });
     if (res.success && res.data && typeof res.data.balance !== 'undefined') {
       const newBalance = Number(res.data.balance);
+      const southBalance = res.data.southBalance !== undefined && res.data.southBalance !== null
+        ? Number(res.data.southBalance)
+        : null;
+      const northBalance = res.data.northBalance !== undefined && res.data.northBalance !== null
+        ? Number(res.data.northBalance)
+        : null;
       const currency = res.data.currency || 'YER';
       const user = res.data.user || '';
 
       const state = this.engine.getState();
       state.accounts.providerBalance = newBalance;
+      if (southBalance !== null) state.accounts.providerSouthBalance = southBalance;
+      if (northBalance !== null) state.accounts.providerNorthBalance = northBalance;
       if (!state.accounts.providerConfig) {
         state.accounts.providerConfig = this.getConfig();
       }
@@ -150,6 +158,8 @@ class ProviderService {
       return {
         success: true,
         balance: newBalance,
+        southBalance,
+        northBalance,
         currency,
         user,
         ping: res.ping

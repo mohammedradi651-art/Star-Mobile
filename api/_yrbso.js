@@ -230,11 +230,16 @@ export async function handleYrbsoTelecom(body = {}) {
   const backurl = WEBHOOK_BACKURL;
 
   if (action === 'balance') {
-    const { httpStatus, data } = await yrbsoRequest('/info', {
-      action: 'balance',
-      mobile: mobile || getYrbsoConfig().username,
-      transid,
-    });
+    const cfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
+    const { httpStatus, data } = await yrbsoRequest(
+      '/info',
+      {
+        action: 'balance',
+        mobile: mobile || cfg.username,
+        transid,
+      },
+      cfg
+    );
     return { httpStatus, data: normalizeYrbsoResponse(data, 'balance', transid) };
   }
 

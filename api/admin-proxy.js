@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { handleYrbsoTelecom } from './_yrbso.js';
-import { getYrbsoConfig } from './_env.js';
+import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
 function getSessionSecret() {
   const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
@@ -159,19 +159,31 @@ export default async function handler(req, res) {
         .replace(/^api\/external\/v1\//, '');
 
       if (cleanEndpoint === 'balance' || cleanEndpoint.startsWith('balance?')) {
-        const yRes = await handleYrbsoTelecom({ action: 'balance' });
-        const d = yRes?.data || {};
-        const ok = String(d.resultCode ?? '') === '0';
+        const [southRes, northRes] = await Promise.all([
+          handleYrbsoTelecom({ action: 'balance', service: 'yemen' }).catch(() => null),
+          handleYrbsoTelecom({ action: 'balance', service: 'yemen_north' }).catch(() => null),
+        ]);
+        const sd = southRes?.data || {};
+        const nd = northRes?.data || {};
+        const southOk = String(sd.resultCode ?? '') === '0';
+        const northOk = String(nd.resultCode ?? '') === '0';
+        const southBalance = southOk ? Number(sd.balance ?? 0) : null;
+        const northBalance = northOk ? Number(nd.balance ?? 0) : null;
+        const ok = southOk || northOk;
+        const totalBalance = (southBalance || 0) + (northBalance || 0);
         return res.status(ok ? 200 : 502).json({
           success: ok,
           data: ok
             ? {
-                balance: Number(d.balance ?? 0),
+                balance: totalBalance,
+                southBalance,
+                northBalance,
                 currency: 'YER',
                 user: getYrbsoConfig().username,
+                northUser: getYrbsoNorthConfig().username,
               }
             : null,
-          message: d.resultDesc || (ok ? 'success' : 'تعذر جلب رصيد المزود'),
+          message: sd.resultDesc || nd.resultDesc || (ok ? 'success' : 'تعذر جلب رصيد المزود'),
         });
       }
 
