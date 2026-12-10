@@ -443,10 +443,30 @@ async function handleDeduct(uid, body, allowZero = false) {
         response,
       };
     }
-    list.push(historyEntry);
-    const { kept: trimmedHistory, overflow: historyOverflow } = splitHistoryOverflow(list);
-    const currentPartNum = Math.max(2, Number(historyData?.nextPart || 2));
-    const nextPartVal = historyOverflow.length > 0 ? currentPartNum + 1 : currentPartNum;
+    const activePart = Math.max(0, Number(historyData?.activePart || 0));
+    let targetHistoryPath = historyPath;
+    let targetList = list;
+    let nextActivePart = activePart;
+
+    if (activePart === 0) {
+      if (list.length >= 2500) {
+        nextActivePart = 1;
+        targetHistoryPath = `users/${uid}/transactions/history1`;
+        const partData = await getDocInTx(accessToken, targetHistoryPath, tx);
+        targetList = Array.isArray(partData?.list) ? [...partData.list] : [];
+      }
+    } else {
+      targetHistoryPath = `users/${uid}/transactions/history${activePart}`;
+      const partData = await getDocInTx(accessToken, targetHistoryPath, tx);
+      targetList = Array.isArray(partData?.list) ? [...partData.list] : [];
+      if (targetList.length >= 2500) {
+        nextActivePart = activePart + 1;
+        targetHistoryPath = `users/${uid}/transactions/history${nextActivePart}`;
+        const nextPartData = await getDocInTx(accessToken, targetHistoryPath, tx);
+        targetList = Array.isArray(nextPartData?.list) ? [...nextPartData.list] : [];
+      }
+    }
+    targetList.push(historyEntry);
 
     const response = {
       ok: true,
@@ -467,19 +487,36 @@ async function handleDeduct(uid, body, allowZero = false) {
         currentDocument: { exists: true },
       });
     }
+    const nowDate = new Date();
     writes.push(
       {
         update: {
-          name: docName(historyPath),
+          name: docName(targetHistoryPath),
           fields: {
-            lastUpdated: toFirestoreValue(new Date()),
+            lastUpdated: toFirestoreValue(nowDate),
             schema: toFirestoreValue('compact_v1'),
-            nextPart: toFirestoreValue(nextPartVal),
-            list: toFirestoreValue(trimmedHistory),
+            ...(targetHistoryPath === historyPath ? { activePart: toFirestoreValue(nextActivePart) } : {}),
+            list: toFirestoreValue(targetList),
           },
         },
-        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'nextPart', 'list'] },
+        updateMask: {
+          fieldPaths: targetHistoryPath === historyPath
+            ? ['lastUpdated', 'schema', 'activePart', 'list']
+            : ['lastUpdated', 'schema', 'list'],
+        },
       },
+      ...(targetHistoryPath !== historyPath
+        ? [{
+            update: {
+              name: docName(historyPath),
+              fields: {
+                lastUpdated: toFirestoreValue(nowDate),
+                activePart: toFirestoreValue(nextActivePart),
+              },
+            },
+            updateMask: { fieldPaths: ['lastUpdated', 'activePart'] },
+          }]
+        : []),
       buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
         action: operationAction,
         operationId,
@@ -494,7 +531,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       writes,
       response: {
         ...response,
-        ...(historyOverflow.length > 0 ? { _rollover: [{ uid, partNum: currentPartNum, items: historyOverflow }] } : {}),
         ...(amt > 0 && userData.parentAgentId
           ? {
               _syncTargets: [
@@ -509,10 +545,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       },
     };
   });
-  if (Array.isArray(txResult?._rollover)) {
-    await flushHistoryRollover(txResult._rollover);
-    delete txResult._rollover;
-  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
@@ -928,12 +960,54 @@ async function handleTransfer(uid, body) {
       },
     });
 
-    const { kept: keptSenderList, overflow: senderOverflow } = splitHistoryOverflow([...senderList, senderEntry]);
-    const { kept: keptRecipientList, overflow: recipientOverflow } = splitHistoryOverflow([...recipientList, recipientEntry]);
-    const senderPartNum = Math.max(2, Number(senderHistory?.nextPart || 2));
-    const recipientPartNum = Math.max(2, Number(recipientHistory?.nextPart || 2));
-    const senderNextPart = senderOverflow.length > 0 ? senderPartNum + 1 : senderPartNum;
-    const recipientNextPart = recipientOverflow.length > 0 ? recipientPartNum + 1 : recipientPartNum;
+    const senderActivePart = Math.max(0, Number(senderHistory?.activePart || 0));
+    const recipientActivePart = Math.max(0, Number(recipientHistory?.activePart || 0));
+
+    let targetSenderPath = senderHistoryPath;
+    let targetSenderList = [...senderList];
+    let nextSenderPart = senderActivePart;
+    if (senderActivePart === 0) {
+      if (targetSenderList.length >= 2500) {
+        nextSenderPart = 1;
+        targetSenderPath = `users/${uid}/transactions/history1`;
+        const pData = await getDocInTx(accessToken, targetSenderPath, tx);
+        targetSenderList = Array.isArray(pData?.list) ? [...pData.list] : [];
+      }
+    } else {
+      targetSenderPath = `users/${uid}/transactions/history${senderActivePart}`;
+      const pData = await getDocInTx(accessToken, targetSenderPath, tx);
+      targetSenderList = Array.isArray(pData?.list) ? [...pData.list] : [];
+      if (targetSenderList.length >= 2500) {
+        nextSenderPart = senderActivePart + 1;
+        targetSenderPath = `users/${uid}/transactions/history${nextSenderPart}`;
+        const p2Data = await getDocInTx(accessToken, targetSenderPath, tx);
+        targetSenderList = Array.isArray(p2Data?.list) ? [...p2Data.list] : [];
+      }
+    }
+    targetSenderList.push(senderEntry);
+
+    let targetRecipientPath = recipientHistoryPath;
+    let targetRecipientList = [...recipientList];
+    let nextRecipientPart = recipientActivePart;
+    if (recipientActivePart === 0) {
+      if (targetRecipientList.length >= 2500) {
+        nextRecipientPart = 1;
+        targetRecipientPath = `users/${recipientUid}/transactions/history1`;
+        const pData = await getDocInTx(accessToken, targetRecipientPath, tx);
+        targetRecipientList = Array.isArray(pData?.list) ? [...pData.list] : [];
+      }
+    } else {
+      targetRecipientPath = `users/${recipientUid}/transactions/history${recipientActivePart}`;
+      const pData = await getDocInTx(accessToken, targetRecipientPath, tx);
+      targetRecipientList = Array.isArray(pData?.list) ? [...pData.list] : [];
+      if (targetRecipientList.length >= 2500) {
+        nextRecipientPart = recipientActivePart + 1;
+        targetRecipientPath = `users/${recipientUid}/transactions/history${nextRecipientPart}`;
+        const p2Data = await getDocInTx(accessToken, targetRecipientPath, tx);
+        targetRecipientList = Array.isArray(p2Data?.list) ? [...p2Data.list] : [];
+      }
+    }
+    targetRecipientList.push(recipientEntry);
 
     const response = {
       ok: true,
@@ -955,16 +1029,32 @@ async function handleTransfer(uid, body) {
       },
       {
         update: {
-          name: docName(senderHistoryPath),
+          name: docName(targetSenderPath),
           fields: {
             lastUpdated: toFirestoreValue(nowDate),
             schema: toFirestoreValue('compact_v1'),
-            nextPart: toFirestoreValue(senderNextPart),
-            list: toFirestoreValue(keptSenderList),
+            ...(targetSenderPath === senderHistoryPath ? { activePart: toFirestoreValue(nextSenderPart) } : {}),
+            list: toFirestoreValue(targetSenderList),
           },
         },
-        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'nextPart', 'list'] },
+        updateMask: {
+          fieldPaths: targetSenderPath === senderHistoryPath
+            ? ['lastUpdated', 'schema', 'activePart', 'list']
+            : ['lastUpdated', 'schema', 'list'],
+        },
       },
+      ...(targetSenderPath !== senderHistoryPath
+        ? [{
+            update: {
+              name: docName(senderHistoryPath),
+              fields: {
+                lastUpdated: toFirestoreValue(nowDate),
+                activePart: toFirestoreValue(nextSenderPart),
+              },
+            },
+            updateMask: { fieldPaths: ['lastUpdated', 'activePart'] },
+          }]
+        : []),
       {
         update: {
           name: docName(recipientPath),
@@ -975,16 +1065,32 @@ async function handleTransfer(uid, body) {
       },
       {
         update: {
-          name: docName(recipientHistoryPath),
+          name: docName(targetRecipientPath),
           fields: {
             lastUpdated: toFirestoreValue(nowDate),
             schema: toFirestoreValue('compact_v1'),
-            nextPart: toFirestoreValue(recipientNextPart),
-            list: toFirestoreValue(keptRecipientList),
+            ...(targetRecipientPath === recipientHistoryPath ? { activePart: toFirestoreValue(nextRecipientPart) } : {}),
+            list: toFirestoreValue(targetRecipientList),
           },
         },
-        updateMask: { fieldPaths: ['lastUpdated', 'schema', 'nextPart', 'list'] },
+        updateMask: {
+          fieldPaths: targetRecipientPath === recipientHistoryPath
+            ? ['lastUpdated', 'schema', 'activePart', 'list']
+            : ['lastUpdated', 'schema', 'list'],
+        },
       },
+      ...(targetRecipientPath !== recipientHistoryPath
+        ? [{
+            update: {
+              name: docName(recipientHistoryPath),
+              fields: {
+                lastUpdated: toFirestoreValue(nowDate),
+                activePart: toFirestoreValue(nextRecipientPart),
+              },
+            },
+            updateMask: { fieldPaths: ['lastUpdated', 'activePart'] },
+          }]
+        : []),
       buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
         action: 'transfer',
         operationId: opId,
@@ -1011,59 +1117,18 @@ async function handleTransfer(uid, body) {
       });
     }
 
-    const rolloverQueue = [];
-    if (senderOverflow.length > 0) rolloverQueue.push({ uid, partNum: senderPartNum, items: senderOverflow });
-    if (recipientOverflow.length > 0) rolloverQueue.push({ uid: recipientUid, partNum: recipientPartNum, items: recipientOverflow });
-
     return {
       writes,
       response: {
         ...response,
-        ...(rolloverQueue.length > 0 ? { _rollover: rolloverQueue } : {}),
         ...(syncTargets.length > 0 ? { _syncTargets: syncTargets } : {}),
       },
     };
   });
-  if (Array.isArray(txResult?._rollover)) {
-    await flushHistoryRollover(txResult._rollover);
-    delete txResult._rollover;
-  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
   return txResult;
-}
-
-function splitHistoryOverflow(list, maxLen = 2500, keepLen = 100) {
-  if (!Array.isArray(list) || list.length <= maxLen) return { kept: list || [], overflow: [] };
-  const sorted = [...list].sort((a, b) => (Date.parse(a?.d || 0) || 0) - (Date.parse(b?.d || 0) || 0));
-  return {
-    overflow: sorted.slice(0, sorted.length - keepLen),
-    kept: sorted.slice(-keepLen),
-  };
-}
-
-async function flushHistoryRollover(entries) {
-  try {
-    const token = await getDatastoreAccessToken();
-    for (const { uid, partNum, items } of entries) {
-      if (!uid || !Array.isArray(items) || !items.length) continue;
-      const path = `users/${uid}/transactions/history${partNum}`;
-      await fetch(`${FIREBASE_CONFIG.baseUrl}/${path}?updateMask.fieldPaths=list&updateMask.fieldPaths=schema&updateMask.fieldPaths=lastUpdated`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            list: toFirestoreValue(items),
-            schema: toFirestoreValue('compact_v1'),
-            lastUpdated: toFirestoreValue(new Date()),
-          },
-        }),
-      });
-    }
-  } catch (e) {
-    console.error('[wallet] flushHistoryRollover error:', e);
-  }
 }
 
 export default async function handler(req, res) {

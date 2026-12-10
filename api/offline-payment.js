@@ -224,34 +224,58 @@ async function fsCreateDoc(path, obj, token) {
 
 async function appendUserHistory(uid, entry, token) {
   try {
-    const histDoc = await fsGetDoc(`users/${uid}/transactions/history`, token);
-    const list = Array.isArray(histDoc?.list) ? [...histDoc.list] : [];
-    list.unshift(entry);
-    let kept = list;
-    let nextPart = Math.max(2, Number(histDoc?.nextPart || 2));
-    if (list.length > 2500) {
-      const sorted = [...list].sort((a, b) => (Date.parse(b?.d || 0) || 0) - (Date.parse(a?.d || 0) || 0));
-      kept = sorted.slice(0, 100);
-      const overflow = sorted.slice(100);
-      await fsSetDoc(
-        `users/${uid}/transactions/history${nextPart}`,
-        { list: overflow, schema: 'compact_v1', lastUpdated: new Date().toISOString() },
-        token,
-        ['list', 'schema', 'lastUpdated']
-      );
-      nextPart += 1;
+    const baseHistPath = `users/${uid}/transactions/history`;
+    const histDoc = await fsGetDoc(baseHistPath, token);
+    const baseList = Array.isArray(histDoc?.list) ? [...histDoc.list] : [];
+    const activePart = Math.max(0, Number(histDoc?.activePart || 0));
+
+    let targetPath = baseHistPath;
+    let targetList = baseList;
+    let nextActivePart = activePart;
+
+    if (activePart === 0) {
+      if (baseList.length >= 2500) {
+        nextActivePart = 1;
+        targetPath = `users/${uid}/transactions/history1`;
+        const partDoc = await fsGetDoc(targetPath, token);
+        targetList = Array.isArray(partDoc?.list) ? [...partDoc.list] : [];
+      }
+    } else {
+      targetPath = `users/${uid}/transactions/history${activePart}`;
+      const partDoc = await fsGetDoc(targetPath, token);
+      targetList = Array.isArray(partDoc?.list) ? [...partDoc.list] : [];
+      if (targetList.length >= 2500) {
+        nextActivePart = activePart + 1;
+        targetPath = `users/${uid}/transactions/history${nextActivePart}`;
+        const nextDoc = await fsGetDoc(targetPath, token);
+        targetList = Array.isArray(nextDoc?.list) ? [...nextDoc.list] : [];
+      }
     }
+
+    targetList.unshift(entry);
+    const nowIso = new Date().toISOString();
     await fsSetDoc(
-      `users/${uid}/transactions/history`,
+      targetPath,
       {
-        list: kept,
+        list: targetList,
         schema: 'compact_v1',
-        nextPart,
-        lastUpdated: new Date().toISOString(),
+        ...(targetPath === baseHistPath ? { activePart: nextActivePart } : {}),
+        lastUpdated: nowIso,
       },
       token,
-      ['list', 'schema', 'nextPart', 'lastUpdated']
+      targetPath === baseHistPath
+        ? ['list', 'schema', 'activePart', 'lastUpdated']
+        : ['list', 'schema', 'lastUpdated']
     );
+
+    if (targetPath !== baseHistPath) {
+      await fsSetDoc(
+        baseHistPath,
+        { activePart: nextActivePart, lastUpdated: nowIso },
+        token,
+        ['activePart', 'lastUpdated']
+      );
+    }
   } catch (e) {
     console.error('[offline-payment] appendUserHistory error:', e);
   }
