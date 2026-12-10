@@ -1062,7 +1062,7 @@ class AppController {
       overlay.id = 'linkAgentCustomerModal';
       overlay.className = 'modal-overlay active';
       overlay.innerHTML = `
-        <div class="modal-card" style="max-width:540px;">
+        <div class="modal-dialog" style="max-width:560px; width:95%;">
           <div class="modal-header">
             <h3 id="linkAgentCustomerTitle"><i class="fa-solid fa-user-plus"></i> إضافة عميل تابع للوكيل</h3>
             <button class="modal-close" onclick="app.closeModal('linkAgentCustomerModal')">&times;</button>
@@ -1096,12 +1096,12 @@ class AppController {
         <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:14px;">
           <h4 style="margin:0 0 10px 0; font-size:14px; font-weight:800; color:#065f46;">2) أو إنشاء عميل جديد تابع للوكيل</h4>
           <div style="display:flex; flex-direction:column; gap:10px;">
-            <input type="text" id="newAgentCustName" class="form-control" placeholder="الاسم الرباعي للعميل" />
-            <input type="text" id="newAgentCustPhone" class="form-control" placeholder="رقم الجوال (9 أرقام يبدأ بـ 7)" />
-            <input type="password" id="newAgentCustPass" class="form-control" placeholder="كلمة المرور (6 أحرف/أرقام على الأقل)" />
+            <input type="text" id="newAgentCustName" name="agent_cust_fullname" autocomplete="off" class="form-control" placeholder="الاسم الرباعي للعميل" />
+            <input type="text" id="newAgentCustPhone" name="agent_cust_phone" autocomplete="off" class="form-control" placeholder="رقم الجوال (9 أرقام يبدأ بـ 7)" />
+            <input type="password" id="newAgentCustPass" name="agent_cust_pass" autocomplete="new-password" class="form-control" placeholder="كلمة المرور (6 أحرف/أرقام على الأقل)" />
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-              <input type="text" id="newAgentCustGov" class="form-control" placeholder="المحافظة (اختياري)" />
-              <input type="text" id="newAgentCustDist" class="form-control" placeholder="المديرية (اختياري)" />
+              <input type="text" id="newAgentCustGov" name="agent_cust_gov" autocomplete="off" class="form-control" placeholder="المحافظة (اختياري)" />
+              <input type="text" id="newAgentCustDist" name="agent_cust_dist" autocomplete="off" class="form-control" placeholder="المديرية (اختياري)" />
             </div>
             <button type="button" class="btn-primary" style="width:100%; background:#059669;" onclick="app.submitCreateCustomerUnderAgent('${agentUid}')">
               <i class="fa-solid fa-user-check"></i> إنشاء وربط العميل بالوكيل
