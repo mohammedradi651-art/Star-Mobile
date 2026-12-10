@@ -1024,8 +1024,8 @@ class AppController {
     } else {
       this._expandedAgentIds.add(agentUid);
     }
-    const pageContent = document.getElementById('pageContent');
-    if (pageContent && this.currentRoute === 'customers') {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
       pageContent.innerHTML = this.renderCustomersView();
     }
   }
@@ -1036,8 +1036,8 @@ class AppController {
       const cust = (this.engine.getState().customers || []).find(c => c.id === customerUid);
       if (cust) cust.parentAgentId = '';
       if (window.showToast) window.showToast('تم فك ارتباط العميل بالوكيل', 'success');
-      const pageContent = document.getElementById('pageContent');
-      if (pageContent && this.currentRoute === 'customers') {
+      const pageContent = document.getElementById('pageContentContainer');
+      if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
         pageContent.innerHTML = this.renderCustomersView();
       }
     } catch (e) {
@@ -1129,8 +1129,8 @@ class AppController {
       this._expandedAgentIds.add(agentUid);
       this.closeModal('linkAgentCustomerModal');
       if (window.showToast) window.showToast('تم ربط العميل بالوكيل بنجاح وستحتسب له عمولته تلقائياً', 'success');
-      const pageContent = document.getElementById('pageContent');
-      if (pageContent && this.currentRoute === 'customers') {
+      const pageContent = document.getElementById('pageContentContainer');
+      if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
         pageContent.innerHTML = this.renderCustomersView();
       }
     } catch (e) {
@@ -1161,8 +1161,8 @@ class AppController {
       this._expandedAgentIds.add(agentUid);
       this.closeModal('linkAgentCustomerModal');
       if (window.showToast) window.showToast('تم إنشاء العميل وربطه بالوكيل بنجاح', 'success');
-      const pageContent = document.getElementById('pageContent');
-      if (pageContent && this.currentRoute === 'customers') {
+      const pageContent = document.getElementById('pageContentContainer');
+      if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
         pageContent.innerHTML = this.renderCustomersView();
       }
     } catch (e) {
