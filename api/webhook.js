@@ -1074,7 +1074,8 @@ export default async function handler(req, res) {
     }
 
     if (action === 'broadcast_to_users') {
-      if (!isAdminAuthorized(req)) {
+      const adminOk = isAdminAuthorized(req) || Boolean(await verifyAdminFirebaseIdToken(req));
+      if (!adminOk) {
         return res.status(401).json({ success: false, message: 'Unauthorized broadcast' });
       }
       const bTitle = String(payload.title || query.title || 'إشعار عام').trim();

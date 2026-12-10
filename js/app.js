@@ -1671,8 +1671,6 @@ class AppController {
     }
     const amtInput = document.getElementById('rechargeAmount');
     if (amtInput) amtInput.value = '';
-    const receiptInput = document.getElementById('rechargeReceiptNumber');
-    if (receiptInput) receiptInput.value = '';
     const cashRadio = document.querySelector('input[name="rechargePayMethod"][value="cash"]');
     if (cashRadio) cashRadio.checked = true;
     if (typeof toggleRechargeBankSelect === 'function') toggleRechargeBankSelect('cash');

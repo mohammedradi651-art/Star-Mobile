@@ -384,11 +384,6 @@
             <label>المبلغ المراد شحنه (ريال)</label>
             <input type="number" id="rechargeAmount" class="form-control" placeholder="مثال: 100000" min="1" required />
           </div>
-
-          <div class="login-field" style="margin-bottom:0;">
-            <label>رقم السند / الإيصال</label>
-            <input type="text" id="rechargeReceiptNumber" class="form-control" placeholder="أدخل رقم السند / الإيصال" required />
-          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('rechargeModal')">إلغاء</button>
@@ -888,13 +883,8 @@
       const paymentMethod = document.querySelector('input[name="rechargePayMethod"]:checked')?.value || 'cash';
       const bankId = paymentMethod === 'bank' ? document.getElementById('rechargeBankSelect').value : null;
       const amount = Number(document.getElementById('rechargeAmount').value);
-      const receiptNumber = (document.getElementById('rechargeReceiptNumber')?.value || '').trim();
+      const receiptNumber = '';
       const notes = (document.getElementById('rechargeNotes')?.value || '').trim();
-
-      if (!receiptNumber) {
-        alert('يرجى إدخال رقم السند / الإيصال.');
-        return;
-      }
 
       const btn = document.getElementById('rechargeSubmitBtn');
       btn.disabled = true;
