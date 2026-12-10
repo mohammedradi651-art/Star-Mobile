@@ -2930,6 +2930,7 @@ class AppController {
 
       { key: 'alwadi', label: 'منظومة الوادي', sub: 'سداد اشتراكات وباقات منظومة الوادي', image: 'assets/images/wadi.jpg', category: 'utilities', unit: '%' },
       { key: 'wifi', label: 'شبكات الواي فاي', sub: 'كروت واشتراكات شبكات الإنترنت المحلية', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
+      { key: 'baity_networks', label: 'شبكات بيتي', sub: 'كروت واشتراكات شبكات بيتي (BaityNet)', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
       { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
       { key: 'water', label: 'فواتير المياه', sub: 'سداد فواتير المؤسسة العامة للمياه', image: 'assets/images/maa.jpg', category: 'utilities', unit: 'ريال' },
       { key: 'games', label: 'الألعاب', sub: 'نسبة موحدة تطبق على جميع الألعاب', image: 'assets/images/logo.jpg', category: 'games', unit: '%' },
