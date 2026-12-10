@@ -476,11 +476,19 @@ async function findUserByTransaction(transid, mobile) {
     const batch = userIds.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(
       batch.map(async (uid) => {
-        const hist = await getFirestoreDoc(`users/${uid}/transactions/history`, accessToken);
-        if (hist && Array.isArray(hist.list)) {
-          const idx = findTransactionIndex(hist.list, transid, mobile);
-          if (idx !== -1) {
-            return { uid, opData: hist.list[idx] };
+        const basePath = `users/${uid}/transactions/history`;
+        const baseHist = await getFirestoreDoc(basePath, accessToken);
+        if (!baseHist) return null;
+        const activePart = Math.max(0, Number(baseHist.activePart || 0));
+        for (let part = activePart; part >= 0; part--) {
+          const hist = part === 0
+            ? baseHist
+            : await getFirestoreDoc(`${basePath}${part}`, accessToken);
+          if (hist && Array.isArray(hist.list)) {
+            const idx = findTransactionIndex(hist.list, transid, mobile);
+            if (idx !== -1) {
+              return { uid, opData: hist.list[idx] };
+            }
           }
         }
         return null;
@@ -508,7 +516,22 @@ function parseTxCreatedAtMs(item) {
 async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage) {
   try {
     const accessToken = await getFcmAccessToken();
-    const docPath = `users/${uid}/transactions/history`;
+    const baseDocPath = `users/${uid}/transactions/history`;
+    let docPath = baseDocPath;
+    const baseHist = await getFirestoreDoc(baseDocPath, accessToken);
+    if (baseHist) {
+      const activePart = Math.max(0, Number(baseHist.activePart || 0));
+      for (let part = activePart; part >= 0; part--) {
+        const candidatePath = part === 0 ? baseDocPath : `${baseDocPath}${part}`;
+        const candidateDoc = part === 0 ? baseHist : await getFirestoreDoc(candidatePath, accessToken);
+        if (candidateDoc && Array.isArray(candidateDoc.list)) {
+          if (findTransactionIndex(candidateDoc.list, transid, mobile) !== -1) {
+            docPath = candidatePath;
+            break;
+          }
+        }
+      }
+    }
     const fullDocName = `projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${docPath}`;
 
     for (let attempt = 0; attempt < 4; attempt++) {

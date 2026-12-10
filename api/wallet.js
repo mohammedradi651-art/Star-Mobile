@@ -551,6 +551,27 @@ async function handleDeduct(uid, body, allowZero = false) {
   return txResult;
 }
 
+async function findTransactionShardInTx(accessToken, uid, tx, matcher) {
+  const basePath = `users/${uid}/transactions/history`;
+  const baseData = await getDocInTx(accessToken, basePath, tx);
+  if (!baseData) return null;
+
+  const activePart = Math.max(0, Number(baseData.activePart || 0));
+  for (let part = activePart; part >= 0; part--) {
+    const path = part === 0 ? basePath : `${basePath}${part}`;
+    const docData = part === 0 ? baseData : await getDocInTx(accessToken, path, tx);
+    const list = Array.isArray(docData?.list) ? [...docData.list] : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      if (matcher(item)) {
+        return { historyPath: path, list, foundIdx: i };
+      }
+    }
+  }
+  return null;
+}
+
 export async function handleRefund(uid, body) {
   const transId = String(body.transId || '').trim();
   const opId = String(body.operationId || transId).trim();
@@ -567,41 +588,29 @@ export async function handleRefund(uid, body) {
 
   const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
     const userPath = `users/${uid}`;
-    const historyPath = `users/${uid}/transactions/history`;
 
     const userData = await getDocInTx(accessToken, userPath, tx);
     if (!userData) {
       throw new HttpError(404, 'بيانات الحساب غير موجودة.');
     }
 
-    const historyData = await getDocInTx(accessToken, historyPath, tx);
-    if (!historyData || !Array.isArray(historyData.list)) {
-      throw new HttpError(404, 'سجل العمليات غير موجود.');
-    }
-
-    const list = [...historyData.list];
-    let foundIdx = -1;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const item = list[i];
-      if (!item || typeof item !== 'object') continue;
+    const found = await findTransactionShardInTx(accessToken, uid, tx, (item) => {
       const id = String(item.id || '');
       const rcpt = String(item.rcpt || '');
       const tid = String(item.transid || '');
-      if (
+      return (
         id === opId ||
         id === transId ||
         rcpt === opId ||
         rcpt === transId ||
         (tid && tid === transId)
-      ) {
-        foundIdx = i;
-        break;
-      }
-    }
+      );
+    });
 
-    if (foundIdx === -1) {
+    if (!found) {
       throw new HttpError(404, 'لم يتم العثور على العملية المطلوبة للاسترجاع.');
     }
+    const { historyPath, list, foundIdx } = found;
 
     const item = { ...list[foundIdx] };
     const currentBalance = Number(userData.balance || 0);
@@ -717,20 +726,14 @@ export async function markTransactionCompleted(uid, { transId, notes = 'تم ت�
   const tid = String(transId || '').trim();
   if (!uid || !tid) return { ok: false };
   return runFirestoreTransaction(async (accessToken, tx) => {
-    const historyPath = `users/${uid}/transactions/history`;
-    const historyData = await getDocInTx(accessToken, historyPath, tx);
-    if (!historyData || !Array.isArray(historyData.list)) return { writes: [], response: { ok: false } };
-    const list = [...historyData.list];
-    let foundIdx = -1;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const it = list[i];
-      if (!it || typeof it !== 'object') continue;
-      if (String(it.transid || '') === tid || String(it.id || '') === tid) {
-        foundIdx = i;
-        break;
-      }
-    }
-    if (foundIdx === -1) return { writes: [], response: { ok: false } };
+    const found = await findTransactionShardInTx(
+      accessToken,
+      uid,
+      tx,
+      (it) => String(it.transid || '') === tid || String(it.id || '') === tid
+    );
+    if (!found) return { writes: [], response: { ok: false } };
+    const { historyPath, list, foundIdx } = found;
     const item = { ...list[foundIdx] };
     if (String(item.s || '') !== 'pending') {
       return { writes: [], response: { ok: true, alreadyUpdated: true } };
