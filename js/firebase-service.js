@@ -3556,6 +3556,22 @@ class FirebaseService {
     if (!res.ok) {
       throw new Error(`تعذر تحديث أجهزة العميل (${res.status})`);
     }
+    if (status === 'approved') {
+      try {
+        const userUrl = `${this.baseUrl}/users/${encodeURIComponent(uid)}?updateMask.fieldPaths=mustVerifyAccount&key=${this.apiKey}`;
+        await this._authFetch(userUrl, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: { mustVerifyAccount: { booleanValue: false } } })
+        });
+      } catch (_) {}
+      await this.sendPersonalNotification(uid, {
+        title: 'تم اعتماد جهازك بنجاح',
+        body: 'تهانينا! تمت الموافقة على جهازك من قبل الإدارة، يمكنك الآن استخدام حسابك بكل أمان.',
+        type: 'device_approved',
+        data: { deviceId: cleanId, approvedBy: 'admin' }
+      });
+    }
     return devices;
   }
 
@@ -3579,6 +3595,107 @@ class FirebaseService {
       throw new Error(`تعذر حذف الجهاز (${res.status})`);
     }
     return filtered;
+  }
+
+  async assignCustomerToAgent(customerUid, agentUid, agentName = '') {
+    if (!customerUid) throw new Error('معرف العميل مطلوب');
+    const cleanAgentUid = String(agentUid || '').trim();
+    const cleanAgentName = cleanAgentUid ? String(agentName || '').trim() : '';
+    const url = `${this.baseUrl}/users/${encodeURIComponent(customerUid)}?updateMask.fieldPaths=parentAgentId&updateMask.fieldPaths=agentUid&updateMask.fieldPaths=agentName&key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          parentAgentId: { stringValue: cleanAgentUid },
+          agentUid: { stringValue: cleanAgentUid },
+          agentName: { stringValue: cleanAgentName }
+        }
+      })
+    });
+    if (!res.ok) {
+      throw new Error(`تعذر ربط العميل بالوكيل (${res.status})`);
+    }
+    return true;
+  }
+
+  async createCustomerUnderAgent({ fullName, phoneNumber, password, governorate = '', district = '', agentUid, agentName = '' }) {
+    const cleanName = String(fullName || '').trim();
+    const cleanPhone = String(phoneNumber || '').trim();
+    const cleanPass = String(password || '').trim();
+    const cleanAgentUid = String(agentUid || '').trim();
+    if (!cleanName || !cleanPhone || cleanPass.length < 6 || !cleanAgentUid) {
+      throw new Error('يرجى إدخال الاسم ورقم الجوال وكلمة المرور (6 أحرف على الأقل) واختيار الوكيل');
+    }
+
+    const email = `${cleanPhone}@star-tele.com`;
+    const signUpRes = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${this.apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        password: cleanPass,
+        displayName: cleanName,
+        returnSecureToken: false
+      })
+    });
+    const signUpJson = await signUpRes.json().catch(() => ({}));
+    if (!signUpRes.ok || !signUpJson.localId) {
+      const msg = String(signUpJson?.error?.message || '');
+      if (msg.includes('EMAIL_EXISTS')) {
+        throw new Error('رقم الجوال مسجل مسبقاً، يمكنك ربطه مباشرة من قائمة العملاء الحاليين');
+      }
+      throw new Error(`تعذر إنشاء حساب العميل: ${msg || signUpRes.status}`);
+    }
+
+    const newUid = String(signUpJson.localId);
+    const accountNumber = `16${Math.floor(1000000 + Math.random() * 9000000)}`;
+    const nowIso = new Date().toISOString();
+
+    const userUrl = `${this.baseUrl}/users/${encodeURIComponent(newUid)}?key=${this.apiKey}`;
+    const patchRes = await this._authFetch(userUrl, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          uid: { stringValue: newUid },
+          accountNumber: { stringValue: accountNumber },
+          clientNumber: { stringValue: accountNumber },
+          name: { stringValue: cleanName },
+          fullName: { stringValue: cleanName },
+          email: { stringValue: email },
+          phoneNumber: { stringValue: cleanPhone },
+          governorate: { stringValue: String(governorate || '').trim() },
+          district: { stringValue: String(district || '').trim() },
+          city: { stringValue: String(district || governorate || '').trim() },
+          accountType: { stringValue: 'user' },
+          balance: { doubleValue: 0 },
+          parentAgentId: { stringValue: cleanAgentUid },
+          agentUid: { stringValue: cleanAgentUid },
+          agentName: { stringValue: String(agentName || '').trim() },
+          mustVerifyAccount: { booleanValue: true },
+          isDisabled: { booleanValue: false },
+          createdAt: { timestampValue: nowIso }
+        }
+      })
+    });
+    if (!patchRes.ok) {
+      throw new Error(`تم إنشاء الحساب لكن تعذر حفظ بياناته (${patchRes.status})`);
+    }
+    return {
+      id: newUid,
+      uid: newUid,
+      name: cleanName,
+      fullName: cleanName,
+      phone: cleanPhone,
+      accountNumber,
+      balance: 0,
+      parentAgentId: cleanAgentUid,
+      agentEnabled: false,
+      status: 'active',
+      isSuspended: false,
+      createdAt: nowIso
+    };
   }
 
   async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {

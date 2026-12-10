@@ -910,10 +910,30 @@ class AppController {
               </tr>
             </thead>
             <tbody>
-              ${regularCustomers.map(c => `
-                <tr id="cust-row-${c.id}" style="cursor:pointer;" onclick="app.showCustomerDetails('${c.id}')" title="اضغط لعرض كشف حساب وعمليات العميل مباشرة من فايربيس">
+              ${regularCustomers.map(c => {
+                const isAgent = Boolean(c.agentEnabled);
+                const subs = isAgent
+                  ? regularCustomers.filter(sub => String(sub.parentAgentId || '') === String(c.id))
+                  : [];
+                const isExpanded = isAgent && this._expandedAgentIds && this._expandedAgentIds.has(c.id);
+                const parentAgent = c.parentAgentId
+                  ? allCustomers.find(a => String(a.id) === String(c.parentAgentId))
+                  : null;
+                return `
+                <tr id="cust-row-${c.id}" class="customer-main-row" style="cursor:pointer;" onclick="app.showCustomerDetails('${c.id}')" title="اضغط لعرض كشف حساب وعمليات العميل مباشرة من فايربيس">
                   <td>
-                    <div style="font-weight:800; color:var(--text-main);">${c.name}</div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                      <span style="font-weight:800; color:var(--text-main);">${c.name}</span>
+                      ${isAgent ? `
+                        <span style="display:inline-flex; align-items:center; gap:4px; background:rgba(16,185,129,0.14); color:#059669; border:1px solid rgba(16,185,129,0.35); padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800;">
+                          <i class="fa-solid fa-user-tie"></i> وكيل
+                        </span>
+                        <button type="button" class="btn-bank-action" style="padding:2px 8px; font-size:11px; border-radius:8px; color:#059669; border-color:rgba(16,185,129,0.35); background:#ecfdf5;" onclick="event.stopPropagation(); app.toggleAgentSubordinates('${c.id}')" title="عرض العملاء التابعين للوكيل (${subs.length})">
+                          <i class="fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'}"></i> ${subs.length}
+                        </button>
+                      ` : ''}
+                    </div>
+                    ${parentAgent ? `<div style="font-size:11px; color:#059669; margin-top:2px; font-weight:700;"><i class="fa-solid fa-diagram-project"></i> تابع للوكيل: ${this.escapeHtml(parentAgent.name)}</div>` : ''}
                   </td>
                   <td style="font-family:monospace; font-weight:700;">${c.phone}</td>
                   <td><span class="tag-pill">${c.accountNumber}</span></td>
@@ -954,7 +974,41 @@ class AppController {
                     </div>
                   </td>
                 </tr>
-              `).join('')}
+                ${isExpanded ? `
+                <tr class="agent-sub-row" style="background:#f0fdf4;">
+                  <td colspan="9" style="padding:14px 18px; border-bottom:2px solid #bbf7d0;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                      <div style="font-weight:800; color:#065f46; font-size:13.5px;">
+                        <i class="fa-solid fa-users-between-lines"></i> العملاء التابعين للوكيل ${this.escapeHtml(c.name)} (${subs.length})
+                      </div>
+                      <button type="button" class="btn-primary" style="padding:6px 14px; font-size:12.5px; background:#059669;" onclick="app.openLinkAgentCustomerModal('${c.id}')">
+                        <i class="fa-solid fa-user-plus"></i> إضافة عميل تابع للوكيل
+                      </button>
+                    </div>
+                    ${subs.length === 0 ? `
+                      <div style="color:#6b7280; font-size:12.5px; padding:8px 0;">لا يوجد عملاء تابعين لهذا الوكيل حالياً. يمكنك إضافة أو ربط عميل من الزر أعلاه.</div>
+                    ` : `
+                      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px;">
+                        ${subs.map(sub => `
+                          <div style="background:#fff; border:1px solid #d1fae5; border-radius:10px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                            <div style="cursor:pointer;" onclick="app.showCustomerDetails('${sub.id}')">
+                              <div style="font-weight:800; font-size:13px; color:var(--text-main);">${this.escapeHtml(sub.name)}</div>
+                              <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${this.escapeHtml(sub.phone)} • ${this.escapeHtml(sub.accountNumber)}</div>
+                              <div style="font-size:12px; font-weight:700; color:#059669; margin-top:2px;">الرصيد: ${Number(sub.balance || 0).toLocaleString()} ريال</div>
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:4px;">
+                              <button type="button" class="btn-bank-action" style="padding:3px 8px; font-size:11px;" onclick="app.showCustomerDetails('${sub.id}')">كشف</button>
+                              <button type="button" class="btn-bank-action" style="padding:3px 8px; font-size:11px; color:#dc2626;" onclick="app.unlinkCustomerFromAgent('${sub.id}', '${c.id}')">فك الربط</button>
+                            </div>
+                          </div>
+                        `).join('')}
+                      </div>
+                    `}
+                  </td>
+                </tr>
+                ` : ''}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -963,13 +1017,171 @@ class AppController {
     `;
   }
 
+  toggleAgentSubordinates(agentUid) {
+    if (!this._expandedAgentIds) this._expandedAgentIds = new Set();
+    if (this._expandedAgentIds.has(agentUid)) {
+      this._expandedAgentIds.delete(agentUid);
+    } else {
+      this._expandedAgentIds.add(agentUid);
+    }
+    const pageContent = document.getElementById('pageContent');
+    if (pageContent && this.currentRoute === 'customers') {
+      pageContent.innerHTML = this.renderCustomersView();
+    }
+  }
+
+  async unlinkCustomerFromAgent(customerUid, agentUid) {
+    try {
+      await window.firebaseService.assignCustomerToAgent(customerUid, '', '');
+      const cust = (this.engine.getState().customers || []).find(c => c.id === customerUid);
+      if (cust) cust.parentAgentId = '';
+      if (window.showToast) window.showToast('تم فك ارتباط العميل بالوكيل', 'success');
+      const pageContent = document.getElementById('pageContent');
+      if (pageContent && this.currentRoute === 'customers') {
+        pageContent.innerHTML = this.renderCustomersView();
+      }
+    } catch (e) {
+      if (window.showToast) window.showToast(e.message || 'تعذر فك الربط', 'error');
+    }
+  }
+
+  openLinkAgentCustomerModal(agentUid) {
+    const allCustomers = this.engine.getState().customers || [];
+    const agent = allCustomers.find(c => c.id === agentUid);
+    if (!agent) return;
+
+    const eligible = allCustomers.filter(c =>
+      c.id !== agentUid &&
+      !c.agentEnabled &&
+      String(c.parentAgentId || '') !== String(agentUid)
+    );
+
+    let overlay = document.getElementById('linkAgentCustomerModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'linkAgentCustomerModal';
+      overlay.className = 'modal-overlay active';
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width:540px;">
+          <div class="modal-header">
+            <h3 id="linkAgentCustomerTitle"><i class="fa-solid fa-user-plus"></i> إضافة عميل تابع للوكيل</h3>
+            <button class="modal-close" onclick="app.closeModal('linkAgentCustomerModal')">&times;</button>
+          </div>
+          <div id="linkAgentCustomerBody" class="modal-body" style="max-height:78vh; overflow-y:auto;"></div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    } else {
+      overlay.classList.add('active');
+    }
+
+    const titleEl = document.getElementById('linkAgentCustomerTitle');
+    const bodyEl = document.getElementById('linkAgentCustomerBody');
+    if (titleEl) {
+      titleEl.innerHTML = `<i class="fa-solid fa-user-plus"></i> إضافة عميل للوكيل: ${this.escapeHtml(agent.name)}`;
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div style="background:#f8fafc; border:1px solid var(--border-light); border-radius:12px; padding:14px; margin-bottom:16px;">
+          <h4 style="margin:0 0 10px 0; font-size:14px; font-weight:800;">1) ربط عميل مسجل حالياً</h4>
+          <select id="existingCustomerToLinkSelect" class="form-control" style="margin-bottom:10px;">
+            <option value="">-- اختر العميل --</option>
+            ${eligible.map(c => `<option value="${c.id}">${this.escapeHtml(c.name)} (${this.escapeHtml(c.phone)})${c.parentAgentId ? ' — مرتبط بوكيل آخر' : ''}</option>`).join('')}
+          </select>
+          <button type="button" class="btn-primary" style="width:100%;" onclick="app.submitLinkExistingCustomer('${agentUid}')">
+            <i class="fa-solid fa-link"></i> ربط العميل بالوكيل
+          </button>
+        </div>
+
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:14px;">
+          <h4 style="margin:0 0 10px 0; font-size:14px; font-weight:800; color:#065f46;">2) أو إنشاء عميل جديد تابع للوكيل</h4>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <input type="text" id="newAgentCustName" class="form-control" placeholder="الاسم الرباعي للعميل" />
+            <input type="text" id="newAgentCustPhone" class="form-control" placeholder="رقم الجوال (9 أرقام يبدأ بـ 7)" />
+            <input type="password" id="newAgentCustPass" class="form-control" placeholder="كلمة المرور (6 أحرف/أرقام على الأقل)" />
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <input type="text" id="newAgentCustGov" class="form-control" placeholder="المحافظة (اختياري)" />
+              <input type="text" id="newAgentCustDist" class="form-control" placeholder="المديرية (اختياري)" />
+            </div>
+            <button type="button" class="btn-primary" style="width:100%; background:#059669;" onclick="app.submitCreateCustomerUnderAgent('${agentUid}')">
+              <i class="fa-solid fa-user-check"></i> إنشاء وربط العميل بالوكيل
+            </button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  async submitLinkExistingCustomer(agentUid) {
+    const sel = document.getElementById('existingCustomerToLinkSelect');
+    const customerUid = String(sel?.value || '').trim();
+    if (!customerUid) {
+      if (window.showToast) window.showToast('يرجى اختيار عميل أولاً', 'warning');
+      return;
+    }
+    const allCustomers = this.engine.getState().customers || [];
+    const agent = allCustomers.find(c => c.id === agentUid);
+    try {
+      await window.firebaseService.assignCustomerToAgent(customerUid, agentUid, agent?.name || '');
+      const cust = allCustomers.find(c => c.id === customerUid);
+      if (cust) cust.parentAgentId = agentUid;
+      if (!this._expandedAgentIds) this._expandedAgentIds = new Set();
+      this._expandedAgentIds.add(agentUid);
+      this.closeModal('linkAgentCustomerModal');
+      if (window.showToast) window.showToast('تم ربط العميل بالوكيل بنجاح وستحتسب له عمولته تلقائياً', 'success');
+      const pageContent = document.getElementById('pageContent');
+      if (pageContent && this.currentRoute === 'customers') {
+        pageContent.innerHTML = this.renderCustomersView();
+      }
+    } catch (e) {
+      if (window.showToast) window.showToast(e.message || 'فشل ربط العميل', 'error');
+    }
+  }
+
+  async submitCreateCustomerUnderAgent(agentUid) {
+    const fullName = String(document.getElementById('newAgentCustName')?.value || '').trim();
+    const phoneNumber = String(document.getElementById('newAgentCustPhone')?.value || '').trim();
+    const password = String(document.getElementById('newAgentCustPass')?.value || '').trim();
+    const governorate = String(document.getElementById('newAgentCustGov')?.value || '').trim();
+    const district = String(document.getElementById('newAgentCustDist')?.value || '').trim();
+    const allCustomers = this.engine.getState().customers || [];
+    const agent = allCustomers.find(c => c.id === agentUid);
+    try {
+      const created = await window.firebaseService.createCustomerUnderAgent({
+        fullName,
+        phoneNumber,
+        password,
+        governorate,
+        district,
+        agentUid,
+        agentName: agent?.name || ''
+      });
+      allCustomers.unshift(created);
+      if (!this._expandedAgentIds) this._expandedAgentIds = new Set();
+      this._expandedAgentIds.add(agentUid);
+      this.closeModal('linkAgentCustomerModal');
+      if (window.showToast) window.showToast('تم إنشاء العميل وربطه بالوكيل بنجاح', 'success');
+      const pageContent = document.getElementById('pageContent');
+      if (pageContent && this.currentRoute === 'customers') {
+        pageContent.innerHTML = this.renderCustomersView();
+      }
+    } catch (e) {
+      if (window.showToast) window.showToast(e.message || 'تعذر إنشاء العميل', 'error');
+    }
+  }
+
   filterCustomersTable(term) {
     const clean = term.toLowerCase().trim();
-    const rows = document.querySelectorAll('#customersMainTable tbody tr');
+    const rows = document.querySelectorAll('#customersMainTable tbody tr.customer-main-row');
     rows.forEach(r => {
       const text = r.innerText.toLowerCase();
       r.style.display = text.includes(clean) ? '' : 'none';
     });
+    if (clean) {
+      document.querySelectorAll('#customersMainTable tbody tr.agent-sub-row').forEach(r => {
+        r.style.display = 'none';
+      });
+    }
   }
 
   async openCustomerDevicesModal(uid, customerName = '', feedback = null) {
@@ -1034,7 +1246,7 @@ class AppController {
         </div>
       `;
 
-      const visibleDevices = (list || []).filter((d) => (d?.status || 'approved') !== 'pending');
+      const visibleDevices = list || [];
       const rows = visibleDevices.map((d) => {
         const devId = this.escapeHtml(d.deviceId || '—');
         const model = this.escapeHtml(d.model || 'جهاز غير معروف');

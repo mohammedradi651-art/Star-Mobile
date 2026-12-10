@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
+import { sendUserDeviceNotification } from './_notify.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -600,16 +601,39 @@ export default async function handler(req, res) {
         });
       }
       const incoming = Array.isArray(body.devices) ? body.devices : [];
+      const existingRes = await fetch(
+        `${FIRESTORE_BASE}/users/${encodeURIComponent(customerUid)}/user_devices/${encodeURIComponent(customerUid)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      let prevApprovedIds = new Set();
+      if (existingRes.ok) {
+        const existingJson = await existingRes.json();
+        const parsedPrev = fromFsValue(existingJson.fields?.devices);
+        if (Array.isArray(parsedPrev)) {
+          parsedPrev.forEach((d) => {
+            if (d && String(d.status || '').toLowerCase() === 'approved') {
+              prevApprovedIds.add(String(d.deviceId || '').trim());
+            }
+          });
+        }
+      }
+
       const sanitized = incoming
         .filter((d) => d && typeof d === 'object' && String(d.deviceId || '').trim())
-        .map((d, idx) => ({
-          deviceId: String(d.deviceId).trim(),
-          hardwareId: String(d.hardwareId || d.deviceId).trim(),
-          model: String(d.model || 'جهاز معتمد من الوكيل').trim(),
-          status: 'approved',
-          isPrimary: d.isPrimary === true || idx === 0,
-          updatedAt: String(d.updatedAt || new Date().toISOString()),
-        }));
+        .map((d, idx) => {
+          const rawSt = String(d.status || 'approved').toLowerCase().trim();
+          const st = ['approved', 'pending', 'blocked'].includes(rawSt) ? rawSt : 'approved';
+          return {
+            deviceId: String(d.deviceId).trim(),
+            hardwareId: String(d.hardwareId || d.deviceId).trim(),
+            model: String(d.model || 'جهاز معتمد من الوكيل').trim(),
+            os: String(d.os || '').trim(),
+            status: st,
+            verifiedVia: st === 'approved' ? String(d.verifiedVia || 'agent') : String(d.verifiedVia || ''),
+            isPrimary: d.isPrimary === true || idx === 0,
+            updatedAt: String(d.updatedAt || new Date().toISOString()),
+          };
+        });
 
       const devUrl = `${FIRESTORE_BASE}/users/${encodeURIComponent(customerUid)}/user_devices/${encodeURIComponent(customerUid)}?updateMask.fieldPaths=devices&updateMask.fieldPaths=userId`;
       const saveRes = await fetch(devUrl, {
@@ -627,6 +651,23 @@ export default async function handler(req, res) {
       });
       if (!saveRes.ok) {
         return res.status(500).json({ success: false, message: 'تعذر حفظ الأجهزة المرخصة.' });
+      }
+
+      const newlyApproved = sanitized.some(
+        (d) => d.status === 'approved' && !prevApprovedIds.has(d.deviceId)
+      );
+      if (newlyApproved) {
+        await patchUserDoc(customerUid, { mustVerifyAccount: false }, token);
+        await sendUserDeviceNotification({
+          accessToken: token,
+          projectId: FIREBASE_PROJECT_ID,
+          firestoreBase: FIRESTORE_BASE,
+          uid: customerUid,
+          title: 'تم اعتماد جهازك بنجاح',
+          body: 'تهانينا! تمت الموافقة على جهازك من قبل الوكيل، يمكنك الآن الدخول إلى حسابك ومتابعة خدماتك.',
+          type: 'device_approved',
+          data: { approvedBy: 'agent' },
+        });
       }
       return res.status(200).json({ success: true, devices: sanitized });
     }

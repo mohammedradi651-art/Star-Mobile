@@ -7,6 +7,7 @@ import {
 } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
+import { sendUserDeviceNotification } from './_notify.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -397,6 +398,24 @@ async function handleVerifyDeviceOtp(uid, body) {
     { devices, updatedAt: new Date() },
     ['devices', 'updatedAt']
   );
+
+  await patchDoc(
+    accessToken,
+    `users/${uid}`,
+    { mustVerifyAccount: false },
+    ['mustVerifyAccount']
+  );
+
+  await sendUserDeviceNotification({
+    accessToken,
+    projectId: FIREBASE_CONFIG.projectId,
+    firestoreBase: FIREBASE_CONFIG.baseUrl,
+    uid,
+    title: 'تم تفعيل جهازك بنجاح',
+    body: 'تم تأكيد جهازك عبر رمز التحقق النصي بنجاح، يمكنك الآن استخدام حسابك بأمان.',
+    type: 'device_approved',
+    data: { deviceId, approvedBy: 'sms' },
+  });
 
   return { status: 200, ok: true, approved: true };
 }
