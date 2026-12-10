@@ -2201,10 +2201,18 @@ class FirebaseService {
       { service: 'يمن موبايل - فوري', rate: 0 },
       { service: 'يمن موبايل - باقات', rate: 0 },
       { service: 'الشبكات', rate: 0 },
+      { service: 'شبكات بيتي', rate: 0 },
       { service: 'باقات الربط الموحد', rate: 0 },
       { service: 'يو - رصيد', rate: 0 },
       { service: 'يو - فوري', rate: 0 },
       { service: 'يو - باقات', rate: 0 },
+      { service: 'سبأفون - وحدات', rate: 0 },
+      { service: 'سبأفون - باقات', rate: 0 },
+      { service: 'سبأفون - فوري', rate: 0 },
+      { service: 'سبأفون - باقات الجنوب', rate: 0 },
+      { service: 'واي - رصيد', rate: 0 },
+      { service: 'واي - باقات', rate: 0 },
+      { service: 'واي - فوري', rate: 0 },
       { service: 'عدن نت', rate: 0 },
       { service: 'يمن فورجي', rate: 0 },
       { service: 'الهاتف الثابت', rate: 0 },
@@ -2213,7 +2221,8 @@ class FirebaseService {
       { service: 'الكهرباء', rate: 0 },
       { service: 'الماء', rate: 0 },
       { service: 'ببجي موبايل', rate: 0 },
-      { service: 'فري فاير', rate: 0 }
+      { service: 'فري فاير', rate: 0 },
+      { service: 'الألعاب', rate: 0 }
     ];
     try {
       const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
@@ -2226,10 +2235,21 @@ class FirebaseService {
       const data = await res.json();
       const raw = this._fromFirestoreValue(data.fields?.rates);
       if (Array.isArray(raw) && raw.length > 0) {
-        return raw.map(r => ({
-          service: String(r.service || '').trim(),
-          rate: Number(r.rate || 0)
-        })).filter(r => r.service);
+        const existingMap = new Map();
+        raw.forEach(r => {
+          const svc = String(r.service || '').trim();
+          if (svc) existingMap.set(svc, { service: svc, rate: Number(r.rate || 0), ...(Array.isArray(r.history) ? { history: r.history } : {}) });
+        });
+        const merged = [];
+        const seen = new Set();
+        for (const def of defaultRates) {
+          merged.push(existingMap.get(def.service) || def);
+          seen.add(def.service);
+        }
+        for (const [svc, item] of existingMap) {
+          if (!seen.has(svc)) merged.push(item);
+        }
+        return merged;
       }
       return defaultRates;
     } catch (e) {
@@ -2340,12 +2360,17 @@ class FirebaseService {
       if (svc && text.includes(svc)) return item;
     }
 
+    if (rateServiceKey === 'baity_networks' || text.includes('بيتي') || text.includes('baity')) {
+      const baityMatch = findByKeywords(['شبكات بيتي']) || findByKeywords(['بيتي']);
+      if (baityMatch) return baityMatch;
+    }
+
     const hasCard = String(tx.cardNumber || '').trim().length > 0 || String(tx.networkName || '').trim().length > 0;
     if (
       !text.includes('الوادي') &&
       (hasCard || text.includes('كرت') || text.includes('كروت') || text.includes('شبك') || text.includes('وايرلس') || text.includes('واي فاي') || text.includes('wifi'))
     ) {
-      const cardMatch = findByKeywords(['شبك']) || findByKeywords(['كرت']);
+      const cardMatch = rates.find(r => String(r.service || '').trim() === 'الشبكات') || findByKeywords(['شبك']) || findByKeywords(['كرت']);
       if (cardMatch) return cardMatch;
     }
 
@@ -2376,6 +2401,49 @@ class FirebaseService {
     }
     if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
       return findByKeywords(['فري فاير']);
+    }
+    if (
+      rateServiceKey === 'games' ||
+      text.includes('لعب') ||
+      text.includes('ألعاب') ||
+      text.includes('العاب') ||
+      text.includes('جواهر') ||
+      text.includes('شدات') ||
+      text.includes('تيك توك') ||
+      text.includes('لودو')
+    ) {
+      return rates.find(r => String(r.service || '').trim() === 'الألعاب') || findByKeywords(['الألعاب']) || findByKeywords(['العاب']);
+    }
+    if (rateServiceKey.startsWith('sabafon') || text.includes('سبأفون') || text.includes('سبافون') || text.includes('sabafon')) {
+      if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
+        return findByKeywords(['سبأفون', 'وحدات']) || findByKeywords(['سبافون', 'وحدات']) || findByKeywords(['وحدات']);
+      }
+      if (rateServiceKey === 'sabafon_south' || text.includes('جنوب')) {
+        return findByKeywords(['سبأفون', 'جنوب']) || findByKeywords(['سبافون', 'جنوب']) || findByKeywords(['باقات الجنوب']);
+      }
+      if (text.includes('فوري')) {
+        return findByKeywords(['سبأفون', 'فوري']) || findByKeywords(['سبافون', 'فوري']);
+      }
+      return rates.find(r => r.service.includes('سبأفون') && r.service.includes('باقات') && !r.service.includes('جنوب')) ||
+        findByKeywords(['سبأفون']) || findByKeywords(['سبافون']);
+    }
+    if (
+      rateServiceKey === 'y_credit' ||
+      rateServiceKey === 'y_packages' ||
+      text.includes('تسديد واي') ||
+      text.includes('رصيد واي') ||
+      text.includes('فوري واي') ||
+      text.includes('باقات واي') ||
+      text.includes('باقة واي') ||
+      text.includes('واي -') ||
+      String(tx.net || '').trim() === 'واي' ||
+      /\bwhy\b/.test(text)
+    ) {
+      if (text.includes('فوري')) return findByKeywords(['واي', 'فوري']) || findByKeywords(['واي']);
+      if (rateServiceKey === 'y_packages' || text.includes('باقة') || text.includes('باقات')) {
+        return findByKeywords(['واي', 'باقات']) || findByKeywords(['واي']);
+      }
+      return findByKeywords(['واي', 'رصيد']) || findByKeywords(['واي']);
     }
     const isYou =
       String(tx.service || '').toLowerCase() === 'you' ||

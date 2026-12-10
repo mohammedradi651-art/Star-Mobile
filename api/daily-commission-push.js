@@ -152,12 +152,17 @@ function matchRate(tx, rates) {
     if (svc && text.includes(svc)) return r;
   }
 
+  if (rateServiceKey === 'baity_networks' || text.includes('بيتي') || text.includes('baity')) {
+    const baityMatch = findByKeywords(['شبكات بيتي']) || findByKeywords(['بيتي']);
+    if (baityMatch) return baityMatch;
+  }
+
   const hasCard = String(tx.cardNumber || '').trim().length > 0 || String(tx.networkName || '').trim().length > 0;
   if (
     !text.includes('الوادي') &&
     (hasCard || text.includes('كرت') || text.includes('كروت') || text.includes('شبك') || text.includes('وايرلس') || text.includes('واي فاي') || text.includes('wifi'))
   ) {
-    const cardMatch = findByKeywords(['شبك']) || findByKeywords(['كرت']);
+    const cardMatch = rates.find(r => String(r.service || '').trim() === 'الشبكات') || findByKeywords(['شبك']) || findByKeywords(['كرت']);
     if (cardMatch) return cardMatch;
   }
 
@@ -188,6 +193,49 @@ function matchRate(tx, rates) {
   }
   if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
     return findByKeywords(['فري فاير']);
+  }
+  if (
+    rateServiceKey === 'games' ||
+    text.includes('لعب') ||
+    text.includes('ألعاب') ||
+    text.includes('العاب') ||
+    text.includes('جواهر') ||
+    text.includes('شدات') ||
+    text.includes('تيك توك') ||
+    text.includes('لودو')
+  ) {
+    return rates.find(r => String(r.service || '').trim() === 'الألعاب') || findByKeywords(['الألعاب']) || findByKeywords(['العاب']);
+  }
+  if (rateServiceKey.startsWith('sabafon') || text.includes('سبأفون') || text.includes('سبافون') || text.includes('sabafon')) {
+    if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
+      return findByKeywords(['سبأفون', 'وحدات']) || findByKeywords(['سبافون', 'وحدات']) || findByKeywords(['وحدات']);
+    }
+    if (rateServiceKey === 'sabafon_south' || text.includes('جنوب')) {
+      return findByKeywords(['سبأفون', 'جنوب']) || findByKeywords(['سبافون', 'جنوب']) || findByKeywords(['باقات الجنوب']);
+    }
+    if (text.includes('فوري')) {
+      return findByKeywords(['سبأفون', 'فوري']) || findByKeywords(['سبافون', 'فوري']);
+    }
+    return rates.find(r => String(r.service || '').includes('سبأفون') && String(r.service || '').includes('باقات') && !String(r.service || '').includes('جنوب')) ||
+      findByKeywords(['سبأفون']) || findByKeywords(['سبافون']);
+  }
+  if (
+    rateServiceKey === 'y_credit' ||
+    rateServiceKey === 'y_packages' ||
+    text.includes('تسديد واي') ||
+    text.includes('رصيد واي') ||
+    text.includes('فوري واي') ||
+    text.includes('باقات واي') ||
+    text.includes('باقة واي') ||
+    text.includes('واي -') ||
+    String(tx.net || '').trim() === 'واي' ||
+    /\bwhy\b/.test(text)
+  ) {
+    if (text.includes('فوري')) return findByKeywords(['واي', 'فوري']) || findByKeywords(['واي']);
+    if (rateServiceKey === 'y_packages' || text.includes('باقة') || text.includes('باقات')) {
+      return findByKeywords(['واي', 'باقات']) || findByKeywords(['واي']);
+    }
+    return findByKeywords(['واي', 'رصيد']) || findByKeywords(['واي']);
   }
   const isYou =
     String(tx.service || '').toLowerCase() === 'you' ||
