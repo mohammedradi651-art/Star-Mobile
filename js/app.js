@@ -475,8 +475,21 @@ class AppController {
 
       <!-- 2. البطاقات الثلاث الأصغر في الأسفل -->
       <div class="dashboard-sub-cards">
-        <!-- بطاقة 1: رصيد المزود (الجنوب + الشمال + الإجمالي) -->
-        <div class="sub-finance-card provider-card" style="cursor:pointer;" onclick="app.toggleDashboardProviderDropdown(event)" title="انقر لعرض رصيد المزود الجنوب والشمال">
+        <!-- بطاقة 1: رصيد المزود (الجنوب + الشمال + شبكات بيتي + الإجمالي) -->
+        ${(() => {
+          const disabledServices = Array.isArray(this.appConfigData?.disabled_services)
+            ? this.appConfigData.disabled_services
+            : [];
+          const baityEnabled = !disabledServices.includes('baity_networks');
+          const hasSplit = state.accounts.providerSouthBalance !== undefined || state.accounts.providerNorthBalance !== undefined || state.accounts.providerBaityBalance !== undefined;
+          const southVal = Number(state.accounts.providerSouthBalance ?? summary.provider ?? 0);
+          const northVal = Number(state.accounts.providerNorthBalance ?? 0);
+          const baityVal = Number(state.accounts.providerBaityBalance ?? 0);
+          const totalProviders = hasSplit
+            ? (southVal + northVal + (baityEnabled ? baityVal : 0))
+            : Number(summary.provider || 0);
+          return `
+        <div class="sub-finance-card provider-card" style="cursor:pointer;" onclick="app.toggleDashboardProviderDropdown(event)" title="انقر لعرض تفاصيل أرصدة المزودين">
           <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
             <div style="display:flex; align-items:center; gap:8px;">
               <span>رصيد المزود</span>
@@ -486,7 +499,7 @@ class AppController {
           </div>
           <div class="card-body">
             <div class="card-value provider-val" id="dashboardProviderBalance">
-              ${summary.provider.toLocaleString()} <span class="currency">ريال</span>
+              ${totalProviders.toLocaleString()} <span class="currency">ريال</span>
             </div>
             <button type="button" class="bank-dropdown-toggle-btn" id="providerDropdownToggleBtn">
               <span>تفاصيل المزودين</span>
@@ -495,15 +508,23 @@ class AppController {
             <div class="dashboard-bank-dropdown" id="dashboardProviderDropdown" style="display:none;" onclick="event.stopPropagation();">
               <div class="bank-mini-row">
                 <span>رصيد المزود الجنوب</span>
-                <strong>${Number(state.accounts.providerSouthBalance ?? summary.provider ?? 0).toLocaleString()} ريال</strong>
+                <strong>${southVal.toLocaleString()} ريال</strong>
               </div>
               <div class="bank-mini-row">
                 <span>رصيد المزود الشمال</span>
-                <strong>${Number(state.accounts.providerNorthBalance ?? 0).toLocaleString()} ريال</strong>
+                <strong>${northVal.toLocaleString()} ريال</strong>
               </div>
+              ${baityEnabled ? `
+              <div class="bank-mini-row">
+                <span>رصيد المزود - شبكات</span>
+                <strong>${baityVal.toLocaleString()} ريال</strong>
+              </div>
+              ` : ''}
             </div>
           </div>
         </div>
+          `;
+        })()}
 
         <!-- بطاقة 2: رصيد الكاش -->
         <div class="sub-finance-card cash-card">
@@ -2588,7 +2609,10 @@ class AppController {
         const northLine = res.northBalance !== null && res.northBalance !== undefined
           ? `\nرصيد المزود الشمال: ${Number(res.northBalance).toLocaleString()} ${curr}`
           : '';
-        alert(`تم جلب رصيد المزودين بنجاح!\nالإجمالي: ${Number(res.balance).toLocaleString()} ${curr}${southLine}${northLine}\nزمن الاستجابة: ${res.ping || 0} ms`);
+        const baityLine = res.baityBalance !== null && res.baityBalance !== undefined
+          ? `\nرصيد المزود - شبكات: ${Number(res.baityBalance).toLocaleString()} ${curr}`
+          : '';
+        alert(`تم جلب رصيد المزودين بنجاح!\nالإجمالي: ${Number(res.balance).toLocaleString()} ${curr}${southLine}${northLine}${baityLine}\nزمن الاستجابة: ${res.ping || 0} ms`);
         this.navigate(this.currentView);
       } else {
         alert(`تعذر الاستعلام من المزود:\n${res.error || 'خطأ غير معروف'}`);

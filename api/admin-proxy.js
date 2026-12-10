@@ -159,18 +159,34 @@ export default async function handler(req, res) {
         .replace(/^api\/external\/v1\//, '');
 
       if (cleanEndpoint === 'balance' || cleanEndpoint.startsWith('balance?')) {
-        const [southRes, northRes] = await Promise.all([
+        const baityKey = String(process.env.BAITYNET_API_KEY || '').trim();
+        const baityBase = String(process.env.BAITYNET_BASE_URL || 'https://apis.baitynet.net/api')
+          .trim()
+          .replace(/\/+$/, '');
+        const fetchBaityBalance = baityKey
+          ? fetch(`${baityBase}/partner/balance`, {
+              headers: { 'x-api-key': baityKey },
+              signal: AbortSignal.timeout(12000),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null);
+
+        const [southRes, northRes, baityRes] = await Promise.all([
           handleYrbsoTelecom({ action: 'balance', service: 'yemen' }).catch(() => null),
           handleYrbsoTelecom({ action: 'balance', service: 'yemen_north' }).catch(() => null),
+          fetchBaityBalance,
         ]);
         const sd = southRes?.data || {};
         const nd = northRes?.data || {};
         const southOk = String(sd.resultCode ?? '') === '0';
         const northOk = String(nd.resultCode ?? '') === '0';
+        const baityOk = baityRes && baityRes.status === 200 && baityRes.data && typeof baityRes.data.balance !== 'undefined';
         const southBalance = southOk ? Number(sd.balance ?? 0) : null;
         const northBalance = northOk ? Number(nd.balance ?? 0) : null;
-        const ok = southOk || northOk;
-        const totalBalance = (southBalance || 0) + (northBalance || 0);
+        const baityBalance = baityOk ? Number(baityRes.data.balance ?? 0) : null;
+        const ok = southOk || northOk || baityOk;
+        const totalBalance = (southBalance || 0) + (northBalance || 0) + (baityBalance || 0);
         return res.status(ok ? 200 : 502).json({
           success: ok,
           data: ok
@@ -178,6 +194,7 @@ export default async function handler(req, res) {
                 balance: totalBalance,
                 southBalance,
                 northBalance,
+                baityBalance,
                 currency: 'YER',
                 user: getYrbsoConfig().username,
                 northUser: getYrbsoNorthConfig().username,

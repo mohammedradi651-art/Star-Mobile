@@ -129,13 +129,22 @@ class ProviderService {
   async queryBalance() {
     const res = await this.request('balance', { method: 'GET' });
     if (res.success && res.data && typeof res.data.balance !== 'undefined') {
-      const newBalance = Number(res.data.balance);
       const southBalance = res.data.southBalance !== undefined && res.data.southBalance !== null
         ? Number(res.data.southBalance)
         : null;
       const northBalance = res.data.northBalance !== undefined && res.data.northBalance !== null
         ? Number(res.data.northBalance)
         : null;
+      const baityBalance = res.data.baityBalance !== undefined && res.data.baityBalance !== null
+        ? Number(res.data.baityBalance)
+        : null;
+      const disabledServices = Array.isArray(window.app?.appConfigData?.disabled_services)
+        ? window.app.appConfigData.disabled_services
+        : [];
+      const baityEnabled = !disabledServices.includes('baity_networks');
+      const newBalance = (southBalance !== null || northBalance !== null || baityBalance !== null)
+        ? (southBalance || 0) + (northBalance || 0) + (baityEnabled ? (baityBalance || 0) : 0)
+        : Number(res.data.balance);
       const currency = res.data.currency || 'YER';
       const user = res.data.user || '';
 
@@ -143,6 +152,7 @@ class ProviderService {
       state.accounts.providerBalance = newBalance;
       if (southBalance !== null) state.accounts.providerSouthBalance = southBalance;
       if (northBalance !== null) state.accounts.providerNorthBalance = northBalance;
+      if (baityBalance !== null) state.accounts.providerBaityBalance = baityBalance;
       if (!state.accounts.providerConfig) {
         state.accounts.providerConfig = this.getConfig();
       }
@@ -160,6 +170,7 @@ class ProviderService {
         balance: newBalance,
         southBalance,
         northBalance,
+        baityBalance: baityEnabled ? baityBalance : null,
         currency,
         user,
         ping: res.ping
