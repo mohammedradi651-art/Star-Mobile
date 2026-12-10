@@ -605,7 +605,7 @@ class FirebaseService {
         const accNum = f.accountNumber?.stringValue || f.clientNumber?.stringValue || '';
         const cust = userMap[uid] || userMap[accNum];
 
-        if (docId === 'history') {
+        if (docId === 'history' || /^history\d+$/.test(docId)) {
           const rawItems = f.list?.arrayValue?.values || [];
           rawItems.forEach(itemVal => {
             const entry = this._fromFirestoreValue(itemVal);
