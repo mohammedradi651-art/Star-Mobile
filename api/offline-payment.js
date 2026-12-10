@@ -92,6 +92,19 @@ function resolveRateServiceKey(service) {
   return 'yemen_mobile';
 }
 
+function resolveCommissionRateKey(parsed) {
+  const service = parsed?.service;
+  if (service === 'yemen_north') return 'yemen_mobile_north';
+  if (service === 'yemen') {
+    if (parsed?.isPackage) return 'yemen_mobile_packages';
+    if (parsed?.isFawry) return 'yemen_mobile_fawry';
+    return 'yemen_mobile_balance';
+  }
+  if (service === 'yem4g') return 'yemen_4g';
+  if (service === 'post') return 'internet_telephone';
+  return 'yemen_mobile_balance';
+}
+
 async function getAccessToken() {
   const now = Math.floor(Date.now() / 1000);
   if (cachedToken && now < cachedTokenExp - 300) return cachedToken;
@@ -977,6 +990,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
       id: transid,
       t: 'شراء كرت شبكة',
       op: 'شراء كرت شبكة',
+      rateServiceKey: 'baity_networks',
       a: price,
       pb: prevBalance,
       nb: newBalance,
@@ -1097,6 +1111,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     id: transid,
     t: 'شراء كرت شبكة',
     op: 'شراء كرت شبكة',
+    rateServiceKey: 'local_networks',
     a: price,
     pb: prevBalance,
     nb: newBalance,
@@ -1306,6 +1321,7 @@ export default async function handler(req, res) {
     }
 
     const rateKey = resolveRateServiceKey(parsed.service);
+    const commissionRateKey = resolveCommissionRateKey(parsed);
     const rate = getRateForService(appConfig, rateKey, senderPhone);
     const calculatedBase =
       baseAmount > 0
@@ -1375,42 +1391,11 @@ export default async function handler(req, res) {
         if (baseAmount === 0 && liveSolfa === 0) {
           payload.activationFromPhoneBalance = true;
           payload.packageAmount = officialPkgAmount;
-        } else if (baseAmount > 0 && liveSolfa === 0) {
-          payload.topUpBeforeOffer = true;
-          payload.amount = String(baseAmount);
         } else {
-          // يوجد سلفة مع تفعيل من الرصيد
+          // تفعيل من الرصيد مع مبلغ تكميلي و/أو سلفة
           const topupSendAmount = baseAmount + (liveSolfa > 0 ? liveSolfa : 0);
-          if (topupSendAmount > 0) {
-            const topupTid = `${transid.slice(0, 7)}8`;
-            const topupRes = await handleYrbsoTelecom({
-              service: parsed.service,
-              action: 'bill',
-              mobile: parsed.target,
-              transid: topupTid,
-              amount: String(topupSendAmount),
-              backurl: payload.backurl,
-            });
-            const topupCode = String(topupRes?.data?.resultCode ?? '');
-            if (topupCode !== '0' && topupCode !== '1') {
-              if (totalRequiredAmount > 0) {
-                await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);
-              }
-              const failDesc = String(topupRes?.data?.resultDesc || 'تعذر تعبئة الرصيد التكميلي');
-              await dispatchSmsViaAdmin({
-                templateKey: 'offline_failed',
-                phone: senderPhone,
-                customMessage: `تعذر تعبئة الرصيد التكميلي للرقم ${parsed.target}. ${failDesc} (تم إرجاع المبلغ لرصيدك).`,
-              }).catch(() => null);
-              return res.status(200).json({ success: false, refunded: true, error: failDesc });
-            }
-            topupDelivered = true;
-            topupDeliveredAmount = topupSendAmount;
-          }
-          if (baseAmount === 0 && liveSolfa > 0) {
-            // تم سداد السلفة فقط، نفّذ الباقة من الرصيد مباشرة
-            payload.amount = String(officialPkgAmount);
-          }
+          payload.topUpBeforeOffer = true;
+          payload.amount = String(topupSendAmount);
         }
       } else if (parsed.isPackage) {
         payload.action = 'billoffer';
@@ -1443,8 +1428,10 @@ export default async function handler(req, res) {
     let providerOk = false;
     let providerPending = false;
     let providerDesc = '';
+    let providerRes = null;
     try {
       const yRes = await handleYrbsoTelecom(payload);
+      providerRes = yRes;
       const provJson = yRes?.data || {};
       const code = String(provJson.resultCode ?? '');
       providerDesc = String(provJson.resultDesc || provJson.message || '');
@@ -1475,6 +1462,7 @@ export default async function handler(req, res) {
         transid,
         t: opTitle,
         op: opName,
+        rateServiceKey: parsed.isNorth ? 'yemen_mobile_north' : 'yemen_mobile_balance',
         net: parsed.label,
         cat: itemCat,
         a: totalRequiredAmount,
@@ -1516,6 +1504,7 @@ export default async function handler(req, res) {
         id: transid,
         t: opTitle,
         op: opName,
+        rateServiceKey: commissionRateKey,
         net: parsed.label,
         cat: itemCat,
         a: totalRequiredAmount,
@@ -1555,6 +1544,7 @@ export default async function handler(req, res) {
       transid,
       t: opTitle,
       op: opName,
+      rateServiceKey: commissionRateKey,
       net: parsed.label,
       cat: itemCat,
       a: totalRequiredAmount,
