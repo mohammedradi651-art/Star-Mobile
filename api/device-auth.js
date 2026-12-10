@@ -406,16 +406,28 @@ async function handleVerifyDeviceOtp(uid, body) {
     ['mustVerifyAccount']
   );
 
-  await sendUserDeviceNotification({
-    accessToken,
-    projectId: FIREBASE_CONFIG.projectId,
-    firestoreBase: FIREBASE_CONFIG.baseUrl,
-    uid,
-    title: 'تم تفعيل جهازك بنجاح',
-    body: 'تم تأكيد جهازك عبر رمز التحقق النصي بنجاح، يمكنك الآن استخدام حسابك بأمان.',
-    type: 'device_approved',
-    data: { deviceId, approvedBy: 'sms' },
-  });
+  const msgCfg = await getMessagesConfig();
+  const devTpl = resolveNotificationTemplate(
+    msgCfg,
+    'device_approved_sms',
+    { deviceId },
+    {
+      title: 'تم تفعيل جهازك بنجاح',
+      body: 'تم تأكيد جهازك عبر رمز التحقق النصي بنجاح، يمكنك الآن استخدام حسابك بأمان.',
+    }
+  );
+  if (devTpl.enabled !== false) {
+    await sendUserDeviceNotification({
+      accessToken,
+      projectId: FIREBASE_CONFIG.projectId,
+      firestoreBase: FIREBASE_CONFIG.baseUrl,
+      uid,
+      title: devTpl.title,
+      body: devTpl.body,
+      type: 'device_approved',
+      data: { deviceId, approvedBy: 'sms' },
+    });
+  }
 
   return { status: 200, ok: true, approved: true };
 }

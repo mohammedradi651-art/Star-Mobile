@@ -3373,6 +3373,56 @@ class AppController {
           enabled: true,
           title: 'تنبيه دخول للحساب',
           body: 'دخول للحساب الخاص بك بواسطة: {deviceLabel}\nإذا لم يكن أنت، قم بتغيير كلمة المرور الخاصة بالحساب، أو تواصل مع الإدارة.'
+        },
+        device_approved_admin: {
+          enabled: true,
+          title: 'تم اعتماد جهازك بنجاح',
+          body: 'تهانينا! تمت الموافقة على جهازك من قبل الإدارة، يمكنك الآن استخدام حسابك بكل أمان.'
+        },
+        device_approved_agent: {
+          enabled: true,
+          title: 'تم اعتماد جهازك بنجاح',
+          body: 'تهانينا! تمت الموافقة على جهازك من قبل الوكيل، يمكنك الآن الدخول إلى حسابك ومتابعة خدماتك.'
+        },
+        device_approved_sms: {
+          enabled: true,
+          title: 'تم تفعيل جهازك بنجاح',
+          body: 'تم تأكيد جهازك عبر رمز التحقق النصي بنجاح، يمكنك الآن استخدام حسابك بأمان.'
+        },
+        admin_deposit: {
+          enabled: true,
+          title: 'إيداع رصيد بواسطة الإدارة',
+          body: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {newBalance} ريال.'
+        },
+        admin_withdraw: {
+          enabled: true,
+          title: 'سحب نقدي من الرصيد',
+          body: 'تم سحب مبلغ {amount} ريال نقداً من رصيدك. رصيدك الحالي: {newBalance} ريال.'
+        },
+        deposit_rejected: {
+          enabled: true,
+          title: 'رفض طلب الإيداع',
+          body: 'تم رفض طلب الإيداع بمبلغ {amount} ريال. سبب الرفض: {reason}.'
+        },
+        agent_enabled: {
+          enabled: true,
+          title: 'تم تفعيل صلاحية الوكيل',
+          body: 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق'
+        },
+        agent_disabled: {
+          enabled: true,
+          title: 'تم إيقاف صلاحية الوكيل',
+          body: 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة'
+        },
+        network_approved: {
+          enabled: true,
+          title: 'تم اعتماد وتفعيل شبكتك',
+          body: 'تمت مراجعة واعتماد شبكتك ({networkName}) بنجاح، وأصبحت الآن ظاهرة ومتاحة لجميع العملاء في منطقتك.'
+        },
+        network_rejected: {
+          enabled: true,
+          title: 'إشعار بخصوص طلب إضافة شبكة',
+          body: 'نعتذر، لم تتم الموافقة على طلب شبكتك ({networkName}). السبب: {reason}.'
         }
       },
       app_texts: {
@@ -3518,7 +3568,17 @@ class AppController {
       { key: 'operation_failed', label: 'فشل عملية واسترجاع الرصيد (Webhook)', vars: '{serviceName}, {transid}, {mobile}, {amount}, {reason}' },
       { key: 'deposit_approved', label: 'اعتماد الإيداع البنكي التلقائي', vars: '{amount}, {bankName}, {newBalance}, {reference}' },
       { key: 'daily_commission', label: 'إشعار إضافة العمولات اليومية', vars: '{commission}, {totalCollections}, {dayDate}' },
-      { key: 'security_login_alert', label: 'تنبيه دخول من جهاز جديد', vars: '{deviceLabel}' }
+      { key: 'security_login_alert', label: 'تنبيه دخول من جهاز جديد', vars: '{deviceLabel}' },
+      { key: 'device_approved_admin', label: 'اعتماد الجهاز (من الإدارة)', vars: '{deviceId}' },
+      { key: 'device_approved_agent', label: 'اعتماد الجهاز (من الوكيل)', vars: 'بدون متغيرات' },
+      { key: 'device_approved_sms', label: 'تفعيل الجهاز (عبر SMS)', vars: '{deviceId}' },
+      { key: 'admin_deposit', label: 'إيداع رصيد بواسطة الإدارة', vars: '{amount}, {newBalance}' },
+      { key: 'admin_withdraw', label: 'سحب نقدي بواسطة الإدارة', vars: '{amount}, {newBalance}' },
+      { key: 'deposit_rejected', label: 'رفض طلب الإيداع', vars: '{amount}, {reason}' },
+      { key: 'agent_enabled', label: 'تفعيل صلاحية الوكيل', vars: 'بدون متغيرات' },
+      { key: 'agent_disabled', label: 'إيقاف صلاحية الوكيل', vars: 'بدون متغيرات' },
+      { key: 'network_approved', label: 'اعتماد وتفعيل شبكة', vars: '{networkName}' },
+      { key: 'network_rejected', label: 'رفض طلب إضافة شبكة', vars: '{networkName}, {reason}' }
     ];
     const appTextMeta = [
       { key: 'network_error', label: 'رسالة انقطاع الإنترنت / تعذر الاتصال' },

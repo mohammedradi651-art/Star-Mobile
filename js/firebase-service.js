@@ -1446,12 +1446,21 @@ class FirebaseService {
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
 
-    const adminCreditBody = `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`;
-    this.sendPersonalNotification(uid, {
-      title: 'إيداع رصيد بواسطة الإدارة',
-      body: adminCreditBody,
-      type: 'deposit_approved',
-      data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+    this._resolvePanelNotification(
+      'admin_deposit',
+      { amount: numAmount.toLocaleString(), newBalance: newBalance.toLocaleString() },
+      {
+        title: 'إيداع رصيد بواسطة الإدارة',
+        body: `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`
+      }
+    ).then(tpl => {
+      if (!tpl.enabled) return;
+      return this.sendPersonalNotification(uid, {
+        title: tpl.title,
+        body: tpl.body,
+        type: 'deposit_approved',
+        data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+      });
     }).catch(e => console.warn('Could not dispatch deposit notification to client:', e));
 
     this.sendSmsGateway({
@@ -1596,11 +1605,21 @@ class FirebaseService {
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after withdraw:', e));
 
-    this.sendPersonalNotification(uid, {
-      title: 'سحب نقدي من الرصيد',
-      body: `تم سحب مبلغ ${numAmount.toLocaleString()} ريال نقداً من رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`,
-      type: 'withdraw_completed',
-      data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+    this._resolvePanelNotification(
+      'admin_withdraw',
+      { amount: numAmount.toLocaleString(), newBalance: newBalance.toLocaleString() },
+      {
+        title: 'سحب نقدي من الرصيد',
+        body: `تم سحب مبلغ ${numAmount.toLocaleString()} ريال نقداً من رصيدك. رصيدك الحالي: ${newBalance.toLocaleString()} ريال.`
+      }
+    ).then(tpl => {
+      if (!tpl.enabled) return;
+      return this.sendPersonalNotification(uid, {
+        title: tpl.title,
+        body: tpl.body,
+        type: 'withdraw_completed',
+        data: { amount: numAmount, newBalance: newBalance, trxId: trxId }
+      });
     }).catch(e => console.warn('Could not dispatch withdraw notification to client:', e));
 
     return {
@@ -1610,6 +1629,27 @@ class FirebaseService {
       amount: numAmount,
       trxId
     };
+  }
+
+  async _resolvePanelNotification(templateKey, vars = {}, fallback = { title: '', body: '' }) {
+    let tpl = null;
+    try {
+      const cfg = window.app?.appConfigData || (await this.fetchAppConfig?.());
+      tpl = cfg?.messages_config?.notification_templates?.[templateKey] || null;
+    } catch (_) {}
+    if (tpl && tpl.enabled === false) {
+      return { enabled: false, title: '', body: '' };
+    }
+    const interpolate = (str) => {
+      let out = String(str || '');
+      for (const [k, v] of Object.entries(vars || {})) {
+        out = out.split(`{${k}}`).join(v === undefined || v === null ? '' : String(v));
+      }
+      return out.trim();
+    };
+    const titleTpl = typeof tpl?.title === 'string' && tpl.title.trim() ? tpl.title : fallback.title;
+    const bodyTpl = typeof tpl?.body === 'string' && tpl.body.trim() ? tpl.body : fallback.body;
+    return { enabled: true, title: interpolate(titleTpl), body: interpolate(bodyTpl) };
   }
 
   async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {}, fcmToken = '' }) {
@@ -1678,9 +1718,18 @@ class FirebaseService {
 
   async rejectCustomerDeposit(uid, { amount, reason }) {
     if (!uid) return;
+    const tpl = await this._resolvePanelNotification(
+      'deposit_rejected',
+      { amount: Number(amount).toLocaleString(), reason: reason || 'بيانات الحوالة غير مطابقة' },
+      {
+        title: 'رفض طلب الإيداع',
+        body: `تم رفض طلب الإيداع بمبلغ ${Number(amount).toLocaleString()} ريال. سبب الرفض: ${reason || 'بيانات الحوالة غير مطابقة'}.`
+      }
+    );
+    if (!tpl.enabled) return;
     return this.sendPersonalNotification(uid, {
-      title: 'رفض طلب الإيداع',
-      body: `تم رفض طلب الإيداع بمبلغ ${Number(amount).toLocaleString()} ريال. سبب الرفض: ${reason || 'بيانات الحوالة غير مطابقة'}.`,
+      title: tpl.title,
+      body: tpl.body,
       type: 'deposit_rejected',
       data: { amount: Number(amount), reason: reason }
     });
@@ -2776,14 +2825,24 @@ class FirebaseService {
     } catch (_) {}
 
     try {
-      await this.sendPersonalNotification(uid, {
-        title: enabled ? 'تم تفعيل صلاحية الوكيل' : 'تم إيقاف صلاحية الوكيل',
-        body: enabled
-          ? 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق'
-          : 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة',
-        type: enabled ? 'agent_enabled' : 'agent_disabled',
-        fcmToken: cust?.fcmToken || ''
-      });
+      const tpl = await this._resolvePanelNotification(
+        enabled ? 'agent_enabled' : 'agent_disabled',
+        {},
+        {
+          title: enabled ? 'تم تفعيل صلاحية الوكيل' : 'تم إيقاف صلاحية الوكيل',
+          body: enabled
+            ? 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق'
+            : 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة'
+        }
+      );
+      if (tpl.enabled) {
+        await this.sendPersonalNotification(uid, {
+          title: tpl.title,
+          body: tpl.body,
+          type: enabled ? 'agent_enabled' : 'agent_disabled',
+          fcmToken: cust?.fcmToken || ''
+        });
+      }
       this.sendSmsGateway({
         templateKey: enabled ? 'agent_enabled' : 'agent_disabled',
         phone: cust?.phone || cust?.phoneNumber || '',
@@ -3565,12 +3624,22 @@ class FirebaseService {
           body: JSON.stringify({ fields: { mustVerifyAccount: { booleanValue: false } } })
         });
       } catch (_) {}
-      await this.sendPersonalNotification(uid, {
-        title: 'تم اعتماد جهازك بنجاح',
-        body: 'تهانينا! تمت الموافقة على جهازك من قبل الإدارة، يمكنك الآن استخدام حسابك بكل أمان.',
-        type: 'device_approved',
-        data: { deviceId: cleanId, approvedBy: 'admin' }
-      });
+      const tpl = await this._resolvePanelNotification(
+        'device_approved_admin',
+        { deviceId: cleanId },
+        {
+          title: 'تم اعتماد جهازك بنجاح',
+          body: 'تهانينا! تمت الموافقة على جهازك من قبل الإدارة، يمكنك الآن استخدام حسابك بكل أمان.'
+        }
+      );
+      if (tpl.enabled) {
+        await this.sendPersonalNotification(uid, {
+          title: tpl.title,
+          body: tpl.body,
+          type: 'device_approved',
+          data: { deviceId: cleanId, approvedBy: 'admin' }
+        });
+      }
     }
     return devices;
   }
@@ -3850,13 +3919,23 @@ class FirebaseService {
     });
     if (!res.ok) throw new Error(`تعذر اعتماد الشبكة (${res.status})`);
     await this.bumpNetworksVersion();
-    await this.sendPersonalNotification(ownerUid, {
-      title: 'تم اعتماد وتفعيل شبكتك',
-      body: `تمت مراجعة واعتماد شبكتك (${networkName}) بنجاح، وأصبحت الآن ظاهرة ومتاحة لجميع العملاء في منطقتك.`,
-      type: 'network',
-      data: { networkName, networkId: netId },
-      fcmToken
-    }).catch(() => {});
+    const netAppTpl = await this._resolvePanelNotification(
+      'network_approved',
+      { networkName },
+      {
+        title: 'تم اعتماد وتفعيل شبكتك',
+        body: `تمت مراجعة واعتماد شبكتك (${networkName}) بنجاح، وأصبحت الآن ظاهرة ومتاحة لجميع العملاء في منطقتك.`
+      }
+    );
+    if (netAppTpl.enabled) {
+      await this.sendPersonalNotification(ownerUid, {
+        title: netAppTpl.title,
+        body: netAppTpl.body,
+        type: 'network',
+        data: { networkName, networkId: netId },
+        fcmToken
+      }).catch(() => {});
+    }
   }
 
   async rejectLocalNetwork({ ownerUid, networkId, docPath = '', networkName, reason, fcmToken = '' }) {
@@ -3877,13 +3956,23 @@ class FirebaseService {
     });
     if (!res.ok) throw new Error(`تعذر رفض الشبكة (${res.status})`);
     await this.bumpNetworksVersion();
-    await this.sendPersonalNotification(ownerUid, {
-      title: 'إشعار بخصوص طلب إضافة شبكة',
-      body: `نعتذر، لم تتم الموافقة على طلب شبكتك (${networkName}). السبب: ${cleanReason}.`,
-      type: 'network',
-      data: { networkName, reason: cleanReason },
-      fcmToken
-    }).catch(() => {});
+    const netRejTpl = await this._resolvePanelNotification(
+      'network_rejected',
+      { networkName, reason: cleanReason },
+      {
+        title: 'إشعار بخصوص طلب إضافة شبكة',
+        body: `نعتذر، لم تتم الموافقة على طلب شبكتك (${networkName}). السبب: ${cleanReason}.`
+      }
+    );
+    if (netRejTpl.enabled) {
+      await this.sendPersonalNotification(ownerUid, {
+        title: netRejTpl.title,
+        body: netRejTpl.body,
+        type: 'network',
+        data: { networkName, reason: cleanReason },
+        fcmToken
+      }).catch(() => {});
+    }
   }
 
   async updateLocalNetworkSettings({ ownerUid, networkId, docPath = '', name, location, isSalesPaused }) {

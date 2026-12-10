@@ -3,6 +3,7 @@ import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { sendUserDeviceNotification } from './_notify.js';
+import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -658,16 +659,28 @@ export default async function handler(req, res) {
       );
       if (newlyApproved) {
         await patchUserDoc(customerUid, { mustVerifyAccount: false }, token);
-        await sendUserDeviceNotification({
-          accessToken: token,
-          projectId: FIREBASE_PROJECT_ID,
-          firestoreBase: FIRESTORE_BASE,
-          uid: customerUid,
-          title: 'تم اعتماد جهازك بنجاح',
-          body: 'تهانينا! تمت الموافقة على جهازك من قبل الوكيل، يمكنك الآن الدخول إلى حسابك ومتابعة خدماتك.',
-          type: 'device_approved',
-          data: { approvedBy: 'agent' },
-        });
+        const msgCfg = await getMessagesConfig();
+        const devTpl = resolveNotificationTemplate(
+          msgCfg,
+          'device_approved_agent',
+          {},
+          {
+            title: 'تم اعتماد جهازك بنجاح',
+            body: 'تهانينا! تمت الموافقة على جهازك من قبل الوكيل، يمكنك الآن الدخول إلى حسابك ومتابعة خدماتك.',
+          }
+        );
+        if (devTpl.enabled !== false) {
+          await sendUserDeviceNotification({
+            accessToken: token,
+            projectId: FIREBASE_PROJECT_ID,
+            firestoreBase: FIRESTORE_BASE,
+            uid: customerUid,
+            title: devTpl.title,
+            body: devTpl.body,
+            type: 'device_approved',
+            data: { approvedBy: 'agent' },
+          });
+        }
       }
       return res.status(200).json({ success: true, devices: sanitized });
     }
