@@ -45,6 +45,14 @@ async function finalizeProviderResult(
     if (txId) {
       if (code === '0') {
         await markTransactionCompleted(uid, { transId: txId }).catch(() => null);
+      } else if (data.topUpDelivered === true) {
+        const deliveredDesc = String(
+          data.resultDesc || 'تم تسديد الرصيد للرقم بنجاح، لكن تعذر تفعيل الباقة.'
+        ).trim();
+        await markTransactionCompleted(uid, {
+          transId: txId,
+          notes: deliveredDesc,
+        }).catch(() => null);
       } else if (code !== '1') {
         const reasonText = String(data.resultDesc || 'فشلت العملية').trim();
         const refundRes = await handleRefund(uid, {

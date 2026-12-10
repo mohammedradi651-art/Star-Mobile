@@ -1363,6 +1363,9 @@ export default async function handler(req, res) {
       backurl: `https://wefaq2.vercel.app/api/webhook?userId=${user.uid}&uid=${user.uid}&transid=${transid}`,
     };
 
+    let topupDelivered = false;
+    let topupDeliveredAmount = 0;
+
     if (parsed.service === 'yemen' || parsed.service === 'yemen_north') {
       if (parsed.isBalanceActivation) {
         payload.action = 'billoffer';
@@ -1377,14 +1380,15 @@ export default async function handler(req, res) {
           payload.amount = String(baseAmount);
         } else {
           // يوجد سلفة مع تفعيل من الرصيد
-          if (baseAmount > 0) {
+          const topupSendAmount = baseAmount + (liveSolfa > 0 ? liveSolfa : 0);
+          if (topupSendAmount > 0) {
             const topupTid = `${transid.slice(0, 7)}8`;
             const topupRes = await handleYrbsoTelecom({
               service: parsed.service,
               action: 'bill',
               mobile: parsed.target,
               transid: topupTid,
-              amount: String(baseAmount),
+              amount: String(topupSendAmount),
               backurl: payload.backurl,
             });
             const topupCode = String(topupRes?.data?.resultCode ?? '');
@@ -1400,9 +1404,13 @@ export default async function handler(req, res) {
               }).catch(() => null);
               return res.status(200).json({ success: false, refunded: true, error: failDesc });
             }
+            topupDelivered = true;
+            topupDeliveredAmount = topupSendAmount;
           }
-          payload.solfa = 'Y';
-          payload.amount = String(officialPkgAmount);
+          if (baseAmount === 0 && liveSolfa > 0) {
+            // تم سداد السلفة فقط، نفّذ الباقة من الرصيد مباشرة
+            payload.amount = String(officialPkgAmount);
+          }
         }
       } else if (parsed.isPackage) {
         payload.action = 'billoffer';
@@ -1413,7 +1421,8 @@ export default async function handler(req, res) {
         payload.amount = String(officialPkgAmount);
       } else {
         payload.action = 'bill';
-        payload.amount = String(baseAmount);
+        const billSendAmount = baseAmount + (liveSolfa > 0 ? liveSolfa : 0);
+        payload.amount = String(billSendAmount);
         if (parsed.isFawry) {
           payload.israsid = '1';
         }
@@ -1452,6 +1461,52 @@ export default async function handler(req, res) {
       : (parsed.itemCategory || 'رصيد');
     const opName = parsed.opName || parsed.label;
     const opTitle = 'سداد فاتورة';
+
+    const isTopUpDeliveredOnly =
+      !providerOk &&
+      !providerPending &&
+      (topupDelivered || providerRes?.data?.topUpDelivered === true);
+
+    if (isTopUpDeliveredOnly) {
+      const deliveredAmt = topupDeliveredAmount || Number(providerRes?.data?.deliveredAmount || baseAmount || 0);
+      const deliveredMsg = `تم تسديد الرصيد (${deliveredAmt} ر.ي) للرقم ${parsed.target} بنجاح، لكن تعذر تفعيل الباقة: ${providerDesc || 'الرصيد المتبقي غير كافٍ'}.`;
+      await appendUserHistory(user.uid, {
+        id: transid,
+        transid,
+        t: opTitle,
+        op: opName,
+        net: parsed.label,
+        cat: itemCat,
+        a: totalRequiredAmount,
+        pb: prevBalance,
+        nb: newBalance,
+        d: yemenIsoNow(),
+        s: 'completed',
+        r: 'جاهز',
+        readiness: 'جاهز',
+        ph: parsed.target,
+        solfaAmount: effectiveSolfa > 0 ? effectiveSolfa : null,
+        note: deliveredMsg,
+      }, token);
+      await appendAdminOfflineLog({
+        senderPhone,
+        rawCode,
+        service: `${parsed.label} - ${itemCat}`,
+        target: parsed.target,
+        amount: totalRequiredAmount,
+        success: true,
+        pending: false,
+        reason: deliveredMsg,
+        time: yemenReadableNow(),
+        transid,
+      }, token);
+      await dispatchSmsViaAdmin({
+        templateKey: 'offline_success',
+        phone: senderPhone,
+        customMessage: deliveredMsg,
+      }).catch(() => null);
+      return res.status(200).json({ success: true, topUpDelivered: true, message: deliveredMsg });
+    }
 
     if (!providerOk && !providerPending) {
       if (totalRequiredAmount > 0) {

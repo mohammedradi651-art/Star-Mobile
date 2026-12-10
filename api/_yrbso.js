@@ -368,7 +368,19 @@ export async function handleYrbsoTelecom(body = {}) {
           },
           ymCfg
         );
-        return { httpStatus, data: normalizeYrbsoResponse(data, 'billoffer', transid) };
+        const normOffer = normalizeYrbsoResponse(data, 'billoffer', transid);
+        if (normOffer.resultCode !== '0' && normOffer.resultCode !== '1') {
+          return {
+            httpStatus,
+            data: {
+              ...normOffer,
+              topUpDelivered: true,
+              deliveredAmount: Number(body.amount),
+              resultDesc: `تم تسديد الرصيد (${body.amount} ريال) إلى الرقم بنجاح، لكن تعذر تفعيل الباقة: ${normOffer.resultDesc || 'الرصيد المتبقي غير كافٍ لتفعيل الباقة'}`,
+            },
+          };
+        }
+        return { httpStatus, data: normOffer };
       }
 
       const hasSolfa =
