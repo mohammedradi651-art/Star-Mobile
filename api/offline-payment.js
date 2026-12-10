@@ -227,15 +227,30 @@ async function appendUserHistory(uid, entry, token) {
     const histDoc = await fsGetDoc(`users/${uid}/transactions/history`, token);
     const list = Array.isArray(histDoc?.list) ? [...histDoc.list] : [];
     list.unshift(entry);
+    let kept = list;
+    let nextPart = Math.max(2, Number(histDoc?.nextPart || 2));
+    if (list.length > 2500) {
+      const sorted = [...list].sort((a, b) => (Date.parse(b?.d || 0) || 0) - (Date.parse(a?.d || 0) || 0));
+      kept = sorted.slice(0, 100);
+      const overflow = sorted.slice(100);
+      await fsSetDoc(
+        `users/${uid}/transactions/history${nextPart}`,
+        { list: overflow, schema: 'compact_v1', lastUpdated: new Date().toISOString() },
+        token,
+        ['list', 'schema', 'lastUpdated']
+      );
+      nextPart += 1;
+    }
     await fsSetDoc(
       `users/${uid}/transactions/history`,
       {
-        list: list.slice(0, 500),
+        list: kept,
         schema: 'compact_v1',
+        nextPart,
         lastUpdated: new Date().toISOString(),
       },
       token,
-      ['list', 'schema', 'lastUpdated']
+      ['list', 'schema', 'nextPart', 'lastUpdated']
     );
   } catch (e) {
     console.error('[offline-payment] appendUserHistory error:', e);
