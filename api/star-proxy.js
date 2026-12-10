@@ -174,18 +174,12 @@ async function validateGameAgainstCatalog(body, idToken, uid) {
   }
 
   const transid = String(body.transid || '').trim();
-  const historyResponse = await fetch(
-    `${baseUrl}/users/${encodeURIComponent(uid)}/transactions/history`,
-    { headers: { Authorization: `Bearer ${idToken}` } }
+  const transaction = await findTransactionInHistoryShards(
+    baseUrl,
+    uid,
+    idToken,
+    (item) => String(item?.id || '') === transid
   );
-  if (!historyResponse.ok) {
-    throw new Error('تعذر التحقق من عملية خصم الرصيد.');
-  }
-  const historyDocument = await historyResponse.json();
-  const history = decodeFirestoreFields(historyDocument.fields || {});
-  const transaction = Array.isArray(history.list)
-    ? history.list.find((item) => String(item?.id || '') === transid)
-    : null;
   const minimumAmount = Number(category.price);
   if (
     !transaction ||
@@ -204,23 +198,49 @@ async function validateGameAgainstCatalog(body, idToken, uid) {
   return { game, category };
 }
 
+async function findTransactionInHistoryShards(baseUrl, uid, idToken, predicate) {
+  const basePath = `${baseUrl}/users/${encodeURIComponent(uid)}/transactions/history`;
+  const baseRes = await fetch(basePath, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!baseRes.ok) {
+    throw new Error('تعذر التحقق من عملية خصم الرصيد.');
+  }
+  const baseDoc = await baseRes.json();
+  const baseHistory = decodeFirestoreFields(baseDoc.fields || {});
+  const activePart = Math.max(0, Number(baseHistory.activePart || 0));
+
+  for (let part = activePart; part >= 0; part--) {
+    let hist = baseHistory;
+    if (part > 0) {
+      const partRes = await fetch(`${basePath}${part}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!partRes.ok) continue;
+      const partDoc = await partRes.json();
+      hist = decodeFirestoreFields(partDoc.fields || {});
+    }
+    const list = Array.isArray(hist.list) ? hist.list : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i];
+      if (item && typeof item === 'object' && predicate(item)) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
 async function validateTelecomAgainstHistory(body, idToken, uid) {
   const transid = String(body.transid || '').trim();
   if (!transid) {
     return { error: 'رقم العملية مطلوب للتحقق من الخصم.' };
   }
   const { baseUrl } = getFirebaseConfig();
-  const historyResponse = await fetch(
-    `${baseUrl}/users/${encodeURIComponent(uid)}/transactions/history`,
-    { headers: { Authorization: `Bearer ${idToken}` } }
-  );
-  if (!historyResponse.ok) {
-    throw new Error('تعذر التحقق من عملية خصم الرصيد.');
-  }
-  const historyDocument = await historyResponse.json();
-  const history = decodeFirestoreFields(historyDocument.fields || {});
-  const list = Array.isArray(history.list) ? history.list : [];
-  const transaction = list.find(
+  const transaction = await findTransactionInHistoryShards(
+    baseUrl,
+    uid,
+    idToken,
     (item) =>
       String(item?.transid || '') === transid ||
       String(item?.id || '') === transid
