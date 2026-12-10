@@ -5163,6 +5163,7 @@ class AppController {
       { key: 'aden_net', label: 'عدن نت', group: 'الاتصالات', logo: 'assets/images/aden.png', color: '#0891b2' },
       { key: 'internet_and_telephone', label: 'الهاتف الثابت والإنترنت الأرضي', group: 'الاتصالات', logo: 'assets/images/hatf.png', color: '#0d9488' },
       { key: 'networks', label: 'الشبكات (كروت الواي فاي)', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_shbkat.png', color: '#db2777' },
+      { key: 'baity_networks', label: 'شبكات بيتي', group: 'الخدمات المحلية والمالية', logo: 'assets/images/service_shbkat.png', color: '#059669' },
       { key: 'alwadi', label: 'منظومة الوادي', group: 'الخدمات المحلية والمالية', logo: 'assets/images/wadi.jpg', color: '#ea580c' },
       { key: 'electricity', label: 'سداد الكهرباء', group: 'الخدمات المحلية والمالية', logo: 'assets/images/khrba.jpg', color: '#d97706' },
       { key: 'water', label: 'سداد الماء', group: 'الخدمات المحلية والمالية', logo: 'assets/images/maa.jpg', color: '#0284c7' },
