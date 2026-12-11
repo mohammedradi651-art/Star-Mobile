@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
+import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -725,7 +726,7 @@ export async function handleRefund(uid, body) {
 export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد المبلغ بنجاح !' } = {}) {
   const tid = String(transId || '').trim();
   if (!uid || !tid) return { ok: false };
-  return runFirestoreTransaction(async (accessToken, tx) => {
+  const result = await runFirestoreTransaction(async (accessToken, tx) => {
     const found = await findTransactionShardInTx(
       accessToken,
       uid,
@@ -736,7 +737,7 @@ export async function markTransactionCompleted(uid, { transId, notes = 'تم ت�
     const { historyPath, list, foundIdx } = found;
     const item = { ...list[foundIdx] };
     if (String(item.s || '') !== 'pending') {
-      return { writes: [], response: { ok: true, alreadyUpdated: true } };
+      return { writes: [], response: { ok: true, alreadyUpdated: true, item } };
     }
     item.s = 'completed';
     item.r = 'جاهز';
@@ -757,9 +758,13 @@ export async function markTransactionCompleted(uid, { transId, notes = 'تم ت�
           currentDocument: { exists: true },
         },
       ],
-      response: { ok: true },
+      response: { ok: true, item },
     };
   });
+  if (result?.ok && result.item) {
+    await recordCommissionEntryIfEligible(uid, result.item).catch(() => null);
+  }
+  return result;
 }
 
 async function handleTransfer(uid, body) {

@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig, getSecrets } from './_env.js';
 import { handleYrbsoTelecom } from './_yrbso.js';
+import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import {
   verifyAdminFirebaseIdToken,
   verifyFirebaseIdToken,
@@ -1107,7 +1108,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   await fsSetDoc(cardsDocPath, { cards, updatedAt: new Date().toISOString() }, token, ['cards', 'updatedAt']);
   await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
 
-  await appendUserHistory(user.uid, {
+  const localCardTx = {
     id: transid,
     t: 'شراء كرت شبكة',
     op: 'شراء كرت شبكة',
@@ -1123,7 +1124,9 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     card: cardNo,
     ph: parsed.target || senderPhone,
     note: `${networkName} - ${className}`,
-  }, token);
+  };
+  await appendUserHistory(user.uid, localCardTx, token);
+  await recordCommissionEntryIfEligible(user.uid, localCardTx, token).catch(() => null);
   await appendAdminOfflineLog({
     senderPhone,
     rawCode,
@@ -1458,7 +1461,7 @@ export default async function handler(req, res) {
     if (isTopUpDeliveredOnly) {
       const deliveredAmt = topupDeliveredAmount || Number(providerRes?.data?.deliveredAmount || baseAmount || 0);
       const deliveredMsg = `تم تسديد الرصيد (${deliveredAmt} ر.ي) للرقم ${parsed.target} بنجاح، لكن تعذر تفعيل الباقة: ${providerDesc || 'الرصيد المتبقي غير كافٍ'}.`;
-      await appendUserHistory(user.uid, {
+      const deliveredTx = {
         id: transid,
         transid,
         t: opTitle,
@@ -1476,7 +1479,9 @@ export default async function handler(req, res) {
         ph: parsed.target,
         solfaAmount: effectiveSolfa > 0 ? effectiveSolfa : null,
         note: deliveredMsg,
-      }, token);
+      };
+      await appendUserHistory(user.uid, deliveredTx, token);
+      await recordCommissionEntryIfEligible(user.uid, deliveredTx, token).catch(() => null);
       await appendAdminOfflineLog({
         senderPhone,
         rawCode,
@@ -1540,7 +1545,7 @@ export default async function handler(req, res) {
     const txStatus = providerPending ? 'pending' : 'completed';
     const txReadiness = providerPending ? 'قيد الانتظار' : 'جاهز';
 
-    await appendUserHistory(user.uid, {
+    const finalSmsTx = {
       id: transid,
       transid,
       t: opTitle,
@@ -1558,7 +1563,11 @@ export default async function handler(req, res) {
       ph: parsed.target,
       solfaAmount: effectiveSolfa > 0 ? effectiveSolfa : null,
       note: `${parsed.label} - ${itemCat} - ${parsed.target}`,
-    }, token);
+    };
+    await appendUserHistory(user.uid, finalSmsTx, token);
+    if (!providerPending) {
+      await recordCommissionEntryIfEligible(user.uid, finalSmsTx, token).catch(() => null);
+    }
     await appendAdminOfflineLog({
       senderPhone,
       rawCode,

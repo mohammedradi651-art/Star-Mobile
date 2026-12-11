@@ -2,6 +2,14 @@ import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { isAdminAuthorized } from './_auth.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
+import {
+  matchRate,
+  resolveEffectiveRate,
+  isTxCompletedStrict,
+  isNorthGatewayTx,
+  toYemenYmdAndMonthKey,
+  appendCommissionEntriesToMonthDoc,
+} from './_commissions-ledger.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -373,42 +381,91 @@ export default async function handler(req, res) {
       const activatedMs = agentActivatedAt ? Date.parse(agentActivatedAt) : NaN;
 
       const targetUids = [uid, ...(childrenByAgent.get(uid) || [])];
-      let totalCol = 0;
-      let totalCom = 0;
+      const monthKey = `${targetYmd.slice(5, 7)}-${targetYmd.slice(0, 4)}`;
+      const entriesToSync = [];
 
       for (const targetId of targetUids) {
-        const histRes = await fetch(
+        const baseHistRes = await fetch(
           `${FIREBASE_CONFIG.baseUrl}/users/${targetId}/transactions/history`,
           { headers: { Authorization: `Bearer ${accessToken}` } }
         );
-        if (!histRes.ok) continue;
-        const histJson = await histRes.json();
-        const list = fromFsValue(histJson.fields?.list);
-        if (!Array.isArray(list)) continue;
-
-        for (const tx of list) {
-          if (!isTxCompletedStrict(tx)) continue;
-          if (isNorthGatewayTx(tx)) continue;
-          const dir = String(tx.dir || tx.direction || '').toLowerCase();
-          const typeStr = String(tx.t || tx.transactionType || '');
-          if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
-
-          const rawDate = String(tx.d || tx.date || tx.createdAt || '');
-          if (!rawDate.startsWith(targetYmd)) continue;
-          if (!Number.isNaN(activatedMs)) {
-            const txMs = Date.parse(rawDate);
-            if (!Number.isNaN(txMs) && txMs < activatedMs) continue;
+        if (!baseHistRes.ok) continue;
+        const baseHistJson = await baseHistRes.json();
+        const activePart = Math.max(0, Number(fromFsValue(baseHistJson.fields?.activePart) || 0));
+        const allLists = [fromFsValue(baseHistJson.fields?.list)];
+        for (let part = activePart; part >= 1; part--) {
+          const pRes = await fetch(
+            `${FIREBASE_CONFIG.baseUrl}/users/${targetId}/transactions/history${part}`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+          );
+          if (pRes.ok) {
+            const pJson = await pRes.json();
+            allLists.push(fromFsValue(pJson.fields?.list));
           }
+        }
 
-          const matched = matchRate(tx, rates);
-          if (!matched) continue;
-          const effRate = resolveEffectiveRate(matched, rawDate);
-          if (effRate <= 0) continue;
-          const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
-          if (!amt) continue;
+        for (const list of allLists) {
+          if (!Array.isArray(list)) continue;
+          for (const tx of list) {
+            if (!isTxCompletedStrict(tx)) continue;
+            if (isNorthGatewayTx(tx)) continue;
+            const dir = String(tx.dir || tx.direction || '').toLowerCase();
+            const typeStr = String(tx.t || tx.transactionType || '');
+            if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
 
-          totalCol += amt;
-          totalCom += amt * effRate;
+            const rawDate = String(tx.d || tx.date || tx.createdAt || '');
+            const { ymd } = toYemenYmdAndMonthKey(rawDate);
+            if (ymd !== targetYmd) continue;
+            if (!Number.isNaN(activatedMs)) {
+              const txMs = Date.parse(rawDate);
+              if (!Number.isNaN(txMs) && txMs < activatedMs) continue;
+            }
+
+            const matched = matchRate(tx, rates);
+            if (!matched) continue;
+            const effRate = resolveEffectiveRate(matched, rawDate);
+            if (effRate <= 0) continue;
+            const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
+            if (!amt) continue;
+
+            const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${entriesToSync.length}`).trim();
+            entriesToSync.push({
+              txId,
+              date: rawDate,
+              ymd,
+              serviceName: String(matched.service || ''),
+              rate: effRate,
+              amount: amt,
+              commission: Math.round(amt * effRate * 10000) / 10000,
+              sourceUid: targetId,
+              targetPhone: String(tx.ph || tx.targetPhone || tx.recipientPhoneNumber || ''),
+              net: String(tx.net || tx.network || ''),
+              cat: String(tx.cat || tx.category || tx.itemType || ''),
+            });
+          }
+        }
+      }
+
+      if (entriesToSync.length > 0) {
+        await appendCommissionEntriesToMonthDoc(uid, monthKey, entriesToSync, accessToken).catch(() => null);
+      }
+
+      let totalCol = 0;
+      let totalCom = 0;
+      const monthRes = await fetch(
+        `${FIREBASE_CONFIG.baseUrl}/users/${uid}/commissions/${monthKey}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (monthRes.ok) {
+        const mDoc = await monthRes.json();
+        const mEntries = fromFsValue(mDoc.fields?.entries);
+        if (Array.isArray(mEntries)) {
+          for (const e of mEntries) {
+            if (String(e?.ymd || '') === targetYmd) {
+              totalCol += Number(e?.amount || 0);
+              totalCom += Number(e?.commission || 0);
+            }
+          }
         }
       }
 
