@@ -3,6 +3,7 @@ import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig, getSecrets } from './_env.js';
 import { handleYrbsoTelecom } from './_yrbso.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
+import { handleOrderWithRetry } from './baitynet.js';
 import {
   verifyAdminFirebaseIdToken,
   verifyFirebaseIdToken,
@@ -888,7 +889,7 @@ function resolveCatalogPackageInfo(appConfig, companyKey, offerId, fallbackPrice
 async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token }) {
   const basePrice = Number(parsed.amount);
   const appConfig = await getAppConfigCached(token);
-  const rate = getRateForService(appConfig, 'local_networks', senderPhone);
+  const rate = getRateForService(appConfig, parsed.isExternal ? 'baity_networks' : 'local_networks', senderPhone);
   const price = rate > 0 ? Math.round(basePrice * rate * 100) / 100 : basePrice;
   const prevBalance = Number(user.balance || 0);
   const transid = `${Date.now().toString().slice(-8)}${Math.floor(1000 + Math.random() * 9000)}`;
@@ -946,11 +947,74 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   }
 
   if (parsed.isExternal) {
+    const newBalance = Math.round((prevBalance - price) * 100) / 100;
+    await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+
     let extOk = false;
     let extCardNo = '';
     let extNetName = networkName;
     let extClassName = defaultClassName;
-    let extErrMsg = 'خدمة كروت الشبكات الخارجية غير متاحة حالياً.';
+    let extErrMsg = 'تعذر شراء الكرت من مزود شبكات بيتي.';
+
+    const classNum = Number(parsed.classId);
+    if (!Number.isInteger(classNum) || classNum <= 0) {
+      extErrMsg = 'رقم الفئة غير صالح لشبكات بيتي.';
+    } else {
+      const baityRes = await handleOrderWithRetry({
+        classId: classNum,
+        idempotencyKey: transid,
+        externalRef: transid,
+      });
+      const bBody = baityRes?.body || {};
+      if (bBody.ok === true && bBody.order) {
+        extOk = true;
+        const cardObj = bBody.order.card || {};
+        const cid = String(cardObj.cardID || '').trim();
+        const cpass = String(cardObj.cardPass || '').trim();
+        extCardNo = cpass ? `${cid} / ${cpass}` : cid;
+        extNetName = String(bBody.order.networkName || networkName);
+        extClassName = String(bBody.order.className || defaultClassName);
+      } else if (bBody.canRefundCustomer === false) {
+        const pendingMsg = bBody.message || 'طلب الكرت قيد المعالجة من المزود.';
+        await appendUserHistory(user.uid, {
+          id: transid,
+          t: 'شراء كرت شبكة',
+          op: 'شراء كرت شبكة',
+          rateServiceKey: 'baity_networks',
+          a: price,
+          pb: prevBalance,
+          nb: newBalance,
+          d: yemenIsoNow(),
+          s: 'pending',
+          r: 'قيد الانتظار',
+          net: extNetName,
+          cat: extClassName,
+          ph: parsed.target || senderPhone,
+          note: `${extNetName} - ${extClassName} (${pendingMsg})`,
+        }, token);
+        await appendAdminOfflineLog({
+          senderPhone,
+          rawCode,
+          service: `${extNetName} - ${extClassName}`,
+          target: parsed.target || senderPhone,
+          amount: price,
+          success: false,
+          pending: true,
+          reason: pendingMsg,
+          time: yemenReadableNow(),
+          newBalance,
+          transid,
+        }, token);
+        await dispatchSmsViaAdmin({
+          templateKey: 'offline_pending',
+          phone: senderPhone,
+          customMessage: `طلب كرت شبكة (${extClassName}) قيد المعالجة لدى المزود وسيتم تأكيده قريباً.`,
+        }).catch(() => null);
+        return { status: 200, body: { success: false, pending: true, error: pendingMsg } };
+      } else if (bBody.message) {
+        extErrMsg = String(bBody.message);
+      }
+    }
 
     if (!extOk) {
       await fsSetDoc(`users/${user.uid}`, { balance: prevBalance }, token, ['balance']);

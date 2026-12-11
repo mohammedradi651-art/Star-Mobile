@@ -116,7 +116,7 @@ function formatErrorPayload(httpStatus, json, fallbackAr) {
   };
 }
 
-async function handleOrderWithRetry({ classId, idempotencyKey, externalRef }) {
+export async function handleOrderWithRetry({ classId, idempotencyKey, externalRef }) {
   const payload = {
     data: {
       class: Number(classId),
