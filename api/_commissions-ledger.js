@@ -8,6 +8,8 @@ let cachedToken = null;
 let cachedTokenExp = 0;
 let cachedRates = null;
 let cachedRatesAt = 0;
+let cachedAppConfig = null;
+let cachedAppConfigAt = 0;
 
 export async function getFirestoreAccessToken() {
   const now = Math.floor(Date.now() / 1000);
@@ -318,6 +320,58 @@ export async function getAdvancedRates(accessToken) {
   return cachedRates;
 }
 
+export async function getAppConfigForCommissions(accessToken) {
+  if (cachedAppConfig && Date.now() - cachedAppConfigAt < 30000) return cachedAppConfig;
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/Lineage/app_config`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return cachedAppConfig || {};
+  const doc = await res.json();
+  const out = {};
+  for (const [k, v] of Object.entries(doc.fields || {})) {
+    out[k] = fromFsValue(v);
+  }
+  cachedAppConfig = out;
+  cachedAppConfigAt = Date.now();
+  return cachedAppConfig;
+}
+
+export function resolveCommissionableAmount(paidAmt, serviceName, appConfig, userPhone = '') {
+  const s = String(serviceName || '').trim().toLowerCase();
+  let configKey = '';
+  if (s.includes('كهرباء')) configKey = 'electricity';
+  else if (s.includes('ماء') || s.includes('مياه')) configKey = 'water';
+  if (!configKey) return paidAmt;
+
+  let appRate = 0;
+  const phoneDigits = String(userPhone || '').replace(/\D/g, '');
+  if (phoneDigits && appConfig?.custom_rates && typeof appConfig.custom_rates === 'object') {
+    for (const [rawKey, userRules] of Object.entries(appConfig.custom_rates)) {
+      const keyClean = String(rawKey).replace(/\D/g, '');
+      if (keyClean && phoneDigits.endsWith(keyClean) && userRules && Number(userRules[configKey]) > 0) {
+        appRate = Number(userRules[configKey]);
+        break;
+      }
+    }
+  }
+  if (!appRate && phoneDigits && Array.isArray(appConfig?.vip_numbers) && appConfig?.vip_rates) {
+    const isVip = appConfig.vip_numbers.some((v) => {
+      const vClean = String(v).replace(/\D/g, '');
+      return vClean && phoneDigits.endsWith(vClean);
+    });
+    if (isVip && Number(appConfig.vip_rates[configKey]) > 0) {
+      appRate = Number(appConfig.vip_rates[configKey]);
+    }
+  }
+  if (!appRate && appConfig?.rates && Number(appConfig.rates[configKey]) > 0) {
+    appRate = Number(appConfig.rates[configKey]);
+  }
+  if (appRate > 1) {
+    return Math.round((paidAmt / appRate) * 100) / 100;
+  }
+  return paidAmt;
+}
+
 export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newEntries, accessToken) {
   if (!agentUid || !monthKey || !Array.isArray(newEntries) || newEntries.length === 0) return false;
   const url = `${FIREBASE_CONFIG.baseUrl}/users/${encodeURIComponent(agentUid)}/commissions/${encodeURIComponent(monthKey)}`;
@@ -415,8 +469,11 @@ export async function recordCommissionEntryIfEligible(uid, tx, tokenOverride = n
     const effRate = resolveEffectiveRate(matched, rawDate);
     if (effRate <= 0) return false;
 
-    const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
-    if (!amt) return false;
+    const rawPaidAmt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
+    if (!rawPaidAmt) return false;
+    const appConfig = await getAppConfigForCommissions(accessToken);
+    const userPhone = String(fromFsValue(fields.phoneNumber) || fromFsValue(fields.phone) || '');
+    const amt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig, userPhone);
 
     const { ymd, monthKey } = toYemenYmdAndMonthKey(rawDate);
     const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${Date.now()}`).trim();

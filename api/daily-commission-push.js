@@ -9,6 +9,8 @@ import {
   isNorthGatewayTx,
   toYemenYmdAndMonthKey,
   appendCommissionEntriesToMonthDoc,
+  getAppConfigForCommissions,
+  resolveCommissionableAmount,
 } from './_commissions-ledger.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
@@ -337,6 +339,7 @@ export default async function handler(req, res) {
     if (rates.length === 0) {
       return res.status(200).json({ ok: true, targetYmd, sentCount: 0, reason: 'no_rates_configured' });
     }
+    const appConfig = await getAppConfigForCommissions(accessToken);
 
     const userDocs = [];
     let pageToken = '';
@@ -425,8 +428,9 @@ export default async function handler(req, res) {
             if (!matched) continue;
             const effRate = resolveEffectiveRate(matched, rawDate);
             if (effRate <= 0) continue;
-            const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
-            if (!amt) continue;
+            const rawPaidAmt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
+            if (!rawPaidAmt) continue;
+            const amt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig);
 
             const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${entriesToSync.length}`).trim();
             entriesToSync.push({
