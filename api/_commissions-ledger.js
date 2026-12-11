@@ -191,6 +191,14 @@ export function matchRate(tx, rates) {
     if (cardMatch) return cardMatch;
   }
 
+  if (isNorthGatewayTx(tx)) {
+    return (
+      findByKeywords(['موبايل', 'الشمال']) ||
+      findByKeywords(['بوابة الشمال']) ||
+      findByKeywords(['موبايل', 'شمال'])
+    );
+  }
+
   if (rateServiceKey.startsWith('yemen_mobile') || text.includes('موبايل') || text.includes('yemen') || text.includes('مزايا')) {
     if (rateServiceKey === 'yemen_mobile_fawry' || text.includes('فوري')) {
       return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
@@ -222,14 +230,13 @@ export function matchRate(tx, rates) {
   if (text.includes('مياه') || text.includes('ماء')) {
     return findByKeywords(['ماء']) || findByKeywords(['مياه']);
   }
-  if (text.includes('ببجي') || text.includes('pubg')) {
-    return findByKeywords(['ببجي']);
-  }
-  if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
-    return findByKeywords(['فري فاير']);
-  }
   if (
     rateServiceKey === 'games' ||
+    text.includes('ببجي') ||
+    text.includes('pubg') ||
+    text.includes('فري فاير') ||
+    text.includes('freefire') ||
+    text.includes('free fire') ||
     text.includes('لعب') ||
     text.includes('ألعاب') ||
     text.includes('العاب') ||
@@ -348,7 +355,9 @@ export function resolveCommissionableAmount(paidAmt, serviceName, appConfig, use
     else if (!s.includes('وحدات')) configKeys = ['sabafon_general', 'sabafon'];
   }
   else if (s.includes('يمن فورجي') || s.includes('4g')) configKeys = ['yemen_4g'];
-  else if (s.includes('يمن موبايل')) configKeys = ['yemen_mobile'];
+  else if (s.includes('يمن موبايل')) {
+    configKeys = (s.includes('الشمال') || s.includes('شمال')) ? ['yemen_mobile_north', 'yemen_mobile'] : ['yemen_mobile'];
+  }
   else if (s.includes('واي')) configKeys = s.includes('باقات') ? ['y_packages', 'y_credit', 'why'] : ['y_credit', 'y_packages', 'why'];
   else if (s.includes('عدن نت')) configKeys = ['aden_net'];
   else if (s.includes('هاتف') || s.includes('انترنت') || s.includes('إنترنت')) configKeys = ['internet_telephone', 'adsl', 'line'];
@@ -449,7 +458,7 @@ export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newE
 
 export async function recordCommissionEntryIfEligible(uid, tx, tokenOverride = null) {
   try {
-    if (!uid || !tx || !isTxCompletedStrict(tx) || isNorthGatewayTx(tx)) return false;
+    if (!uid || !tx || !isTxCompletedStrict(tx)) return false;
     const dir = String(tx.dir || tx.direction || '').toLowerCase();
     const typeStr = String(tx.t || tx.transactionType || '');
     if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) {

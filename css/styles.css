@@ -2008,7 +2008,7 @@ body.dark-mode .bank-select-card.selected {
 
 .rates-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
   gap: 16px;
 }
 
@@ -2018,8 +2018,8 @@ body.dark-mode .bank-select-card.selected {
   border-radius: 14px;
   padding: 16px 18px;
   display: flex;
-  align-items: center;
-  gap: 16px;
+  align-items: flex-start;
+  gap: 14px;
   transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
   box-shadow: 0 1px 3px rgba(0,0,0,0.03);
 }
@@ -2077,14 +2077,24 @@ body.dark-mode .bank-select-card.selected {
 
 .service-rate-inputs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .rates-grid {
+    grid-template-columns: 1fr;
+  }
+  .service-rate-inputs {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .rate-input-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .rate-input-label {
@@ -2094,6 +2104,9 @@ body.dark-mode .bank-select-card.selected {
   display: flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rate-input-wrapper {

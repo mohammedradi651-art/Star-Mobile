@@ -2963,7 +2963,7 @@ class AppController {
   getCommissionServiceMapping(key) {
     const map = {
       yemen_mobile: ['يمن موبايل - رصيد', 'يمن موبايل - فوري', 'يمن موبايل - باقات'],
-      yemen_mobile_north: [],
+      yemen_mobile_north: ['يمن موبايل - بوابة الشمال'],
       yemen_4g: ['يمن فورجي'],
       you_general: ['يو - رصيد', 'يو - فوري', 'يو - باقات'],
       you_unified: ['باقات الربط الموحد'],
@@ -2979,7 +2979,7 @@ class AppController {
       baity_networks: ['شبكات بيتي'],
       electricity: ['الكهرباء'],
       water: ['الماء'],
-      games: ['ببجي موبايل', 'فري فاير', 'الألعاب']
+      games: ['الألعاب']
     };
     return map[key] || [];
   }
@@ -4130,14 +4130,19 @@ class AppController {
       if (Object.keys(commUpdates).length > 0) {
         const baseAdvRates = await this.firebase.fetchAdvancedCommissionsConfig();
         const existingSet = new Set();
-        const mergedAdvRates = (baseAdvRates || []).map(item => {
-          const svcName = String(item?.service || '').trim();
-          existingSet.add(svcName);
-          if (commUpdates[svcName] !== undefined) {
-            return { ...item, service: svcName, rate: commUpdates[svcName] };
-          }
-          return item;
-        });
+        const mergedAdvRates = (baseAdvRates || [])
+          .filter(item => {
+            const n = String(item?.service || '').trim();
+            return n !== 'ببجي موبايل' && n !== 'فري فاير';
+          })
+          .map(item => {
+            const svcName = String(item?.service || '').trim();
+            existingSet.add(svcName);
+            if (commUpdates[svcName] !== undefined) {
+              return { ...item, service: svcName, rate: commUpdates[svcName] };
+            }
+            return item;
+          });
         for (const [svcName, rateVal] of Object.entries(commUpdates)) {
           if (!existingSet.has(svcName)) {
             mergedAdvRates.push({ service: svcName, rate: rateVal });
@@ -4399,8 +4404,8 @@ class AppController {
           <span style="font-size:12px; color:var(--text-muted);">إدارة نسب الخدمات في قاعدة البيانات، إرسال الإشعارات اليومية (6 صباحاً)، واعتماد العمولات الشهرية للعملاء.</span>
         </div>
         <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="btn-primary" id="saveAdvRatesBtn" onclick="app.saveAdvancedCommissionRates()" style="background:#B20443; border-color:#B20443; padding:10px 22px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.28); font-size:13px;">
-            <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ النسب في السحابة
+          <button class="btn-primary" onclick="app.navigateTo('rates-and-update')" style="background:#B20443; border-color:#B20443; padding:10px 20px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.28); font-size:13px;">
+            <i class="fa-solid fa-sliders" style="margin-left:6px;"></i> تعديل من النسب والتحديث
           </button>
         </div>
       </div>
@@ -4422,21 +4427,21 @@ class AppController {
         <div class="finance-card" style="padding:20px; border-top:3px solid var(--primary);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
             <div>
-              <h3 style="margin:0; font-size:15px; font-weight:800;">جدول نسب العمولات (settings/advanced_commissions)</h3>
-              <p style="margin:4px 0 0; font-size:12px; color:var(--text-muted);">اكتب اسم الخدمة والنسبة العشرية (مثال: 0.02 تعني 2%) ثم اضغط حفظ النسب</p>
+              <h3 style="margin:0; font-size:15px; font-weight:800;">جدول نسب العمولات (مزامنة تلقائية)</h3>
+              <p style="margin:4px 0 0; font-size:12px; color:var(--text-muted);">تُحسب هذه النسب وتُحدَّث تلقائياً من صفحة «تعديل النسب والتحديث» (النسبة العامة − نسبة المزود) ولا تحتاج لإدخال يدوي.</p>
             </div>
-            <button class="btn-secondary" onclick="app.addAdvancedCommissionRow()" style="padding:8px 16px; border-radius:8px; font-weight:700; font-size:12.5px;">
-              <i class="fa-solid fa-plus" style="margin-left:5px;"></i> إضافة خدمة جديدة
-            </button>
+            <span class="badge" style="background:#ecfdf5; color:#047857; padding:6px 12px; border-radius:999px; font-weight:700; font-size:12px;">
+              <i class="fa-solid fa-wand-magic-sparkles" style="margin-left:4px;"></i> تلقائي من النسب والتحديث
+            </span>
           </div>
           <div style="overflow-x:auto;">
             <table style="width:100%; border-collapse:collapse;">
               <thead>
                 <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
-                  <th style="padding:12px; text-align:right; font-size:13px; color:#334155; width:46%;">اسم الخدمة</th>
-                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:20%;">النسبة (مثال: 0.02)</th>
-                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:24%;">الربح من كل 1000 ر.ي</th>
-                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:10%;">إجراء</th>
+                  <th style="padding:12px; text-align:right; font-size:13px; color:#334155; width:44%;">اسم الخدمة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:20%;">نسبة العمولة</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:22%;">الربح من كل 1000 ر.ي</th>
+                  <th style="padding:12px; text-align:center; font-size:13px; color:#334155; width:14%;">المصدر</th>
                 </tr>
               </thead>
               <tbody id="advCommRatesBody">
@@ -4947,26 +4952,29 @@ class AppController {
   _renderAdvancedCommissionRows() {
     const tbody = document.getElementById('advCommRatesBody');
     if (!tbody) return;
-    const rates = this._advRatesCache || [];
+    const rates = (this._advRatesCache || []).filter(r => {
+      const n = String(r?.service || '').trim();
+      return n && n !== 'ببجي موبايل' && n !== 'فري فاير';
+    });
     if (rates.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد خدمات. اضغط "إضافة خدمة جديدة".</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد نسب مسجلة بعد. أدخل نسبة المزود من صفحة «تعديل النسب والتحديث» واضغط حفظ.</td></tr>';
       return;
     }
-    tbody.innerHTML = rates.map((r, idx) => `
+    tbody.innerHTML = rates.map((r) => `
       <tr style="border-bottom:1px solid #f1f5f9;">
-        <td style="padding:8px 10px;">
-          <input type="text" class="form-control adv-rate-name" data-idx="${idx}" value="${String(r.service || '').replace(/"/g, '&quot;')}" placeholder="اسم الخدمة" />
+        <td style="padding:10px 12px; font-weight:700; color:#0f172a; font-size:13px;">
+          ${String(r.service || '')}
         </td>
-        <td style="padding:8px 10px;">
-          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="form-control adv-rate-val" data-idx="${idx}" value="${Number(r.rate || 0)}" oninput="app.updateAdvRatePreview(${idx}, this.value)" style="direction:ltr; text-align:center; font-weight:700;" />
+        <td style="padding:10px 12px; text-align:center;">
+          <span class="badge" style="background:#f1f5f9; color:#0f172a; padding:5px 12px; border-radius:8px; font-weight:800; font-size:13px; direction:ltr; display:inline-block;">
+            ${Number(r.rate || 0)}
+          </span>
         </td>
-        <td style="padding:8px 10px; text-align:center;" id="advRatePreview_${idx}">
+        <td style="padding:10px 12px; text-align:center;">
           ${this._formatAdvRatePreviewHtml(r.rate)}
         </td>
-        <td style="padding:8px 10px; text-align:center;">
-          <button type="button" onclick="app.removeAdvancedCommissionRow(${idx})" style="background:#fee2e2; color:#dc2626; border:none; border-radius:8px; padding:8px 12px; cursor:pointer; font-weight:700;" title="حذف">
-            <i class="fa-solid fa-trash"></i>
-          </button>
+        <td style="padding:10px 12px; text-align:center;">
+          <span class="badge" style="background:#ecfdf5; color:#047857; padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700;">تلقائي</span>
         </td>
       </tr>
     `).join('');

@@ -2249,6 +2249,7 @@ class FirebaseService {
       { service: 'يمن موبايل - رصيد', rate: 0 },
       { service: 'يمن موبايل - فوري', rate: 0 },
       { service: 'يمن موبايل - باقات', rate: 0 },
+      { service: 'يمن موبايل - بوابة الشمال', rate: 0 },
       { service: 'الشبكات', rate: 0 },
       { service: 'شبكات بيتي', rate: 0 },
       { service: 'باقات الربط الموحد', rate: 0 },
@@ -2269,8 +2270,6 @@ class FirebaseService {
       { service: 'منظومة الوادي', rate: 0 },
       { service: 'الكهرباء', rate: 0 },
       { service: 'الماء', rate: 0 },
-      { service: 'ببجي موبايل', rate: 0 },
-      { service: 'فري فاير', rate: 0 },
       { service: 'الألعاب', rate: 0 }
     ];
     try {

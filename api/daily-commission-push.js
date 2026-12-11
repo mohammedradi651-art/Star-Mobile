@@ -411,7 +411,6 @@ export default async function handler(req, res) {
           if (!Array.isArray(list)) continue;
           for (const tx of list) {
             if (!isTxCompletedStrict(tx)) continue;
-            if (isNorthGatewayTx(tx)) continue;
             const dir = String(tx.dir || tx.direction || '').toLowerCase();
             const typeStr = String(tx.t || tx.transactionType || '');
             if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
