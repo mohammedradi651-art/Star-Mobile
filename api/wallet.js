@@ -528,10 +528,14 @@ async function handleDeduct(uid, body, allowZero = false) {
       }),
     );
 
+    const lastItem = targetList[targetList.length - 1];
     return {
       writes,
       response: {
         ...response,
+        ...(lastItem && String(lastItem.s || '') === 'completed'
+          ? { _completedEntry: lastItem }
+          : {}),
         ...(amt > 0 && userData.parentAgentId
           ? {
               _syncTargets: [
@@ -548,6 +552,11 @@ async function handleDeduct(uid, body, allowZero = false) {
   });
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
+  }
+  if (txResult?._completedEntry) {
+    const completedEntry = txResult._completedEntry;
+    delete txResult._completedEntry;
+    await recordCommissionEntryIfEligible(uid, completedEntry).catch(() => null);
   }
   return txResult;
 }

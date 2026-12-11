@@ -2424,8 +2424,14 @@ class FirebaseService {
     }
 
     if (text.includes('موبايل') || text.includes('yemen') || text.includes('مزايا')) {
+      const catText = String(tx.cat || tx.category || tx.itemType || '').trim().toLowerCase();
       if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
-      if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
+      if (
+        text.includes('باقة') ||
+        text.includes('باقات') ||
+        text.includes('من الرصيد') ||
+        (catText.length > 0 && !catText.includes('رصيد') && !catText.includes('فوري'))
+      ) {
         return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
       }
       return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
@@ -2596,13 +2602,62 @@ class FirebaseService {
     return txMs >= actMs;
   }
 
+  async fetchCustomerCommissionLedgerEntries(uid) {
+    const entries = [];
+    try {
+      const url = `${this.baseUrl}/users/${uid}/commissions?pageSize=100&key=${this.apiKey}`;
+      const res = await this._authFetch(url);
+      if (!res.ok) return entries;
+      const data = await res.json();
+      const docs = Array.isArray(data.documents) ? data.documents : [];
+      for (const d of docs) {
+        const docId = String(d.name || '').split('/').pop();
+        if (!/^\d{2}-\d{4}$/.test(docId)) continue;
+        const arr = this._fromFirestoreValue(d.fields?.entries);
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (item && typeof item === 'object') entries.push(item);
+          }
+        }
+      }
+    } catch (_) {}
+    return entries;
+  }
+
   async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates, agentActivatedAt = '') {
-    const list = await this._fetchAgentWithChildrenHistoryList(uid);
+    const [ledgerEntries, list] = await Promise.all([
+      this.fetchCustomerCommissionLedgerEntries(uid),
+      this._fetchAgentWithChildrenHistoryList(uid)
+    ]);
     const svcMap = {};
     let totalCollection = 0;
     let totalCommission = 0;
+    const seenIds = new Set();
+
+    for (const entry of ledgerEntries) {
+      const ymd = String(entry.ymd || String(entry.date || '').slice(0, 10));
+      const rawDate = String(entry.date || ymd);
+      if (!ymd.startsWith(prefixYmdOrYm) && !rawDate.startsWith(prefixYmdOrYm)) continue;
+      const serviceName = String(entry.serviceName || '').trim();
+      const effRate = Number(entry.rate || 0);
+      const amt = Math.abs(Number(entry.amount || 0));
+      const com = Number(entry.commission || amt * effRate);
+      if (!serviceName || !amt) continue;
+      const txId = String(entry.txId || '').trim();
+      if (txId) seenIds.add(txId);
+      const svcKey = `${serviceName}|${effRate}`;
+      if (!svcMap[svcKey]) {
+        svcMap[svcKey] = { service: serviceName, rate: effRate, collection: 0, commission: 0 };
+      }
+      svcMap[svcKey].collection += amt;
+      svcMap[svcKey].commission += com;
+      totalCollection += amt;
+      totalCommission += com;
+    }
 
     for (const tx of list) {
+      const rawTxId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || '').trim();
+      if (rawTxId && seenIds.has(rawTxId)) continue;
       if (!this._isTxCompletedStrict(tx)) continue;
       if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
@@ -2873,10 +2928,44 @@ class FirebaseService {
       if (Array.isArray(rawApp)) approvedMonthly = rawApp;
     }
 
-    const list = await this._fetchAgentWithChildrenHistoryList(uid);
+    const [ledgerEntries, list] = await Promise.all([
+      this.fetchCustomerCommissionLedgerEntries(uid),
+      this._fetchAgentWithChildrenHistoryList(uid)
+    ]);
     const dayMap = {};
+    const seenIds = new Set();
+
+    for (const entry of ledgerEntries) {
+      const dayKey = String(entry.ymd || String(entry.date || '').slice(0, 10));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
+      const serviceName = String(entry.serviceName || '').trim();
+      const effRate = Number(entry.rate || 0);
+      const amt = Math.abs(Number(entry.amount || 0));
+      const com = Number(entry.commission || amt * effRate);
+      if (!serviceName || !amt) continue;
+      const txId = String(entry.txId || '').trim();
+      if (txId) seenIds.add(txId);
+      if (!dayMap[dayKey]) {
+        dayMap[dayKey] = { dayKey, totalCollection: 0, totalCommission: 0, svcMap: {} };
+      }
+      const svcKey = `${serviceName}|${effRate}`;
+      if (!dayMap[dayKey].svcMap[svcKey]) {
+        dayMap[dayKey].svcMap[svcKey] = {
+          service: serviceName,
+          rate: effRate,
+          collection: 0,
+          commission: 0
+        };
+      }
+      dayMap[dayKey].svcMap[svcKey].collection += amt;
+      dayMap[dayKey].svcMap[svcKey].commission += com;
+      dayMap[dayKey].totalCollection += amt;
+      dayMap[dayKey].totalCommission += com;
+    }
 
     for (const tx of list) {
+      const rawTxId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || '').trim();
+      if (rawTxId && seenIds.has(rawTxId)) continue;
       if (!this._isTxCompletedStrict(tx)) continue;
       if (this._isNorthGatewayTx(tx)) continue;
       const dir = String(tx.dir || tx.direction || '').toLowerCase();
