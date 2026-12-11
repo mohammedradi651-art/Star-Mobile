@@ -2960,11 +2960,60 @@ class AppController {
     return services;
   }
 
+  getCommissionServiceMapping(key) {
+    const map = {
+      yemen_mobile: ['يمن موبايل - رصيد', 'يمن موبايل - فوري', 'يمن موبايل - باقات'],
+      yemen_mobile_north: [],
+      yemen_4g: ['يمن فورجي'],
+      you_general: ['يو - رصيد', 'يو - فوري', 'يو - باقات'],
+      you_unified: ['باقات الربط الموحد'],
+      sabafon_general: ['سبأفون - باقات', 'سبأفون - فوري'],
+      sabafon_units: ['سبأفون - وحدات'],
+      sabafon_south: ['سبأفون - باقات الجنوب'],
+      y_credit: ['واي - رصيد', 'واي - فوري'],
+      y_packages: ['واي - باقات'],
+      aden_net: ['عدن نت'],
+      internet_telephone: ['الهاتف الثابت', 'الإنترنت الأرضي'],
+      alwadi: ['منظومة الوادي'],
+      wifi: ['الشبكات'],
+      baity_networks: ['شبكات بيتي'],
+      electricity: ['الكهرباء'],
+      water: ['الماء'],
+      games: ['ببجي موبايل', 'فري فاير', 'الألعاب']
+    };
+    return map[key] || [];
+  }
+
+  formatCommissionPreview(key, generalRate, commRate) {
+    const g = parseFloat(generalRate);
+    const c = parseFloat(commRate);
+    if (isNaN(c) || c <= 0) {
+      return '<span style="color:#64748b;">بدون عمولة وكيل (0 ر.ي من الألف)</span>';
+    }
+    const div = (key !== 'sabafon_units' && !isNaN(g) && g > 1) ? g : 1;
+    const per1000 = Math.round(((1000 / div) * c) * 100) / 100;
+    if (div > 1) {
+      const paidFor100 = Math.round(100 * div * 100) / 100;
+      const per100Base = Math.round(100 * c * 100) / 100;
+      return `ربح الوكيل: <b>${per100Base}</b> ر.ي لكل 100 (${paidFor100} ر.ي) | <b>${per1000}</b> ر.ي من كل 1000 ر.ي`;
+    }
+    const pct = Math.round(c * 10000) / 100;
+    return `ربح الوكيل من كل 1000 ر.ي: <b>${per1000}</b> ر.ي (${pct}%)`;
+  }
+
+  updateRateCommissionPreview(key) {
+    const previewEl = document.getElementById(`commPreview_${key}`);
+    if (!previewEl) return;
+    const genVal = document.getElementById(`rate_${key}`)?.value ?? 0;
+    const commVal = document.getElementById(`comm_${key}`)?.value ?? 0;
+    previewEl.innerHTML = this.formatCommissionPreview(key, genVal, commVal);
+  }
+
   async renderRatesAndUpdateView(forceRefresh = false) {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
 
-    if (!this.appConfigData || forceRefresh) {
+    if (!this.appConfigData || !this.advancedCommissionRates || forceRefresh) {
       pageContent.innerHTML = `
         <div style="padding:60px 20px; text-align:center;">
           <i class="fa-solid fa-spinner fa-spin" style="font-size:38px; color:var(--primary);"></i>
@@ -2973,7 +3022,12 @@ class AppController {
       `;
 
       try {
-        this.appConfigData = await this.firebase.fetchAppConfig();
+        const [appCfg, advRates] = await Promise.all([
+          (!this.appConfigData || forceRefresh) ? this.firebase.fetchAppConfig() : Promise.resolve(this.appConfigData),
+          (!this.advancedCommissionRates || forceRefresh) ? this.firebase.fetchAdvancedCommissionsConfig() : Promise.resolve(this.advancedCommissionRates)
+        ]);
+        this.appConfigData = appCfg;
+        this.advancedCommissionRates = advRates;
       } catch (err) {
         pageContent.innerHTML = `
           <div class="finance-card danger" style="padding:30px; text-align:center; max-width:600px; margin:40px auto;">
@@ -3070,41 +3124,74 @@ class AppController {
         </div>
 
         <div class="rates-grid" id="servicesRatesGrid">
-          ${services.map(svc => {
-            const generalVal = svc.key === 'games' ? legacyGameRate(rates) : (rates[svc.key] !== undefined ? rates[svc.key] : 0);
-            const vipVal = svc.key === 'games' ? legacyGameRate(vipRates) : (vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0);
-            return `
-              <div class="service-rate-card" data-service-key="${svc.key}" data-service-name="${svc.label}">
-                <div class="service-logo-box">
-                  <img src="${svc.image}" alt="${svc.label}" class="service-logo-img" onerror="this.src='assets/images/logo.jpg'" />
-                </div>
-                <div class="service-rate-info">
-                  <div class="service-rate-title">
-                    <span>${svc.label}</span>
-                    <span class="badge" style="font-size:10px; background:rgba(0,0,0,0.04); color:var(--text-muted); padding:2px 6px;">${svc.unit}</span>
+          ${(() => {
+            const commRateMap = {};
+            (this.advancedCommissionRates || []).forEach(item => {
+              const name = String(item?.service || '').trim();
+              if (name) commRateMap[name] = Number(item.rate || 0);
+            });
+            return services.map(svc => {
+              const generalVal = svc.key === 'games' ? legacyGameRate(rates) : (rates[svc.key] !== undefined ? rates[svc.key] : 0);
+              const vipVal = svc.key === 'games' ? legacyGameRate(vipRates) : (vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0);
+              const mappedCommNames = this.getCommissionServiceMapping(svc.key);
+              const hasComm = mappedCommNames.length > 0;
+              let commVal = 0;
+              if (hasComm) {
+                for (const sName of mappedCommNames) {
+                  if (commRateMap[sName] !== undefined) {
+                    commVal = commRateMap[sName];
+                    break;
+                  }
+                }
+              }
+              return `
+                <div class="service-rate-card" data-service-key="${svc.key}" data-service-name="${svc.label}">
+                  <div class="service-logo-box">
+                    <img src="${svc.image}" alt="${svc.label}" class="service-logo-img" onerror="this.src='assets/images/logo.jpg'" />
                   </div>
-                  <div class="service-rate-sub" title="${svc.sub}">${svc.sub}</div>
-                  <div class="service-rate-inputs">
-                    <div class="rate-input-group">
-                      <label class="rate-input-label">النسبة العامة</label>
-                      <div class="rate-input-wrapper">
-                        <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-general" id="rate_${svc.key}" value="${generalVal}" data-key="${svc.key}" />
-                        <span class="rate-unit-suffix">${svc.unit}</span>
-                      </div>
+                  <div class="service-rate-info">
+                    <div class="service-rate-title">
+                      <span>${svc.label}</span>
+                      <span class="badge" style="font-size:10px; background:rgba(0,0,0,0.04); color:var(--text-muted); padding:2px 6px;">${svc.unit}</span>
                     </div>
+                    <div class="service-rate-sub" title="${svc.sub}">${svc.sub}</div>
+                    <div class="service-rate-inputs">
+                      <div class="rate-input-group">
+                        <label class="rate-input-label">النسبة العامة</label>
+                        <div class="rate-input-wrapper">
+                          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-general" id="rate_${svc.key}" value="${generalVal}" data-key="${svc.key}" oninput="app.updateRateCommissionPreview('${svc.key}')" />
+                          <span class="rate-unit-suffix">${svc.unit}</span>
+                        </div>
+                      </div>
 
-                    <div class="rate-input-group">
-                      <label class="rate-input-label">العمولة المباشرة</label>
-                      <div class="rate-input-wrapper">
-                        <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#a7f3d0; background:rgba(209,250,229,0.22);" />
-                        <span class="rate-unit-suffix" style="color:#059669;">${svc.unit}</span>
+                      <div class="rate-input-group">
+                        <label class="rate-input-label">العمولة المباشرة</label>
+                        <div class="rate-input-wrapper">
+                          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-vip" id="vip_${svc.key}" value="${vipVal}" data-key="${svc.key}" style="border-color:#a7f3d0; background:rgba(209,250,229,0.22);" />
+                          <span class="rate-unit-suffix" style="color:#059669;">${svc.unit}</span>
+                        </div>
                       </div>
+
+                      ${hasComm ? `
+                      <div class="rate-input-group">
+                        <label class="rate-input-label" style="color:#b45309;">نسبة العمولة (الوكيل)</label>
+                        <div class="rate-input-wrapper">
+                          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-commission" id="comm_${svc.key}" value="${commVal}" data-key="${svc.key}" oninput="app.updateRateCommissionPreview('${svc.key}')" style="border-color:#fde68a; background:rgba(254,243,199,0.28);" />
+                          <span class="rate-unit-suffix" style="color:#b45309;">عشري</span>
+                        </div>
+                      </div>
+                      ` : ''}
                     </div>
+                    ${hasComm ? `
+                    <div class="rate-comm-preview" id="commPreview_${svc.key}" style="margin-top:8px; padding:6px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:11px; color:#92400e;">
+                      ${this.formatCommissionPreview(svc.key, generalVal, commVal)}
+                    </div>
+                    ` : ''}
                   </div>
                 </div>
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       </div>
 
@@ -4001,6 +4088,35 @@ class AppController {
 
     try {
       await this.firebase.saveAppConfig(this.appConfigData);
+      const commInputs = document.querySelectorAll('.rate-field-commission');
+      if (commInputs.length > 0) {
+        const commUpdates = {};
+        commInputs.forEach(inp => {
+          const key = inp.dataset.key;
+          const num = parseFloat(inp.value);
+          const rateVal = isNaN(num) || num < 0 ? 0 : num;
+          for (const svcName of this.getCommissionServiceMapping(key)) {
+            commUpdates[svcName] = rateVal;
+          }
+        });
+        const baseAdvRates = await this.firebase.fetchAdvancedCommissionsConfig();
+        const existingSet = new Set();
+        const mergedAdvRates = (baseAdvRates || []).map(item => {
+          const svcName = String(item?.service || '').trim();
+          existingSet.add(svcName);
+          if (commUpdates[svcName] !== undefined) {
+            return { ...item, service: svcName, rate: commUpdates[svcName] };
+          }
+          return item;
+        });
+        for (const [svcName, rateVal] of Object.entries(commUpdates)) {
+          if (!existingSet.has(svcName)) {
+            mergedAdvRates.push({ service: svcName, rate: rateVal });
+          }
+        }
+        await this.firebase.saveAdvancedCommissionsConfig(mergedAdvRates);
+        this.advancedCommissionRates = mergedAdvRates;
+      }
       if (generalChanges.length > 0 || directChanges.length > 0) {
         this.firebase.sendRatesChangeNotifications({
           generalChanges,

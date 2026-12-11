@@ -338,19 +338,47 @@ export async function getAppConfigForCommissions(accessToken) {
 
 export function resolveCommissionableAmount(paidAmt, serviceName, appConfig, userPhone = '') {
   const s = String(serviceName || '').trim().toLowerCase();
-  let configKey = '';
-  if (s.includes('كهرباء')) configKey = 'electricity';
-  else if (s.includes('ماء') || s.includes('مياه')) configKey = 'water';
-  if (!configKey) return paidAmt;
+  let configKeys = [];
+  if (s.includes('كهرباء')) configKeys = ['electricity'];
+  else if (s.includes('ماء') || s.includes('مياه')) configKeys = ['water'];
+  else if (s.includes('ربط موحد') || s.includes('الربط الموحد')) configKeys = ['you_unified', 'you_general', 'you'];
+  else if (s.includes('يو') || s.includes('you')) configKeys = ['you_general', 'you'];
+  else if (s.includes('سبأفون') || s.includes('سبافون')) {
+    if (s.includes('جنوب')) configKeys = ['sabafon_south'];
+    else if (!s.includes('وحدات')) configKeys = ['sabafon_general', 'sabafon'];
+  }
+  else if (s.includes('يمن فورجي') || s.includes('4g')) configKeys = ['yemen_4g'];
+  else if (s.includes('يمن موبايل')) configKeys = ['yemen_mobile'];
+  else if (s.includes('واي')) configKeys = s.includes('باقات') ? ['y_packages', 'y_credit', 'why'] : ['y_credit', 'y_packages', 'why'];
+  else if (s.includes('عدن نت')) configKeys = ['aden_net'];
+  else if (s.includes('هاتف') || s.includes('انترنت') || s.includes('إنترنت')) configKeys = ['internet_telephone', 'adsl', 'line'];
+  else if (s.includes('الوادي')) configKeys = ['alwadi'];
+  else if (s.includes('بيتي')) configKeys = ['baity_networks'];
+  else if (s.includes('شبكات')) configKeys = ['wifi', 'local_networks'];
+  else if (s.includes('ببجي') || s.includes('فري فاير') || s.includes('ألعاب') || s.includes('العاب')) configKeys = ['games'];
+
+  if (configKeys.length === 0) return paidAmt;
+
+  const pickPositive = (obj) => {
+    if (!obj || typeof obj !== 'object') return 0;
+    for (const k of configKeys) {
+      const val = Number(obj[k]);
+      if (val > 0) return val;
+    }
+    return 0;
+  };
 
   let appRate = 0;
   const phoneDigits = String(userPhone || '').replace(/\D/g, '');
   if (phoneDigits && appConfig?.custom_rates && typeof appConfig.custom_rates === 'object') {
     for (const [rawKey, userRules] of Object.entries(appConfig.custom_rates)) {
       const keyClean = String(rawKey).replace(/\D/g, '');
-      if (keyClean && phoneDigits.endsWith(keyClean) && userRules && Number(userRules[configKey]) > 0) {
-        appRate = Number(userRules[configKey]);
-        break;
+      if (keyClean && phoneDigits.endsWith(keyClean)) {
+        const val = pickPositive(userRules);
+        if (val > 0) {
+          appRate = val;
+          break;
+        }
       }
     }
   }
@@ -359,12 +387,12 @@ export function resolveCommissionableAmount(paidAmt, serviceName, appConfig, use
       const vClean = String(v).replace(/\D/g, '');
       return vClean && phoneDigits.endsWith(vClean);
     });
-    if (isVip && Number(appConfig.vip_rates[configKey]) > 0) {
-      appRate = Number(appConfig.vip_rates[configKey]);
+    if (isVip) {
+      appRate = pickPositive(appConfig.vip_rates);
     }
   }
-  if (!appRate && appConfig?.rates && Number(appConfig.rates[configKey]) > 0) {
-    appRate = Number(appConfig.rates[configKey]);
+  if (!appRate && appConfig?.rates) {
+    appRate = pickPositive(appConfig.rates);
   }
   if (appRate > 1) {
     return Math.round((paidAmt / appRate) * 100) / 100;
