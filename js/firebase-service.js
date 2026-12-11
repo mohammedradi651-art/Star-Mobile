@@ -2718,19 +2718,6 @@ class FirebaseService {
       }
     }
 
-    const commDocUrl = `${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`;
-    let existing = [];
-    const commRes = await this._authFetch(commDocUrl);
-    if (commRes.ok) {
-      const commData = await commRes.json();
-      const rawList = this._fromFirestoreValue(commData.fields?.list);
-      if (Array.isArray(rawList)) existing = rawList;
-    }
-
-    if (existing.some(m => String(m.month) === String(monthYm))) {
-      throw new Error(`تم اعتماد عمولة شهر ${monthYm} لهذا العميل مسبقاً.`);
-    }
-
     const commissionAmt = Number(summary.totalCommission || 0);
     if (commissionAmt <= 0) {
       throw new Error('مبلغ العمولة يساوي صفر.');
@@ -2753,10 +2740,9 @@ class FirebaseService {
       services: summary.services || [],
       approvedAt: nowYemen
     };
-    const updatedList = [newEntry, ...existing];
     const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
-    // 1) حفظ الاعتماد في أعلى مستند نفس الشهر (users/{uid}/commissions/{MM-YYYY})
+    // حفظ الاعتماد في أعلى مستند نفس الشهر (users/{uid}/commissions/{MM-YYYY}) فقط
     const monthPatchMask = ['monthKey', 'monthlyApproved', 'monthlyApproval', 'updatedAt']
       .map(fp => `updateMask.fieldPaths=${fp}`)
       .join('&');
@@ -2776,18 +2762,6 @@ class FirebaseService {
       const txt = await saveMonthRes.text();
       throw new Error(`فشل حفظ اعتماد الشهر (${saveMonthRes.status}): ${txt}`);
     }
-
-    // 2) مزامنة مستند monthly أيضاً للتوافق مع النسخ السابقة
-    await this._authFetch(commDocUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          list: this._toFirestoreValue(updatedList),
-          updatedAt: this._toFirestoreValue(nowYemen)
-        }
-      })
-    }).catch(() => {});
 
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
     const patchRes = await this._authFetch(patchUrl, {
@@ -2958,11 +2932,11 @@ class FirebaseService {
   async fetchCustomerFullCommissionDetails(uid, rates) {
     const [userRes, commRes] = await Promise.all([
       this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),
-      this._authFetch(`${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`)
+      this._authFetch(`${this.baseUrl}/users/${uid}/commissions?pageSize=100&key=${this.apiKey}`)
     ]);
     let agentEnabled = false;
     let agentActivatedAt = '';
-    let approvedMonthly = [];
+    const approvedMonthly = [];
     if (userRes.ok) {
       const uJson = await userRes.json();
       const f = uJson.fields || {};
@@ -2971,8 +2945,15 @@ class FirebaseService {
     }
     if (commRes.ok) {
       const cJson = await commRes.json();
-      const rawApp = this._fromFirestoreValue(cJson.fields?.list);
-      if (Array.isArray(rawApp)) approvedMonthly = rawApp;
+      const docs = Array.isArray(cJson.documents) ? cJson.documents : [];
+      for (const d of docs) {
+        const docId = String(d.name || '').split('/').pop();
+        if (!/^\d{2}-\d{4}$/.test(docId)) continue;
+        const appObj = this._fromFirestoreValue(d.fields?.monthlyApproval);
+        if (appObj && typeof appObj === 'object') {
+          approvedMonthly.push(appObj);
+        }
+      }
     }
 
     const [ledgerEntries, list] = await Promise.all([
