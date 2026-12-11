@@ -430,17 +430,12 @@ export default async function handler(req, res) {
 
             const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${entriesToSync.length}`).trim();
             entriesToSync.push({
-              txId,
-              date: rawDate,
-              ymd,
-              serviceName: String(matched.service || ''),
-              rate: effRate,
-              amount: amt,
-              commission: Math.round(amt * effRate * 10000) / 10000,
-              sourceUid: targetId,
-              targetPhone: String(tx.ph || tx.targetPhone || tx.recipientPhoneNumber || ''),
-              net: String(tx.net || tx.network || ''),
-              cat: String(tx.cat || tx.category || tx.itemType || ''),
+              id: txId,
+              d: ymd,
+              s: String(matched.service || ''),
+              r: effRate,
+              a: amt,
+              c: Math.round(amt * effRate * 10000) / 10000,
             });
           }
         }
@@ -461,9 +456,9 @@ export default async function handler(req, res) {
         const mEntries = fromFsValue(mDoc.fields?.entries);
         if (Array.isArray(mEntries)) {
           for (const e of mEntries) {
-            if (String(e?.ymd || '') === targetYmd) {
-              totalCol += Number(e?.amount || 0);
-              totalCom += Number(e?.commission || 0);
+            if (String(e?.d || e?.ymd || '') === targetYmd) {
+              totalCol += Number(e?.a ?? e?.amount ?? 0);
+              totalCom += Number(e?.c ?? e?.commission ?? 0);
             }
           }
         }

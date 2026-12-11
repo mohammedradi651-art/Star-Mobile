@@ -329,10 +329,10 @@ export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newE
     if (Array.isArray(parsed)) existing = parsed;
   }
 
-  const seenIds = new Set(existing.map((e) => String(e?.txId || '').trim()).filter(Boolean));
+  const seenIds = new Set(existing.map((e) => String(e?.id || e?.txId || '').trim()).filter(Boolean));
   let added = 0;
   for (const entry of newEntries) {
-    const id = String(entry?.txId || '').trim();
+    const id = String(entry?.id || entry?.txId || '').trim();
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
     existing.push(entry);
@@ -340,8 +340,8 @@ export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newE
   }
   if (added === 0) return false;
 
-  const totalCollections = existing.reduce((s, e) => s + Number(e?.amount || 0), 0);
-  const totalCommission = existing.reduce((s, e) => s + Number(e?.commission || 0), 0);
+  const totalCollections = existing.reduce((s, e) => s + Number(e?.a ?? e?.amount ?? 0), 0);
+  const totalCommission = existing.reduce((s, e) => s + Number(e?.c ?? e?.commission ?? 0), 0);
 
   const mask = ['monthKey', 'totalCollections', 'totalCommission', 'updatedAt', 'entries']
     .map((f) => `updateMask.fieldPaths=${f}`)
@@ -427,17 +427,12 @@ export async function recordCommissionEntryIfEligible(uid, tx, tokenOverride = n
       monthKey,
       [
         {
-          txId,
-          date: rawDate,
-          ymd,
-          serviceName: String(matched.service || ''),
-          rate: effRate,
-          amount: amt,
-          commission,
-          sourceUid: uid,
-          targetPhone: String(tx.ph || tx.targetPhone || tx.recipientPhoneNumber || ''),
-          net: String(tx.net || tx.network || ''),
-          cat: String(tx.cat || tx.category || tx.itemType || ''),
+          id: txId,
+          d: ymd,
+          s: String(matched.service || ''),
+          r: effRate,
+          a: amt,
+          c: commission,
         },
       ],
       accessToken

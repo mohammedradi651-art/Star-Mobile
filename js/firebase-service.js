@@ -2635,15 +2635,15 @@ class FirebaseService {
     const seenIds = new Set();
 
     for (const entry of ledgerEntries) {
-      const ymd = String(entry.ymd || String(entry.date || '').slice(0, 10));
+      const ymd = String(entry.d || entry.ymd || String(entry.date || '').slice(0, 10));
       const rawDate = String(entry.date || ymd);
       if (!ymd.startsWith(prefixYmdOrYm) && !rawDate.startsWith(prefixYmdOrYm)) continue;
-      const serviceName = String(entry.serviceName || '').trim();
-      const effRate = Number(entry.rate || 0);
-      const amt = Math.abs(Number(entry.amount || 0));
-      const com = Number(entry.commission || amt * effRate);
+      const serviceName = String(entry.s || entry.serviceName || '').trim();
+      const effRate = Number(entry.r ?? entry.rate ?? 0);
+      const amt = Math.abs(Number(entry.a ?? entry.amount ?? 0));
+      const com = Number(entry.c ?? entry.commission ?? (amt * effRate));
       if (!serviceName || !amt) continue;
-      const txId = String(entry.txId || '').trim();
+      const txId = String(entry.id || entry.txId || '').trim();
       if (txId) seenIds.add(txId);
       const svcKey = `${serviceName}|${effRate}`;
       if (!svcMap[svcKey]) {
@@ -2709,13 +2709,10 @@ class FirebaseService {
 
     const [yrStr, moStr] = String(monthYm || '').split('-');
     const monthDocId = (yrStr && moStr) ? `${moStr.padStart(2, '0')}-${yrStr}` : String(monthYm);
-    const monthDocUrl = `${this.baseUrl}/users/${uid}/commissions/${monthDocId}?key=${this.apiKey}`;
-    const monthDocRes = await this._authFetch(monthDocUrl);
-    if (monthDocRes.ok) {
-      const mDocData = await monthDocRes.json();
-      if (this._fromFirestoreValue(mDocData.fields?.monthlyApproved) === true) {
-        throw new Error(`تم اعتماد عمولة شهر ${monthYm} لهذا العميل مسبقاً.`);
-      }
+    const approvalDocUrl = `${this.baseUrl}/users/${uid}/commissions/${monthDocId}/monthly_approval/approval?key=${this.apiKey}`;
+    const approvalDocRes = await this._authFetch(approvalDocUrl);
+    if (approvalDocRes.ok) {
+      throw new Error(`تم اعتماد عمولة شهر ${monthYm} لهذا العميل مسبقاً.`);
     }
 
     const commissionAmt = Number(summary.totalCommission || 0);
@@ -2742,19 +2739,19 @@ class FirebaseService {
     };
     const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
-    // حفظ الاعتماد في أعلى مستند نفس الشهر (users/{uid}/commissions/{MM-YYYY}) فقط
-    const monthPatchMask = ['monthKey', 'monthlyApproved', 'monthlyApproval', 'updatedAt']
-      .map(fp => `updateMask.fieldPaths=${fp}`)
-      .join('&');
-    const saveMonthRes = await this._authFetch(`${this.baseUrl}/users/${uid}/commissions/${monthDocId}?${monthPatchMask}&key=${this.apiKey}`, {
+    // حفظ الاعتماد في مجموعة فرعية مستقلة أعلى مستند الشهر: users/{uid}/commissions/{MM-YYYY}/monthly_approval/approval
+    const saveMonthRes = await this._authFetch(approvalDocUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         fields: {
-          monthKey: this._toFirestoreValue(monthDocId),
-          monthlyApproved: this._toFirestoreValue(true),
-          monthlyApproval: this._toFirestoreValue(newEntry),
-          updatedAt: this._toFirestoreValue(nowYemen)
+          month: this._toFirestoreValue(monthYm),
+          monthName: this._toFirestoreValue(monthName),
+          totalCollection: this._toFirestoreValue(summary.totalCollection),
+          totalCommission: this._toFirestoreValue(commissionAmt),
+          services: this._toFirestoreValue(summary.services || []),
+          approvedAt: this._toFirestoreValue(nowYemen),
+          status: this._toFirestoreValue('approved')
         }
       })
     });
@@ -2946,13 +2943,26 @@ class FirebaseService {
     if (commRes.ok) {
       const cJson = await commRes.json();
       const docs = Array.isArray(cJson.documents) ? cJson.documents : [];
-      for (const d of docs) {
-        const docId = String(d.name || '').split('/').pop();
-        if (!/^\d{2}-\d{4}$/.test(docId)) continue;
-        const appObj = this._fromFirestoreValue(d.fields?.monthlyApproval);
-        if (appObj && typeof appObj === 'object') {
-          approvedMonthly.push(appObj);
-        }
+      const monthIds = docs
+        .map(d => String(d.name || '').split('/').pop())
+        .filter(id => /^\d{2}-\d{4}$/.test(id));
+      const subResults = await Promise.all(
+        monthIds.map(id =>
+          this._authFetch(`${this.baseUrl}/users/${uid}/commissions/${id}/monthly_approval/approval?key=${this.apiKey}`)
+            .then(r => (r.ok ? r.json() : null))
+            .catch(() => null)
+        )
+      );
+      for (const sDoc of subResults) {
+        if (!sDoc?.fields) continue;
+        approvedMonthly.push({
+          month: this._fromFirestoreValue(sDoc.fields.month),
+          monthName: this._fromFirestoreValue(sDoc.fields.monthName),
+          totalCollection: Number(this._fromFirestoreValue(sDoc.fields.totalCollection) || 0),
+          totalCommission: Number(this._fromFirestoreValue(sDoc.fields.totalCommission) || 0),
+          services: this._fromFirestoreValue(sDoc.fields.services) || [],
+          approvedAt: this._fromFirestoreValue(sDoc.fields.approvedAt) || ''
+        });
       }
     }
 
@@ -2964,14 +2974,14 @@ class FirebaseService {
     const seenIds = new Set();
 
     for (const entry of ledgerEntries) {
-      const dayKey = String(entry.ymd || String(entry.date || '').slice(0, 10));
+      const dayKey = String(entry.d || entry.ymd || String(entry.date || '').slice(0, 10));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
-      const serviceName = String(entry.serviceName || '').trim();
-      const effRate = Number(entry.rate || 0);
-      const amt = Math.abs(Number(entry.amount || 0));
-      const com = Number(entry.commission || amt * effRate);
+      const serviceName = String(entry.s || entry.serviceName || '').trim();
+      const effRate = Number(entry.r ?? entry.rate ?? 0);
+      const amt = Math.abs(Number(entry.a ?? entry.amount ?? 0));
+      const com = Number(entry.c ?? entry.commission ?? (amt * effRate));
       if (!serviceName || !amt) continue;
-      const txId = String(entry.txId || '').trim();
+      const txId = String(entry.id || entry.txId || '').trim();
       if (txId) seenIds.add(txId);
       if (!dayMap[dayKey]) {
         dayMap[dayKey] = { dayKey, totalCollection: 0, totalCommission: 0, svcMap: {} };
