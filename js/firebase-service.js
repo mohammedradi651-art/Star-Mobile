@@ -2765,8 +2765,8 @@ class FirebaseService {
 
     // 3) إضافة عملية قبض في سندات القبض (سجل العميل) بالبيان: عمولة شهر (اسم الشهر)
     await this.appendTransactionToHistory(uid, {
-      typeName: 'سند قبض',
-      transactionType: 'سند قبض',
+      typeName: 'إيداع - سند قبض',
+      transactionType: 'إيداع - سند قبض',
       direction: 'credit',
       dir: 'credit',
       amount: commissionAmt,
@@ -2775,7 +2775,7 @@ class FirebaseService {
       rawDate: nowYemen,
       status: 'completed',
       readiness: 'جاهز',
-      category: 'عمولة شهرية',
+      category: 'إيداع عمولة شهرية',
       month: monthYm,
       notes: `عمولة شهر ${monthName}`
     }).catch(() => {});
