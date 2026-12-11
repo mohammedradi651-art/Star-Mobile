@@ -510,11 +510,11 @@ export async function recordCommissionEntryIfEligible(uid, tx, tokenOverride = n
     if (!rawPaidAmt) return false;
     const appConfig = await getAppConfigForCommissions(accessToken);
     const userPhone = String(fromFsValue(fields.phoneNumber) || fromFsValue(fields.phone) || '');
-    const amt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig, userPhone);
+    const commissionBaseAmt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig, userPhone);
 
     const { ymd, monthKey } = toYemenYmdAndMonthKey(rawDate);
-    const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${Date.now()}`).trim();
-    const commission = Math.round(amt * effRate * 10000) / 10000;
+    const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${rawPaidAmt}_${Date.now()}`).trim();
+    const commission = Math.round(commissionBaseAmt * effRate * 10000) / 10000;
 
     return await appendCommissionEntriesToMonthDoc(
       agentUid,
@@ -525,7 +525,7 @@ export async function recordCommissionEntryIfEligible(uid, tx, tokenOverride = n
           d: ymd,
           s: String(matched.service || ''),
           r: effRate,
-          a: amt,
+          a: rawPaidAmt,
           c: commission,
         },
       ],

@@ -429,16 +429,16 @@ export default async function handler(req, res) {
             if (effRate <= 0) continue;
             const rawPaidAmt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
             if (!rawPaidAmt) continue;
-            const amt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig);
+            const commissionBaseAmt = resolveCommissionableAmount(rawPaidAmt, matched.service, appConfig);
 
-            const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${amt}_${entriesToSync.length}`).trim();
+            const txId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || `${ymd}_${rawPaidAmt}_${entriesToSync.length}`).trim();
             entriesToSync.push({
               id: txId,
               d: ymd,
               s: String(matched.service || ''),
               r: effRate,
-              a: amt,
-              c: Math.round(amt * effRate * 10000) / 10000,
+              a: rawPaidAmt,
+              c: Math.round(commissionBaseAmt * effRate * 10000) / 10000,
             });
           }
         }
