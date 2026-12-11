@@ -32,9 +32,9 @@ async function finalizeProviderResult(
 ) {
   const data = result?.data;
   if (!data || typeof data !== 'object') return result;
-  const msgCfg = await getMessagesConfig();
   const code = String(data.resultCode ?? '').trim();
   if (code !== '0' && data.resultDesc) {
+    const msgCfg = await getMessagesConfig();
     data.resultDesc = applyProviderErrorRules(
       data.resultDesc,
       msgCfg?.provider_error_rules
@@ -42,41 +42,49 @@ async function finalizeProviderResult(
   }
   if (!isQuery && uid) {
     const txId = String(data.transid || '').trim();
+    const tasks = [];
     if (txId) {
       if (code === '0') {
-        await markTransactionCompleted(uid, { transId: txId }).catch(() => null);
+        tasks.push(markTransactionCompleted(uid, { transId: txId }).catch(() => null));
       } else if (data.topUpDelivered === true) {
         const deliveredDesc = String(
           data.resultDesc || 'تم تسديد الرصيد للرقم بنجاح، لكن تعذر تفعيل الباقة.'
         ).trim();
-        await markTransactionCompleted(uid, {
-          transId: txId,
-          notes: deliveredDesc,
-        }).catch(() => null);
+        tasks.push(
+          markTransactionCompleted(uid, {
+            transId: txId,
+            notes: deliveredDesc,
+          }).catch(() => null)
+        );
       } else if (code !== '1') {
         const reasonText = String(data.resultDesc || 'فشلت العملية').trim();
-        await handleRefund(uid, {
-          transId: txId,
-          reason: reasonText,
-          useItemAmount: true,
-        }).catch(() => null);
+        tasks.push(
+          handleRefund(uid, {
+            transId: txId,
+            reason: reasonText,
+            useItemAmount: true,
+          }).catch(() => null)
+        );
       }
     }
     const trigger =
       code === '0' ? 'on_success' : code === '1' ? 'on_pending' : 'on_failed';
-    await dispatchMatchingServiceNotifications({
-      uid,
-      serviceKey,
-      trigger,
-      transid: String(data.transid || ''),
-      vars: {
-        serviceName: serviceName || serviceKey,
-        amount: amount || data.price || '',
-        mobile: mobile || '',
-        transid: String(data.transid || ''),
-        reason: data.resultDesc || '',
-      },
-    });
+    tasks.push(
+      dispatchMatchingServiceNotifications({
+        uid,
+        serviceKey,
+        trigger,
+        transid: txId,
+        vars: {
+          serviceName: serviceName || serviceKey,
+          amount: amount || data.price || '',
+          mobile: mobile || '',
+          transid: txId,
+          reason: data.resultDesc || '',
+        },
+      }).catch(() => null)
+    );
+    await Promise.all(tasks);
   }
   return result;
 }
