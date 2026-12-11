@@ -22,12 +22,12 @@ export const DEFAULT_SMS_TEMPLATES = {
     text: 'رمز التحقق الخاص بك هو: {code}\nيرجى عدم مشاركة الرمز مع أي شخص',
   },
   agent_enabled: {
-    enabled: true,
+    enabled: false,
     label: 'تفعيل خدمة الوكيل',
     text: 'تم تفعيل صلاحية الوكيل ونظام العمولات المتقدم لحسابك، يمكنك الآن متابعة النسب وعمولاتك اليومية والشهرية من التطبيق',
   },
   agent_disabled: {
-    enabled: true,
+    enabled: false,
     label: 'إلغاء خدمة الوكيل',
     text: 'تم إلغاء تفعيل صلاحية الوكيل ونظام العمولات المتقدم من حسابك، للمزيد من التفاصيل يرجى التواصل مع الإدارة',
   },
@@ -37,12 +37,12 @@ export const DEFAULT_SMS_TEMPLATES = {
     text: 'وفاق موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.',
   },
   transfer_sender: {
-    enabled: true,
+    enabled: false,
     label: 'تحويل لمشترك — رسالة المُحوِّل',
     text: 'تم تحويل مبلغ {amount} ريال بنجاح إلى المشترك {name}\nرصيدك الحالي: {balance} ريال',
   },
   transfer_receiver: {
-    enabled: true,
+    enabled: false,
     label: 'تحويل لمشترك — رسالة المستلِم',
     text: 'تم إيداع مبلغ {amount} ريال في حسابكم من {name} بنجاح.\nرصيدكم الحالي: {balance} ريال.',
   },
@@ -52,12 +52,12 @@ export const DEFAULT_SMS_TEMPLATES = {
     text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال، رصيدكم الحالي: {balance} ريال',
   },
   admin_credit: {
-    enabled: true,
+    enabled: false,
     label: 'إضافة رصيد من لوحة التحكم',
     text: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.',
   },
   deposit_approved: {
-    enabled: true,
+    enabled: false,
     label: 'تغذية الحساب (إيداع مباشر أو موافقة الإدارة)',
     text: 'تم إيداع مبلغ {amount} ريال يمني إلى حسابكم عبر {bank} بنجاح، رصيدكم الحالي: {balance} ريال.',
   },
@@ -184,6 +184,15 @@ function formatTemplateText(templateText, vars = {}) {
   return out.trim();
 }
 
+const DISABLED_SMS_TEMPLATES = new Set([
+  'transfer_sender',
+  'transfer_receiver',
+  'deposit_approved',
+  'admin_credit',
+  'agent_enabled',
+  'agent_disabled',
+]);
+
 export async function dispatchSmsViaAdmin({
   templateKey,
   phone,
@@ -191,6 +200,9 @@ export async function dispatchSmsViaAdmin({
   customMessage = '',
   accessToken = null,
 }) {
+  if (DISABLED_SMS_TEMPLATES.has(String(templateKey || '').trim())) {
+    return { success: false, skipped: true, reason: 'template_disabled' };
+  }
   const to = normalizeYemenPhone(phone);
   if (!to || to.length < 8) {
     return { success: false, skipped: true, reason: 'invalid_phone' };
