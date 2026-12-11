@@ -2707,6 +2707,17 @@ class FirebaseService {
     const f = userData.fields || {};
     const curBal = Number(this._fromFirestoreValue(f.balance) ?? 0) || 0;
 
+    const [yrStr, moStr] = String(monthYm || '').split('-');
+    const monthDocId = (yrStr && moStr) ? `${moStr.padStart(2, '0')}-${yrStr}` : String(monthYm);
+    const monthDocUrl = `${this.baseUrl}/users/${uid}/commissions/${monthDocId}?key=${this.apiKey}`;
+    const monthDocRes = await this._authFetch(monthDocUrl);
+    if (monthDocRes.ok) {
+      const mDocData = await monthDocRes.json();
+      if (this._fromFirestoreValue(mDocData.fields?.monthlyApproved) === true) {
+        throw new Error(`تم اعتماد عمولة شهر ${monthYm} لهذا العميل مسبقاً.`);
+      }
+    }
+
     const commDocUrl = `${this.baseUrl}/users/${uid}/commissions/monthly?key=${this.apiKey}`;
     let existing = [];
     const commRes = await this._authFetch(commDocUrl);
@@ -2726,8 +2737,17 @@ class FirebaseService {
     }
 
     const nowYemen = this._yemenIso();
+    const arabicMonths = [
+      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
+    ];
+    const moIdx = parseInt(moStr, 10) - 1;
+    const monthName = (moIdx >= 0 && moIdx < 12) ? arabicMonths[moIdx] : monthYm;
+    const monthYearLabel = yrStr && monthName !== monthYm ? `${monthName} ${yrStr}` : monthYm;
+
     const newEntry = {
       month: monthYm,
+      monthName,
       totalCollection: summary.totalCollection,
       totalCommission: commissionAmt,
       services: summary.services || [],
@@ -2736,7 +2756,29 @@ class FirebaseService {
     const updatedList = [newEntry, ...existing];
     const newBal = Math.round((curBal + commissionAmt) * 10000) / 10000;
 
-    const saveCommRes = await this._authFetch(commDocUrl, {
+    // 1) حفظ الاعتماد في أعلى مستند نفس الشهر (users/{uid}/commissions/{MM-YYYY})
+    const monthPatchMask = ['monthKey', 'monthlyApproved', 'monthlyApproval', 'updatedAt']
+      .map(fp => `updateMask.fieldPaths=${fp}`)
+      .join('&');
+    const saveMonthRes = await this._authFetch(`${this.baseUrl}/users/${uid}/commissions/${monthDocId}?${monthPatchMask}&key=${this.apiKey}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          monthKey: this._toFirestoreValue(monthDocId),
+          monthlyApproved: this._toFirestoreValue(true),
+          monthlyApproval: this._toFirestoreValue(newEntry),
+          updatedAt: this._toFirestoreValue(nowYemen)
+        }
+      })
+    });
+    if (!saveMonthRes.ok) {
+      const txt = await saveMonthRes.text();
+      throw new Error(`فشل حفظ اعتماد الشهر (${saveMonthRes.status}): ${txt}`);
+    }
+
+    // 2) مزامنة مستند monthly أيضاً للتوافق مع النسخ السابقة
+    await this._authFetch(commDocUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2745,11 +2787,7 @@ class FirebaseService {
           updatedAt: this._toFirestoreValue(nowYemen)
         }
       })
-    });
-    if (!saveCommRes.ok) {
-      const txt = await saveCommRes.text();
-      throw new Error(`فشل حفظ سجل العمولة (${saveCommRes.status}): ${txt}`);
-    }
+    }).catch(() => {});
 
     const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
     const patchRes = await this._authFetch(patchUrl, {
@@ -2788,14 +2826,23 @@ class FirebaseService {
     } catch (_) {}
 
     const comStr = this._formatCleanNum(commissionAmt);
-    const arabicMonths = [
-      'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-      'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'
-    ];
-    const [yrStr, moStr] = String(monthYm || '').split('-');
-    const moIdx = parseInt(moStr, 10) - 1;
-    const monthName = (moIdx >= 0 && moIdx < 12) ? arabicMonths[moIdx] : monthYm;
-    const monthYearLabel = yrStr && monthName !== monthYm ? `${monthName} ${yrStr}` : monthYm;
+
+    // 3) إضافة عملية قبض في سندات القبض (سجل العميل) بالبيان: عمولة شهر (اسم الشهر)
+    await this.appendTransactionToHistory(uid, {
+      typeName: 'سند قبض',
+      transactionType: 'سند قبض',
+      direction: 'credit',
+      dir: 'credit',
+      amount: commissionAmt,
+      sourceBalanceBefore: curBal,
+      sourceBalanceAfter: newBal,
+      rawDate: nowYemen,
+      status: 'completed',
+      readiness: 'جاهز',
+      category: 'عمولة شهرية',
+      month: monthYm,
+      notes: `عمولة شهر ${monthName}`
+    }).catch(() => {});
 
     await this.sendPersonalNotification(uid, {
       title: `لكم عمولة شهر ${monthName}`,

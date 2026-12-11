@@ -343,7 +343,10 @@ export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newE
   const totalCollections = existing.reduce((s, e) => s + Number(e?.amount || 0), 0);
   const totalCommission = existing.reduce((s, e) => s + Number(e?.commission || 0), 0);
 
-  const patchRes = await fetch(url, {
+  const mask = ['monthKey', 'totalCollections', 'totalCommission', 'updatedAt', 'entries']
+    .map((f) => `updateMask.fieldPaths=${f}`)
+    .join('&');
+  const patchRes = await fetch(`${url}?${mask}`, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${accessToken}`,
