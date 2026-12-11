@@ -7,6 +7,7 @@ import {
   verifyOtpResetToken,
 } from './_auth.js';
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
+import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -801,6 +802,22 @@ export default async function handler(req, res) {
         return res.status(401).json({ success: false, message: 'Unauthorized' });
       }
       return res.status(200).json({ success: true });
+    }
+
+    if (action === 'admin_record_commission') {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ success: false, message: 'Method not allowed' });
+      }
+      if (!isAdminAuthorized(req) && !(await verifyAdminFirebaseIdToken(req))) {
+        return res.status(401).json({ success: false, message: 'Unauthorized' });
+      }
+      const targetUid = String(payload.uid || '').trim();
+      const txItem = payload.tx;
+      if (!targetUid || !txItem || typeof txItem !== 'object') {
+        return res.status(400).json({ success: false, message: 'Missing uid or tx' });
+      }
+      const recorded = await recordCommissionEntryIfEligible(targetUid, txItem).catch(() => false);
+      return res.status(200).json({ success: true, recorded: Boolean(recorded) });
     }
 
     if (action === 'admin_delete_user') {

@@ -3466,6 +3466,19 @@ class FirebaseService {
     });
     if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة العملية (${patchHistRes.status})`);
 
+    if (targetStatus === 'completed') {
+      fetch('/api/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          action: 'admin_record_commission',
+          uid,
+          tx: list[idx]
+        })
+      }).catch(() => {});
+    }
+
     try {
       const st = this.engine?.getState?.();
       if (st && Array.isArray(st.customers)) {
