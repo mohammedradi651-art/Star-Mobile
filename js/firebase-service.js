@@ -2625,10 +2625,7 @@ class FirebaseService {
   }
 
   async computeCustomerCommissionForFilter(uid, prefixYmdOrYm, rates, agentActivatedAt = '') {
-    const [ledgerEntries, list] = await Promise.all([
-      this.fetchCustomerCommissionLedgerEntries(uid),
-      this._fetchAgentWithChildrenHistoryList(uid)
-    ]);
+    const ledgerEntries = await this.fetchCustomerCommissionLedgerEntries(uid);
     const svcMap = {};
     let totalCollection = 0;
     let totalCommission = 0;
@@ -2649,38 +2646,6 @@ class FirebaseService {
       if (!svcMap[svcKey]) {
         svcMap[svcKey] = { service: serviceName, rate: effRate, collection: 0, commission: 0 };
       }
-      svcMap[svcKey].collection += amt;
-      svcMap[svcKey].commission += com;
-      totalCollection += amt;
-      totalCommission += com;
-    }
-
-    for (const tx of list) {
-      const rawTxId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || '').trim();
-      if (rawTxId && seenIds.has(rawTxId)) continue;
-      if (!this._isTxCompletedStrict(tx)) continue;
-      if (this._isNorthGatewayTx(tx)) continue;
-      const dir = String(tx.dir || tx.direction || '').toLowerCase();
-      const typeStr = String(tx.t || tx.transactionType || '');
-      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
-
-      const rawDate = String(tx.d || tx.date || tx.createdAt || '');
-      if (!rawDate.startsWith(prefixYmdOrYm)) continue;
-      if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;
-
-      const matched = this._matchCommissionRate(tx, rates);
-      if (!matched) continue;
-      const effRate = this._resolveEffectiveCommissionRate(matched, rawDate);
-      if (effRate <= 0) continue;
-
-      const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
-      if (!amt || Number.isNaN(amt)) continue;
-
-      const svcKey = `${matched.service}|${effRate}`;
-      if (!svcMap[svcKey]) {
-        svcMap[svcKey] = { service: matched.service, rate: effRate, collection: 0, commission: 0 };
-      }
-      const com = amt * effRate;
       svcMap[svcKey].collection += amt;
       svcMap[svcKey].commission += com;
       totalCollection += amt;
@@ -2966,10 +2931,7 @@ class FirebaseService {
       }
     }
 
-    const [ledgerEntries, list] = await Promise.all([
-      this.fetchCustomerCommissionLedgerEntries(uid),
-      this._fetchAgentWithChildrenHistoryList(uid)
-    ]);
+    const ledgerEntries = await this.fetchCustomerCommissionLedgerEntries(uid);
     const dayMap = {};
     const seenIds = new Set();
 
@@ -2995,47 +2957,6 @@ class FirebaseService {
           commission: 0
         };
       }
-      dayMap[dayKey].svcMap[svcKey].collection += amt;
-      dayMap[dayKey].svcMap[svcKey].commission += com;
-      dayMap[dayKey].totalCollection += amt;
-      dayMap[dayKey].totalCommission += com;
-    }
-
-    for (const tx of list) {
-      const rawTxId = String(tx.transid || tx.id || tx.operationId || tx.transactionId || '').trim();
-      if (rawTxId && seenIds.has(rawTxId)) continue;
-      if (!this._isTxCompletedStrict(tx)) continue;
-      if (this._isNorthGatewayTx(tx)) continue;
-      const dir = String(tx.dir || tx.direction || '').toLowerCase();
-      const typeStr = String(tx.t || tx.transactionType || '');
-      if (dir === 'credit' || typeStr.includes('إيداع') || typeStr.includes('ايداع') || typeStr.includes('تغذية') || typeStr.includes('تحويل لمشترك')) continue;
-
-      const rawDate = String(tx.d || tx.date || tx.createdAt || '');
-      if (!this._isTxAfterActivation(rawDate, agentActivatedAt)) continue;
-      const dayKey = rawDate.slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) continue;
-
-      const matched = this._matchCommissionRate(tx, rates);
-      if (!matched) continue;
-      const effRate = this._resolveEffectiveCommissionRate(matched, rawDate);
-      if (effRate <= 0) continue;
-
-      const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0));
-      if (!amt || Number.isNaN(amt)) continue;
-
-      if (!dayMap[dayKey]) {
-        dayMap[dayKey] = { dayKey, totalCollection: 0, totalCommission: 0, svcMap: {} };
-      }
-      const svcKey = `${matched.service}|${effRate}`;
-      if (!dayMap[dayKey].svcMap[svcKey]) {
-        dayMap[dayKey].svcMap[svcKey] = {
-          service: matched.service,
-          rate: effRate,
-          collection: 0,
-          commission: 0
-        };
-      }
-      const com = amt * effRate;
       dayMap[dayKey].svcMap[svcKey].collection += amt;
       dayMap[dayKey].svcMap[svcKey].commission += com;
       dayMap[dayKey].totalCollection += amt;
