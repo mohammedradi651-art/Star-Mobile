@@ -3467,10 +3467,12 @@ class FirebaseService {
     if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة العملية (${patchHistRes.status})`);
 
     if (targetStatus === 'completed') {
-      fetch('/api/webhook', {
+      await fetch('/api/webhook', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': window.authManager?.getSessionToken?.() || ''
+        },
         body: JSON.stringify({
           action: 'admin_record_commission',
           uid,
