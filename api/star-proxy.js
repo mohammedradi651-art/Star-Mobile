@@ -55,39 +55,11 @@ async function finalizeProviderResult(
         }).catch(() => null);
       } else if (code !== '1') {
         const reasonText = String(data.resultDesc || 'فشلت العملية').trim();
-        const refundRes = await handleRefund(uid, {
+        await handleRefund(uid, {
           transId: txId,
           reason: reasonText,
           useItemAmount: true,
         }).catch(() => null);
-        if (refundRes?.ok && !refundRes.alreadyRefunded && Number(refundRes.refundedAmount || 0) > 0) {
-          const tpl = resolveNotificationTemplate(
-            msgCfg,
-            'operation_failed',
-            {
-              serviceName: refundRes.serviceName || serviceName || serviceKey,
-              transid: refundRes.operationId || txId,
-              mobile: refundRes.mobile || mobile || '',
-              amount: refundRes.refundedAmount,
-              reason: reasonText,
-            },
-            {
-              title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
-              body: `تعذر تنفيذ عمليتك رقم ${refundRes.operationId || txId} (${refundRes.serviceName || serviceName || serviceKey}) - السبب: ${reasonText}. تم استرجاع مبلغ ${refundRes.refundedAmount} ريال وإضافته إلى رصيدك.`,
-            }
-          );
-          if (tpl.enabled) {
-            await sendCustomerPushAndRecord({
-              uid,
-              fcmToken: refundRes.fcmToken || '',
-              title: tpl.title,
-              body: tpl.body,
-              type: 'operation_failed',
-              transid: refundRes.operationId || txId,
-              storeInApp: true,
-            });
-          }
-        }
       }
     }
     const trigger =
