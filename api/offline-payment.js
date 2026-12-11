@@ -1438,7 +1438,8 @@ export default async function handler(req, res) {
       providerOk = code === '0';
       providerPending = code === '1' || code === '2' || code === '100' || providerDesc.includes('قيد');
     } catch (e) {
-      providerDesc = e.message || 'network_error';
+      providerPending = true;
+      providerDesc = e.message || 'تم إرسال الطلب وجاري التحقق من حالته لدى المزود';
     }
 
     const itemCat = parsed.isPackage

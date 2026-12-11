@@ -8,7 +8,7 @@ function md5(str) {
 }
 
 function isPendingYrbsoResponse(description) {
-  return /تم استلام طلبك|قيد (?:التنفيذ|المعالجة)|under\s+process|under\s+proccess/i.test(
+  return /تم استلام طلبك|قيد (?:التنفيذ|المعالجة)|under\s+process|under\s+proccess|transaction\s+id\s+must\s+be\s+unique|لديك\s+عملية\s+جاهزة|عملية\s+جاهزة\s+لنفس\s+الرقم/i.test(
     String(description || '')
   );
 }
@@ -63,28 +63,55 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}, cfg = getYrbsoC
   }
 
   const cleanPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`;
-  const urls = [cfg.baseUrl, cfg.fallbackUrl].filter((u, idx, arr) => u && arr.indexOf(u) === idx);
-  let lastError = null;
-  for (let i = 0; i < urls.length; i++) {
-    const base = urls[i];
-    const fullUrl = `${base}${cleanPath}?${search.toString()}`;
-    const timeoutMs = i === 0 && urls.length > 1 ? 8000 : 12000;
+  const fullUrl = `${cfg.baseUrl}${cleanPath}?${search.toString()}`;
+  const actionName = String(paramsObj.action || '').trim().toLowerCase();
+  const isReadOnly =
+    actionName === 'query' ||
+    actionName === 'queryoffer' ||
+    actionName === 'solfa' ||
+    actionName === 'status' ||
+    actionName === 'offers' ||
+    actionName === 'balance';
+  const timeoutMs = isReadOnly ? 9000 : 15000;
+
+  try {
+    const res = await fetchWithTimeout(fullUrl, timeoutMs);
+    const text = await res.text();
+    let parsed = null;
     try {
-      const res = await fetchWithTimeout(fullUrl, timeoutMs);
-      const text = await res.text();
-      let parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch (_) {}
-      if (parsed && typeof parsed === 'object') {
-        return { httpStatus: res.status, data: parsed };
-      }
-      lastError = new Error(`Non-JSON response from ${base}: ${res.status}`);
-    } catch (err) {
-      lastError = err;
+      parsed = JSON.parse(text);
+    } catch (_) {}
+    if (parsed && typeof parsed === 'object') {
+      return { httpStatus: res.status, data: parsed };
     }
+    if (!isReadOnly) {
+      return {
+        httpStatus: 200,
+        data: {
+          resultCode: '1',
+          status: 'pending',
+          readiness: 'قيد الانتظار',
+          resultDesc: 'تم إرسال الطلب وجاري التحقق من حالته لدى المزود',
+          transid,
+        },
+      };
+    }
+    throw new Error(`Non-JSON response from ${cfg.baseUrl}: ${res.status}`);
+  } catch (err) {
+    if (!isReadOnly) {
+      return {
+        httpStatus: 200,
+        data: {
+          resultCode: '1',
+          status: 'pending',
+          readiness: 'قيد الانتظار',
+          resultDesc: 'تم إرسال الطلب وجاري التحقق من حالته لدى المزود',
+          transid,
+        },
+      };
+    }
+    throw err;
   }
-  throw lastError || new Error(`Failed to reach provider ${cfg.baseUrl}`);
 }
 
 export function normalizeYrbsoResponse(raw, action = '', transid = '') {

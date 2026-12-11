@@ -552,46 +552,14 @@ export default async function handler(req, res) {
       txId &&
       ((reqTarget === 'telecom' && !isQuery) || reqPath === '/api/external/v1/games')
     ) {
-      try {
-        const msgCfg = await getMessagesConfig();
-        const translatedErr = applyProviderErrorRules(
-          err?.message || 'تعذر الاتصال بمزود الخدمة',
-          msgCfg?.provider_error_rules
-        );
-        const refundRes = await handleRefund(authUid, {
-          transId: txId,
-          reason: translatedErr,
-          useItemAmount: true,
-        }).catch(() => null);
-        if (refundRes?.ok && !refundRes.alreadyRefunded && Number(refundRes.refundedAmount || 0) > 0) {
-          const tpl = resolveNotificationTemplate(
-            msgCfg,
-            'operation_failed',
-            {
-              serviceName: refundRes.serviceName || 'عملية سداد',
-              transid: refundRes.operationId || txId,
-              mobile: refundRes.mobile || String(reqUpstreamBody?.mobile || ''),
-              amount: refundRes.refundedAmount,
-              reason: translatedErr,
-            },
-            {
-              title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
-              body: `تعذر تنفيذ عمليتك رقم ${refundRes.operationId || txId} (${refundRes.serviceName || 'عملية سداد'}) - السبب: ${translatedErr}. تم استرجاع مبلغ ${refundRes.refundedAmount} ريال وإضافته إلى رصيدك.`,
-            }
-          );
-          if (tpl.enabled) {
-            await sendCustomerPushAndRecord({
-              uid: authUid,
-              fcmToken: refundRes.fcmToken || '',
-              title: tpl.title,
-              body: tpl.body,
-              type: 'operation_failed',
-              transid: refundRes.operationId || txId,
-              storeInApp: true,
-            });
-          }
-        }
-      } catch (_) {}
+      // عدم إرجاع المبلغ تلقائياً عند خطأ اتصال/مهلة بعد محاولة المزود — يُترك قيد الانتظار للمراجعة أو الـ Webhook
+      return res.status(200).json({
+        resultCode: '1',
+        status: 'pending',
+        readiness: 'قيد الانتظار',
+        resultDesc: 'تم إرسال الطلب وجاري التحقق من حالته لدى المزود',
+        transid: txId,
+      });
     }
     return res.status(500).json({
       success: false,
