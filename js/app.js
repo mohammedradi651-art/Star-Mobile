@@ -2984,29 +2984,43 @@ class AppController {
     return map[key] || [];
   }
 
-  formatCommissionPreview(key, generalRate, commRate) {
-    const g = parseFloat(generalRate);
-    const c = parseFloat(commRate);
-    if (isNaN(c) || c <= 0) {
-      return '<span style="color:#64748b;">بدون عمولة وكيل (0 ر.ي من الألف)</span>';
+  computeAutoCommissionRate(key, generalRate, providerRate) {
+    const p = parseFloat(providerRate);
+    if (isNaN(p) || p <= 0) return null;
+    const gRaw = parseFloat(generalRate);
+    const gEff = (isNaN(gRaw) || gRaw <= 0) ? 1 : gRaw;
+    if (key === 'sabafon_units' && gEff > 1) {
+      const diff = Math.max(0, gEff - p);
+      return Math.round((diff / gEff) * 100000) / 100000;
     }
-    const div = (key !== 'sabafon_units' && !isNaN(g) && g > 1) ? g : 1;
-    const per1000 = Math.round(((1000 / div) * c) * 100) / 100;
+    return Math.max(0, Math.round((gEff - p) * 100000) / 100000);
+  }
+
+  formatCommissionPreview(key, generalRate, providerRate, fallbackCommRate = 0) {
+    const autoRate = this.computeAutoCommissionRate(key, generalRate, providerRate);
+    if (autoRate === null) {
+      return `<span style="color:#64748b;">أدخل نسبة المزود لحساب العمولة تلقائياً (الحالية بالنظام: <b>${fallbackCommRate || 0}</b>)</span>`;
+    }
+    const gRaw = parseFloat(generalRate);
+    const gEff = (isNaN(gRaw) || gRaw <= 0) ? 1 : gRaw;
+    const div = (key !== 'sabafon_units' && gEff > 1) ? gEff : 1;
+    const per1000 = Math.round(((1000 / div) * autoRate) * 100) / 100;
     if (div > 1) {
       const paidFor100 = Math.round(100 * div * 100) / 100;
-      const per100Base = Math.round(100 * c * 100) / 100;
-      return `ربح الوكيل: <b>${per100Base}</b> ر.ي لكل 100 (${paidFor100} ر.ي) | <b>${per1000}</b> ر.ي من كل 1000 ر.ي`;
+      const per100Base = Math.round(100 * autoRate * 100) / 100;
+      return `نسبة العمولة التلقائية: <b>${autoRate}</b> | لكل 100 (${paidFor100} ر.ي): <b>${per100Base}</b> ر.ي | من كل 1000 ر.ي: <b>${per1000}</b> ر.ي`;
     }
-    const pct = Math.round(c * 10000) / 100;
-    return `ربح الوكيل من كل 1000 ر.ي: <b>${per1000}</b> ر.ي (${pct}%)`;
+    const pct = Math.round(autoRate * 10000) / 100;
+    return `نسبة العمولة التلقائية: <b>${autoRate}</b> (${pct}%) | الربح من كل 1000 ر.ي: <b>${per1000}</b> ر.ي`;
   }
 
   updateRateCommissionPreview(key) {
     const previewEl = document.getElementById(`commPreview_${key}`);
     if (!previewEl) return;
     const genVal = document.getElementById(`rate_${key}`)?.value ?? 0;
-    const commVal = document.getElementById(`comm_${key}`)?.value ?? 0;
-    previewEl.innerHTML = this.formatCommissionPreview(key, genVal, commVal);
+    const provVal = document.getElementById(`provider_${key}`)?.value ?? '';
+    const fallbackComm = previewEl.dataset.fallbackComm ?? 0;
+    previewEl.innerHTML = this.formatCommissionPreview(key, genVal, provVal, fallbackComm);
   }
 
   async renderRatesAndUpdateView(forceRefresh = false) {
@@ -3125,6 +3139,7 @@ class AppController {
 
         <div class="rates-grid" id="servicesRatesGrid">
           ${(() => {
+            const providerRates = config.provider_rates || {};
             const commRateMap = {};
             (this.advancedCommissionRates || []).forEach(item => {
               const name = String(item?.service || '').trim();
@@ -3144,6 +3159,7 @@ class AppController {
                   }
                 }
               }
+              const providerVal = providerRates[svc.key] !== undefined && providerRates[svc.key] !== null ? providerRates[svc.key] : '';
               return `
                 <div class="service-rate-card" data-service-key="${svc.key}" data-service-name="${svc.label}">
                   <div class="service-logo-box">
@@ -3174,17 +3190,17 @@ class AppController {
 
                       ${hasComm ? `
                       <div class="rate-input-group">
-                        <label class="rate-input-label" style="color:#b45309;">نسبة العمولة (الوكيل)</label>
+                        <label class="rate-input-label" style="color:#b45309;">نسبة المزود (التكلفة)</label>
                         <div class="rate-input-wrapper">
-                          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-commission" id="comm_${svc.key}" value="${commVal}" data-key="${svc.key}" oninput="app.updateRateCommissionPreview('${svc.key}')" style="border-color:#fde68a; background:rgba(254,243,199,0.28);" />
-                          <span class="rate-unit-suffix" style="color:#b45309;">عشري</span>
+                          <input type="text" inputmode="decimal" lang="en" dir="ltr" class="rate-input-field rate-field-provider" id="provider_${svc.key}" value="${providerVal}" placeholder="مثلاً 0.971" data-key="${svc.key}" oninput="app.updateRateCommissionPreview('${svc.key}')" style="border-color:#fde68a; background:rgba(254,243,199,0.28);" />
+                          <span class="rate-unit-suffix" style="color:#b45309;">مزود</span>
                         </div>
                       </div>
                       ` : ''}
                     </div>
                     ${hasComm ? `
-                    <div class="rate-comm-preview" id="commPreview_${svc.key}" style="margin-top:8px; padding:6px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:11px; color:#92400e;">
-                      ${this.formatCommissionPreview(svc.key, generalVal, commVal)}
+                    <div class="rate-comm-preview" id="commPreview_${svc.key}" data-fallback-comm="${commVal}" style="margin-top:8px; padding:6px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:11px; color:#92400e;">
+                      ${this.formatCommissionPreview(svc.key, generalVal, providerVal, commVal)}
                     </div>
                     ` : ''}
                   </div>
@@ -4086,19 +4102,32 @@ class AppController {
       btn.disabled = true;
     }
 
+    const providerInputs = document.querySelectorAll('.rate-field-provider');
+    const commUpdates = {};
+    if (providerInputs.length > 0) {
+      const providerRates = { ...(this.appConfigData.provider_rates || {}) };
+      providerInputs.forEach(inp => {
+        const key = inp.dataset.key;
+        const raw = String(inp.value || '').trim();
+        const num = parseFloat(raw);
+        if (!raw || isNaN(num) || num <= 0) {
+          delete providerRates[key];
+          return;
+        }
+        providerRates[key] = num;
+        const autoRate = this.computeAutoCommissionRate(key, rates[key], num);
+        if (autoRate !== null) {
+          for (const svcName of this.getCommissionServiceMapping(key)) {
+            commUpdates[svcName] = autoRate;
+          }
+        }
+      });
+      this.appConfigData.provider_rates = providerRates;
+    }
+
     try {
       await this.firebase.saveAppConfig(this.appConfigData);
-      const commInputs = document.querySelectorAll('.rate-field-commission');
-      if (commInputs.length > 0) {
-        const commUpdates = {};
-        commInputs.forEach(inp => {
-          const key = inp.dataset.key;
-          const num = parseFloat(inp.value);
-          const rateVal = isNaN(num) || num < 0 ? 0 : num;
-          for (const svcName of this.getCommissionServiceMapping(key)) {
-            commUpdates[svcName] = rateVal;
-          }
-        });
+      if (Object.keys(commUpdates).length > 0) {
         const baseAdvRates = await this.firebase.fetchAdvancedCommissionsConfig();
         const existingSet = new Set();
         const mergedAdvRates = (baseAdvRates || []).map(item => {
