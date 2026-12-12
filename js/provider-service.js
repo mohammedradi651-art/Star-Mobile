@@ -197,7 +197,7 @@ class ProviderService {
       { id: 'net-2', name: 'يو (YOU) - فواتير وباقات', location: 'اليمن', type: 'telecom' },
       { id: 'net-3', name: 'سبأفون - باقات فورجي وتعبئة', location: 'اليمن', type: 'telecom' },
       { id: 'net-4', name: 'واي (Y) - باقات واتصالات', location: 'اليمن', type: 'telecom' },
-      { id: 'net-5', name: 'شبكة وفاق واي فاي', location: 'صنعاء - الحصبة', type: 'local_wifi' },
+      { id: 'net-5', name: 'شبكة ستار واي فاي', location: 'صنعاء - الحصبة', type: 'local_wifi' },
       { id: 'net-6', name: 'يمن فورجي (Yemen 4G)', location: 'المؤسسة العامة للاتصالات', type: 'telecom' }
     ];
   }

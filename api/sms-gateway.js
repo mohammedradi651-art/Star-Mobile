@@ -34,7 +34,7 @@ export const DEFAULT_SMS_TEMPLATES = {
   telecom_payment: {
     enabled: true,
     label: 'تسديدات الاتصالات (عند التفعيل بالرسائل)',
-    text: 'وفاق موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.',
+    text: 'ستار موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.',
   },
   transfer_sender: {
     enabled: false,
@@ -54,7 +54,7 @@ export const DEFAULT_SMS_TEMPLATES = {
   admin_credit: {
     enabled: false,
     label: 'إضافة رصيد من لوحة التحكم',
-    text: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.',
+    text: 'ستار موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.',
   },
   deposit_approved: {
     enabled: false,

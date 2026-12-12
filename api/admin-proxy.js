@@ -123,7 +123,7 @@ export default async function handler(req, res) {
           sessionToken,
           user: {
             id: 'usr-1',
-            name: 'وفاق موبايل',
+            name: 'ستار موبايل',
             phone: '781032368',
             role: 'super_admin',
             roleTitle: 'مدير عام بصلاحيات كاملة',

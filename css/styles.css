@@ -1,10 +1,10 @@
 /**
- * styles.css - تصميم هادئ، واضح بصرياً، وعصري للوحة تحكم "وفاق للسداد الإلكتروني"
+ * styles.css - تصميم هادئ، واضح بصرياً، وعصري للوحة تحكم "ستار موبايل للسداد الإلكتروني"
  * يعتمد معايير الراحة البصرية والوضوح المالي:
  * - خلفيات ناصعة ومريحة للعين (Off-white / Slate)
  * - بطاقات بيضاء نقية مع حدود واضحة وظلال ناعمة غير مزعجة
  * - نصوص عالية التباين (Slate 900) لقراءة الأرقام والبيانات بسلاسة
- * - استخدام اللون الأساسي #B20443 بلمسات أنيقة ومتزنة في الأزرار والمؤشرات
+ * - استخدام اللون الأساسي #0F4CAF بلمسات أنيقة ومتزنة في الأزرار والمؤشرات
  * - خط Almarai بأحجام مدروسة ومسافات متناسقة
  */
 
@@ -12,11 +12,11 @@
 
 :root {
   /* ألوان الهوية الرئيسية للتطبيق (استخدام متزن وهادئ) */
-  --primary: #C60101;
-  --primary-deep: #8E0000;
-  --primary-hover: #A30000;
-  --primary-light: #FEF2F2;
-  --primary-border: #FECACA;
+  --primary: #0F4CAF;
+  --primary-deep: #0F4386;
+  --primary-hover: #0F3E9D;
+  --primary-light: #EFF6FF;
+  --primary-border: #BFDBFE;
 
   /* لوحة الألوان الهادئة (Clean Slate Palette) */
   --bg-app: #F8FAFC;
@@ -36,7 +36,7 @@
   --border-card: #E5E7EB;
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
   --shadow-hover: 0 8px 16px -2px rgba(0, 0, 0, 0.06), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
-  --shadow-primary: 0 4px 12px rgba(178, 4, 67, 0.2);
+  --shadow-primary: 0 4px 12px rgba(15, 76, 175, 0.2);
 
   /* ألوان الحالات والسيولة في الوضع الفاتح */
   --success-text: #059669;
@@ -72,10 +72,10 @@
 
 /* الوضع الليلي عالي التباين والوضوح التام للبيانات المالية والنصوص */
 body.dark-mode {
-  --primary: #E11D48;
-  --primary-hover: #F43F5E;
-  --primary-light: rgba(225, 29, 72, 0.2);
-  --primary-border: rgba(225, 29, 72, 0.4);
+  --primary: #3B82F6;
+  --primary-hover: #60A5FA;
+  --primary-light: rgba(15, 76, 175, 0.25);
+  --primary-border: rgba(59, 130, 246, 0.45);
 
   --bg-app: #111827;
   --bg-card: #1F2937;
@@ -153,7 +153,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 50%, #FDF2F6 100%);
+  background: linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 50%, #EFF6FF 100%);
   padding: 24px;
 }
 
@@ -258,7 +258,7 @@ body.dark-mode select option {
 select.form-control:focus,
 textarea.form-control:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(178, 4, 67, 0.15);
+  box-shadow: 0 0 0 3px rgba(15, 76, 175, 0.15);
 }
 
 .password-toggle-btn {
@@ -575,7 +575,7 @@ body.sidebar-collapsed .main-content {
 .global-search-box input:focus {
   background: var(--bg-card);
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(178, 4, 67, 0.12);
+  box-shadow: 0 0 0 3px rgba(15, 76, 175, 0.12);
 }
 
 body.dark-mode .global-search-box input {
@@ -789,8 +789,8 @@ body.dark-mode .audit-reconciliation-banner {
 }
 
 /* تمايز هادئ وأنيق لكل بطاقة عبر حد علوي وأيقونة ناعمة */
-.finance-card:nth-child(1) { border-top-color: #B20443; } /* أرصدة العملاء */
-.finance-card:nth-child(2) { border-top-color: #7A002C; } /* رصيدي الخاص */
+.finance-card:nth-child(1) { border-top-color: #0F4CAF; } /* أرصدة العملاء */
+.finance-card:nth-child(2) { border-top-color: #0F4386; } /* رصيدي الخاص */
 .finance-card:nth-child(3) { border-top-color: #0284C7; } /* رصيد المزود */
 .finance-card:nth-child(4) { border-top-color: #059669; } /* الكاش */
 .finance-card:nth-child(5) { border-top-color: #6366F1; } /* البنوك */
@@ -819,8 +819,8 @@ body.dark-mode .audit-reconciliation-banner {
   font-size: 16px;
 }
 
-.finance-card:nth-child(1) .card-icon-wrap { background: #FDF2F6; color: #B20443; }
-.finance-card:nth-child(2) .card-icon-wrap { background: #F8EDF2; color: #7A002C; }
+.finance-card:nth-child(1) .card-icon-wrap { background: #EFF6FF; color: #0F4CAF; }
+.finance-card:nth-child(2) .card-icon-wrap { background: #F8EDF2; color: #0F4386; }
 .finance-card:nth-child(3) .card-icon-wrap { background: #F0F9FF; color: #0284C7; }
 .finance-card:nth-child(4) .card-icon-wrap { background: #ECFDF5; color: #059669; }
 .finance-card:nth-child(5) .card-icon-wrap { background: #EEF2FF; color: #6366F1; }
@@ -1524,7 +1524,7 @@ body.dark-mode .btn-secondary:hover {
 
 .radio-card-label:hover {
   background: var(--bg-subtle);
-  border-color: rgba(178, 4, 67, 0.35);
+  border-color: rgba(15, 76, 175, 0.35);
 }
 
 .radio-card-label:has(input[type="radio"]:checked),
@@ -1533,7 +1533,7 @@ body.dark-mode .btn-secondary:hover {
   background: var(--primary-light);
   color: var(--primary);
   font-weight: 700;
-  box-shadow: 0 2px 8px rgba(178, 4, 67, 0.12);
+  box-shadow: 0 2px 8px rgba(15, 76, 175, 0.12);
 }
 
 .radio-card-label:has(input[type="radio"]:checked) .radio-card-check,
@@ -1933,7 +1933,7 @@ body.dark-mode .diff-amount {
 .bank-select-card.selected {
   border-color: var(--primary);
   background: var(--primary-light);
-  box-shadow: 0 0 0 1px var(--primary), 0 4px 12px rgba(178, 4, 67, 0.08);
+  box-shadow: 0 0 0 1px var(--primary), 0 4px 12px rgba(15, 76, 175, 0.08);
 }
 
 .bank-select-card-info {
@@ -1946,7 +1946,7 @@ body.dark-mode .diff-amount {
   width: 36px;
   height: 36px;
   border-radius: 9px;
-  background: rgba(178, 4, 67, 0.08);
+  background: rgba(15, 76, 175, 0.08);
   color: var(--primary);
   display: flex;
   align-items: center;
@@ -2010,7 +2010,7 @@ body.dark-mode .bank-select-card:hover {
 }
 
 body.dark-mode .bank-select-card.selected {
-  background: rgba(178, 4, 67, 0.15);
+  background: rgba(15, 76, 175, 0.15);
   border-color: var(--primary);
 }
 
@@ -2043,14 +2043,14 @@ body.dark-mode .bank-select-card.selected {
 
 .rates-tab-btn:hover {
   background: #f1f5f9;
-  color: var(--primary, #B20443);
+  color: var(--primary, #0F4CAF);
 }
 
 .rates-tab-btn.active {
-  background: var(--primary, #B20443);
+  background: var(--primary, #0F4CAF);
   color: #ffffff;
-  border-color: var(--primary, #B20443);
-  box-shadow: 0 4px 14px rgba(178, 4, 67, 0.28);
+  border-color: var(--primary, #0F4CAF);
+  box-shadow: 0 4px 14px rgba(15, 76, 175, 0.28);
 }
 
 .rates-grid {
@@ -2177,9 +2177,9 @@ body.dark-mode .bank-select-card.selected {
 
 .rate-input-field:focus {
   outline: none;
-  border-color: var(--primary, #B20443);
+  border-color: var(--primary, #0F4CAF);
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(178, 4, 67, 0.12);
+  box-shadow: 0 0 0 3px rgba(15, 76, 175, 0.12);
 }
 
 .rate-unit-suffix {
@@ -2289,7 +2289,7 @@ body.dark-mode .bank-select-card.selected {
 }
 
 input:checked + .switch-slider {
-  background-color: var(--primary, #B20443);
+  background-color: var(--primary, #0F4CAF);
 }
 
 input:checked + .switch-slider:before {
@@ -2309,9 +2309,9 @@ body.dark-mode .rates-tab-btn:hover {
 }
 
 body.dark-mode .rates-tab-btn.active {
-  background: var(--primary, #B20443);
+  background: var(--primary, #0F4CAF);
   color: #ffffff;
-  border-color: var(--primary, #B20443);
+  border-color: var(--primary, #0F4CAF);
 }
 
 body.dark-mode .service-rate-card {
@@ -2336,7 +2336,7 @@ body.dark-mode .rate-input-field {
 
 body.dark-mode .rate-input-field:focus {
   background: #1e293b;
-  border-color: var(--primary, #B20443);
+  border-color: var(--primary, #0F4CAF);
 }
 
 body.dark-mode .vip-number-pill {

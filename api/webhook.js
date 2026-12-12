@@ -100,7 +100,7 @@ async function sendFcmPushToUser(fcmToken, { title, body, transid, type = 'opera
         android: {
           priority: 'HIGH',
           notification: {
-            channel_id: 'wefaq_notifications_channel',
+            channel_id: 'starmobile_notifications_channel',
             tag: tag,
             icon: 'ic_notification',
             sound: 'default',
@@ -260,7 +260,7 @@ async function sendFcmPushToAllUsers({ title, body }) {
         android: {
           priority: 'HIGH',
           notification: {
-            channel_id: 'wefaq_notifications_channel',
+            channel_id: 'starmobile_notifications_channel',
             tag: tag,
             icon: 'ic_notification',
             sound: 'default',
@@ -976,7 +976,7 @@ export default async function handler(req, res) {
       let resolvedUid = targetUidInput;
 
       if (!resolvedUid && (targetEmailInput || targetPhoneInput)) {
-        const lookupEmail = targetEmailInput || `${targetPhoneInput}@wefaq.com`;
+        const lookupEmail = targetEmailInput || `${targetPhoneInput}@starmobile.com`;
         const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/accounts:lookup`, {
           method: 'POST',
           headers: {
@@ -1014,7 +1014,7 @@ export default async function handler(req, res) {
       let result = await updateAuthPassword(resolvedUid);
 
       if (!result.ok && (targetEmailInput || targetPhoneInput)) {
-        const fallbackEmail = targetEmailInput || `${targetPhoneInput}@wefaq.com`;
+        const fallbackEmail = targetEmailInput || `${targetPhoneInput}@starmobile.com`;
         const lookupRes = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/accounts:lookup`, {
           method: 'POST',
           headers: {

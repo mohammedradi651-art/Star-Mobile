@@ -236,7 +236,7 @@ export async function dispatchMatchingServiceNotifications({
                 android: {
                   priority: 'HIGH',
                   notification: {
-                    channel_id: 'wefaq_notifications_channel',
+                    channel_id: 'starmobile_notifications_channel',
                     icon: 'ic_notification',
                     sound: 'default',
                     notification_priority: 'PRIORITY_MAX',
@@ -352,7 +352,7 @@ export async function sendCustomerPushAndRecord({
               android: {
                 priority: 'HIGH',
                 notification: {
-                  channel_id: 'wefaq_notifications_channel',
+                  channel_id: 'starmobile_notifications_channel',
                   tag: `alqahoum_tx_${transid || Date.now()}`,
                   icon: 'ic_notification',
                   sound: 'default',

@@ -790,7 +790,7 @@ class AppController {
               summary.banks
             ],
             backgroundColor: [
-              '#B20443', // أرصدة العملاء
+              '#0F4CAF', // أرصدة العملاء
               '#0284C7', // المزود
               '#10B981', // الكاش
               '#8B5CF6'  // البنوك
@@ -1891,7 +1891,7 @@ class AppController {
               <i class="fa-solid fa-circle-arrow-up" style="color:var(--danger-text);"></i> سحب
             </button>
             <button class="btn-bank-action" onclick="app.openAccountTransferModal('cash')">
-              <i class="fa-solid fa-right-left" style="color:var(--primary, #B20443);"></i> تحويل
+              <i class="fa-solid fa-right-left" style="color:var(--primary, #0F4CAF);"></i> تحويل
             </button>
           </div>
         </div>
@@ -1903,10 +1903,10 @@ class AppController {
               <div class="bank-card-details">
                 <h4>${b.bankName}</h4>
                 <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
-                  <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #B20443); margin-left:4px;"></i>
+                  <i class="fa-solid fa-user-check" style="font-size:11px; color:var(--primary, #0F4CAF); margin-left:4px;"></i>
                   : <span style="color:#0f172a;">${(b.accountHolder || b.accountName || 'غير محدد')}</span>
                 </div>
-                <div style="font-size:12px; font-weight:700; color:var(--primary, #B20443); margin:2px 0;">
+                <div style="font-size:12px; font-weight:700; color:var(--primary, #0F4CAF); margin:2px 0;">
                   <i class="fa-solid fa-hashtag" style="font-size:11px; margin-left:4px;"></i>
                   : <span style="font-family:monospace; font-size:13px;">${b.accountNumber || 'غير محدد'}</span>
                 </div>
@@ -1935,7 +1935,7 @@ class AppController {
                 <i class="fa-solid fa-circle-arrow-up" style="color:var(--danger-text);"></i> سحب
               </button>
               <button class="btn-bank-action" onclick="app.openAccountTransferModal('${b.id}')">
-                <i class="fa-solid fa-right-left" style="color:var(--primary, #B20443);"></i> تحويل
+                <i class="fa-solid fa-right-left" style="color:var(--primary, #0F4CAF);"></i> تحويل
               </button>
             </div>
           </div>
@@ -2725,7 +2725,7 @@ class AppController {
     const receiptHtml = `
       <div style="text-align:center; padding-bottom:16px; border-bottom:2px dashed var(--border-color); margin-bottom:16px;">
         <img src="assets/images/logo.jpg" style="width:60px; height:60px; border-radius:14px; object-fit:cover; margin-bottom:8px;" onerror="this.src='assets/images/log.png'" />
-        <h2 style="font-size:18px; color:var(--primary); font-weight:800;">وفاق للسداد الإلكتروني</h2>
+        <h2 style="font-size:18px; color:var(--primary); font-weight:800;">ستار موبايل للسداد الإلكتروني</h2>
         <span style="font-size:12px; color:var(--text-muted);">سند قيد مالي إلكتروني معتمد</span>
       </div>
 
@@ -2862,7 +2862,7 @@ class AppController {
         <div class="page-header">
           <div class="page-title-box">
             <h1><i class="fa-solid fa-bullhorn" style="color:var(--primary); margin-left:8px;"></i> إرسال إشعارات للعملاء</h1>
-            <span style="font-size:12px; color:var(--text-muted);">بث فوري لجميع مستخدمي تطبيق وفاق موبايل (يظهر كإشعار في شريط الجوال وفي شاشة الإعلانات بالتطبيق)</span>
+            <span style="font-size:12px; color:var(--text-muted);">بث فوري لجميع مستخدمي تطبيق ستار موبايل (يظهر كإشعار في شريط الجوال وفي شاشة الإعلانات بالتطبيق)</span>
           </div>
           <div class="page-actions-group">
             <span class="badge" style="background:rgba(16,185,129,0.1); color:#10b981; border:1px solid rgba(16,185,129,0.2); padding:8px 14px; border-radius:20px; font-weight:700; font-size:12px; display:inline-flex; align-items:center; gap:6px;">
@@ -2893,7 +2893,7 @@ class AppController {
               </div>
 
               <div style="display:flex; justify-content:flex-end;">
-                <button type="submit" id="broadcastSubmitBtn" class="btn-primary" style="background:#B20443; border-color:#B20443; padding:10px 28px; font-weight:700;">
+                <button type="submit" id="broadcastSubmitBtn" class="btn-primary" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 28px; font-weight:700;">
                   <i class="fa-solid fa-paper-plane" style="margin-left:6px;"></i> إرسال الإشعار لجميع العملاء الآن
                 </button>
               </div>
@@ -2941,7 +2941,7 @@ class AppController {
                         <td style="font-size:12px; color:var(--text-muted); font-family:monospace;">${a.date || (a.createdAt ? (window.yemenTime ? window.yemenTime.formatDateTime(a.createdAt) : a.createdAt.split('T')[0]) : '-')}</td>
                         <td style="font-weight:700; color:var(--text-main); font-size:13px;">${a.title}</td>
                         <td style="font-size:13px; color:var(--text-muted); line-height:1.5;">${a.body}</td>
-                        <td style="font-size:12px;"><span class="tag-pill">${a.sender || 'إدارة وفاق'}</span></td>
+                        <td style="font-size:12px;"><span class="tag-pill">${a.sender || 'إدارة ستار موبايل'}</span></td>
                         <td style="text-align:center;">
                           <button onclick="app.deleteBroadcastNotification('${a.id}', '${a.title.replace(/'/g, "\\'")}')" title="حذف هذا الإشعار من التطبيق" style="background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.2); color:#ef4444; width:30px; height:30px; border-radius:6px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; transition:0.2s;" onmouseover="this.style.background='#ef4444';this.style.color='#fff';" onmouseout="this.style.background='rgba(239,68,68,0.08)';this.style.color='#ef4444';">
                             <i class="fa-solid fa-trash-can" style="font-size:12px;"></i>
@@ -3188,7 +3188,7 @@ class AppController {
         </div>
 
         <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="btn-primary" id="saveAllConfigBtn" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.3); font-size:13px;">
+          <button class="btn-primary" id="saveAllConfigBtn" onclick="app.saveAppConfigToFirebase(this)" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 24px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(15,76,175,0.3); font-size:13px;">
             <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ
           </button>
         </div>
@@ -3422,7 +3422,7 @@ class AppController {
 
             <div class="login-field" style="margin-bottom:20px; padding:14px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0;">
               <label style="font-size:13px; font-weight:800; margin-bottom:10px; display:block; color:#0f172a;">
-                <i class="fa-solid fa-phone-volume" style="color:#B20443; margin-left:6px;"></i> أرقام التواصل وبوابة الرسائل النصية
+                <i class="fa-solid fa-phone-volume" style="color:#0F4CAF; margin-left:6px;"></i> أرقام التواصل وبوابة الرسائل النصية
               </label>
               <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
                 <div>
@@ -3442,7 +3442,7 @@ class AppController {
             </div>
 
             <div style="display:flex; justify-content:flex-end;">
-              <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
+              <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 24px; font-weight:700;">
                 <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ إعدادات التحديث في فايربيس
               </button>
             </div>
@@ -3461,12 +3461,12 @@ class AppController {
             <div style="width:280px; border-radius:32px; border:8px solid #1e293b; background:#ffffff; box-shadow:0 12px 35px rgba(0,0,0,0.18); overflow:hidden; padding:28px 18px; text-align:center; position:relative;">
               <div style="width:50px; height:4px; background:#e2e8f0; border-radius:4px; margin:0 auto 20px auto;"></div>
 
-              <div style="width:68px; height:68px; margin:0 auto 14px auto; border-radius:20px; background:linear-gradient(135deg, #B20443, #7A002C); display:flex; align-items:center; justify-content:center; box-shadow:0 6px 18px rgba(178,4,67,0.3);">
+              <div style="width:68px; height:68px; margin:0 auto 14px auto; border-radius:20px; background:linear-gradient(135deg, #0F4CAF, #0F4386); display:flex; align-items:center; justify-content:center; box-shadow:0 6px 18px rgba(15,76,175,0.3);">
                 <i class="fa-solid fa-cloud-arrow-down" style="font-size:32px; color:#ffffff;"></i>
               </div>
 
               <h3 id="previewTitle" style="font-size:17px; font-weight:800; color:#0f172a; margin:0 0 6px 0;">${appUpdate.title || 'تحديث جديد !'}</h3>
-              <div style="display:inline-block; background:rgba(178,4,67,0.1); color:#B20443; padding:2px 10px; border-radius:12px; font-size:11px; font-weight:800; margin-bottom:12px;" id="previewVersionBadge">
+              <div style="display:inline-block; background:rgba(15,76,175,0.1); color:#0F4CAF; padding:2px 10px; border-radius:12px; font-size:11px; font-weight:800; margin-bottom:12px;" id="previewVersionBadge">
                 الإصدار الجديد: ${appUpdate.latest_version || '1.0.0'}
               </div>
 
@@ -3474,7 +3474,7 @@ class AppController {
                 ${appUpdate.message || 'يرجى تحديث التطبيق إلى أحدث إصدار...'}
               </p>
 
-              <button style="width:100%; background:#B20443; color:#ffffff; border:none; padding:11px; border-radius:12px; font-weight:700; font-size:13px; margin-bottom:8px; cursor:pointer;">
+              <button style="width:100%; background:#0F4CAF; color:#ffffff; border:none; padding:11px; border-radius:12px; font-weight:700; font-size:13px; margin-bottom:8px; cursor:pointer;">
                 <i class="fa-brands fa-google-play" style="margin-left:4px;"></i> تحديث التطبيق الآن
               </button>
 
@@ -3508,7 +3508,7 @@ class AppController {
           </div>
 
           <div style="display:flex; justify-content:flex-end; margin-top:18px;">
-            <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
+            <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 24px; font-weight:700;">
               <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ البانرات في فايربيس
             </button>
           </div>
@@ -3631,7 +3631,7 @@ class AppController {
         admin_deposit: {
           enabled: true,
           title: 'إيداع رصيد بواسطة الإدارة',
-          body: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {newBalance} ريال.'
+          body: 'ستار موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {newBalance} ريال.'
         },
         admin_withdraw: {
           enabled: true,
@@ -3838,7 +3838,7 @@ class AppController {
             <i class="fa-solid fa-bolt" style="margin-left:6px;"></i>
             كل التعديلات هنا تُحفظ داخل مستند <span dir="ltr">Lineage/app_config</span> وتُخزّن محلياً في التطبيق (<strong>0 قراءات إضافية</strong> في Firestore).
           </div>
-          <button type="button" class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:8px 20px; font-weight:700;">
+          <button type="button" class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#0F4CAF; border-color:#0F4CAF; padding:8px 20px; font-weight:700;">
             <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ ونشر النصوص والإشعارات
           </button>
         </div>
@@ -4339,7 +4339,7 @@ class AppController {
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:16px;">
         <div class="finance-card" style="padding:16px;">
           <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">إجمالي الوارد</span>
-          <div id="bdKpiTotal" style="font-size:24px; font-weight:900; color:#B20443; margin-top:6px;">0</div>
+          <div id="bdKpiTotal" style="font-size:24px; font-weight:900; color:#0F4CAF; margin-top:6px;">0</div>
         </div>
         <div class="finance-card" style="padding:16px;">
           <span style="font-size:12.5px; color:var(--text-muted); font-weight:700;">مطابقة ومعتمدة</span>
@@ -4355,7 +4355,7 @@ class AppController {
         </div>
       </div>
 
-      <div class="finance-card" style="padding:18px; border-top:3px solid #B20443;">
+      <div class="finance-card" style="padding:18px; border-top:3px solid #0F4CAF;">
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:14px;">
           <div style="display:flex; flex-wrap:wrap; gap:8px;" id="bdFilterGroup">
             <button type="button" class="rates-tab-btn ${this._bankMonitorFilter === 'all' ? 'active' : ''}" onclick="app.setBankMonitorFilter('all', this)">الكل</button>
@@ -4533,7 +4533,7 @@ class AppController {
           <span style="font-size:12px; color:var(--text-muted);">إدارة نسب الخدمات في قاعدة البيانات، إرسال الإشعارات اليومية (6 صباحاً)، واعتماد العمولات الشهرية للعملاء.</span>
         </div>
         <div class="page-actions-group" style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="btn-primary" onclick="app.navigateTo('rates-and-update')" style="background:#B20443; border-color:#B20443; padding:10px 20px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(178,4,67,0.28); font-size:13px;">
+          <button class="btn-primary" onclick="app.navigateTo('rates-and-update')" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 20px; font-weight:700; border-radius:8px; box-shadow:0 4px 14px rgba(15,76,175,0.28); font-size:13px;">
             <i class="fa-solid fa-sliders" style="margin-left:6px;"></i> تعديل من النسب والتحديث
           </button>
         </div>
@@ -4592,9 +4592,9 @@ class AppController {
             <div style="font-size:12px; color:var(--text-muted); font-weight:700;">إجمالي تحصيل العملاء المفعلين</div>
             <div id="advAgentsTotalCol" style="font-size:22px; font-weight:900; color:#0f172a; margin-top:4px;">0 ر.ي</div>
           </div>
-          <div class="finance-card" style="padding:16px; border-top:3px solid #B20443;">
+          <div class="finance-card" style="padding:16px; border-top:3px solid #0F4CAF;">
             <div style="font-size:12px; color:var(--text-muted); font-weight:700;">إجمالي عمولة العملاء المفعلين</div>
-            <div id="advAgentsTotalCom" style="font-size:22px; font-weight:900; color:#B20443; margin-top:4px;">0 ر.ي</div>
+            <div id="advAgentsTotalCom" style="font-size:22px; font-weight:900; color:#0F4CAF; margin-top:4px;">0 ر.ي</div>
           </div>
         </div>
 
@@ -4818,7 +4818,7 @@ class AppController {
             </button>
           </td>
           <td style="padding:10px; text-align:center; font-weight:700;">${details.totalDailyCollection.toLocaleString()}</td>
-          <td style="padding:10px; text-align:center; font-weight:800; color:#B20443;">${details.totalDailyCommission.toLocaleString()}</td>
+          <td style="padding:10px; text-align:center; font-weight:800; color:#0F4CAF;">${details.totalDailyCommission.toLocaleString()}</td>
           <td style="padding:10px; text-align:center;">
             <button type="button" class="btn-primary" style="padding:6px 10px; font-size:12px; border-radius:8px; margin-left:4px;" onclick="app.openAdvCustomerDetails('${uid}')">
               <i class="fa-solid fa-eye"></i> اليومية والشهرية
@@ -4865,7 +4865,7 @@ class AppController {
       <div style="background:#fff; width:100%; max-width:440px; border-radius:16px; padding:22px; box-shadow:0 20px 50px rgba(0,0,0,0.25); direction:rtl;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
           <h3 style="margin:0; font-size:16px; font-weight:800; color:#0f172a;">
-            <i class="fa-solid fa-user-shield" style="color:#B20443;"></i> صلاحيات الوكيل: ${cust.name || cust.fullName || ''}
+            <i class="fa-solid fa-user-shield" style="color:#0F4CAF;"></i> صلاحيات الوكيل: ${cust.name || cust.fullName || ''}
           </h3>
           <button type="button" onclick="document.getElementById('agentPermissionsModal').remove()" style="border:none; background:#f1f5f9; width:30px; height:30px; border-radius:8px; cursor:pointer; font-weight:800;">✕</button>
         </div>
@@ -4875,14 +4875,14 @@ class AppController {
             return `
               <label style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; cursor:pointer; background:#f8fafc;">
                 <span style="font-size:13.5px; font-weight:700; color:#1e293b;">${item.label}</span>
-                <input type="checkbox" data-agent-perm="${item.key}" ${checked} style="width:18px; height:18px; accent-color:#B20443; cursor:pointer;" />
+                <input type="checkbox" data-agent-perm="${item.key}" ${checked} style="width:18px; height:18px; accent-color:#0F4CAF; cursor:pointer;" />
               </label>
             `;
           }).join('')}
         </div>
         <div style="display:flex; gap:10px; justify-content:flex-end;">
           <button type="button" class="btn-secondary" onclick="document.getElementById('agentPermissionsModal').remove()" style="padding:9px 16px; border-radius:10px;">إلغاء</button>
-          <button type="button" class="btn-primary" id="saveAgentPermsBtn" onclick="app.saveAgentPermissionsFromModal('${uid}')" style="background:#B20443; border-color:#B20443; padding:9px 20px; border-radius:10px; font-weight:700;">حفظ الصلاحيات</button>
+          <button type="button" class="btn-primary" id="saveAgentPermsBtn" onclick="app.saveAgentPermissionsFromModal('${uid}')" style="background:#0F4CAF; border-color:#0F4CAF; padding:9px 20px; border-radius:10px; font-weight:700;">حفظ الصلاحيات</button>
         </div>
       </div>
     `;
@@ -5008,10 +5008,10 @@ class AppController {
 
     panel.style.display = 'block';
     panel.innerHTML = `
-      <div class="finance-card" style="padding:20px; border-top:3px solid #B20443;">
+      <div class="finance-card" style="padding:20px; border-top:3px solid #0F4CAF;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
           <h3 style="margin:0; font-size:16px; font-weight:900;">
-            <i class="fa-solid fa-user-check" style="color:#B20443;"></i> عمولات العميل: ${customer.name || customer.fullName || 'عميل'}
+            <i class="fa-solid fa-user-check" style="color:#0F4CAF;"></i> عمولات العميل: ${customer.name || customer.fullName || 'عميل'}
           </h3>
           <div style="display:flex; gap:8px;">
             <button type="button" class="rates-tab-btn ${this._selectedAdvDetailMode === 'daily' ? 'active' : ''}" onclick="app._selectedAdvDetailMode='daily'; app.openAdvCustomerDetails('${uid}')">اليومية</button>
@@ -5070,7 +5070,7 @@ class AppController {
     }
     const pct = Math.round(num * 10000) / 100;
     const per1000 = Math.round(num * 1000 * 100) / 100;
-    return `<span style="display:inline-block; background:#fef2f2; color:#B20443; border:1px solid #fecdd3; padding:5px 10px; border-radius:8px; font-size:12.5px; font-weight:800;">${pct}% ← ${per1000} ر.ي</span>`;
+    return `<span style="display:inline-block; background:#EFF6FF; color:#0F4CAF; border:1px solid #BFDBFE; padding:5px 10px; border-radius:8px; font-size:12.5px; font-weight:800;">${pct}% ← ${per1000} ر.ي</span>`;
   }
 
   updateAdvRatePreview(idx, val) {
@@ -5288,7 +5288,7 @@ class AppController {
             return `<option value="${val}" ${val === mo ? 'selected' : ''}>${mName} (${String(val).padStart(2, '0')})</option>`;
           }).join('')}
         </select>
-        <select id="${inputId}_yr" onchange="app._onCustomMonthSelect('${inputId}', ${onChangeCallbackName})" style="border:none; background:transparent; font-weight:800; font-size:13px; color:#B20443; padding:4px 6px; cursor:pointer; outline:none; direction:ltr;">
+        <select id="${inputId}_yr" onchange="app._onCustomMonthSelect('${inputId}', ${onChangeCallbackName})" style="border:none; background:transparent; font-weight:800; font-size:13px; color:#0F4CAF; padding:4px 6px; cursor:pointer; outline:none; direction:ltr;">
           ${years.map(y => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y}</option>`).join('')}
         </select>
         <button type="button" onclick="app._stepCustomMonth('${inputId}', 1, ${onChangeCallbackName})" title="الشهر التالي" style="width:30px; height:30px; border:none; background:#f1f5f9; color:#334155; border-radius:8px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
@@ -5353,7 +5353,7 @@ class AppController {
         enabled: true,
         label: 'تسديدات الاتصالات (عند التفعيل عبر الرسائل)',
         varsHint: '{amount} , {phone} , {balance}',
-        text: 'وفاق موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.'
+        text: 'ستار موبايل | تم تسديد مبلغ {amount} ريال بنجاح\nتـ : {phone} رصيدك الحالي: {balance} ريال.'
       },
       transfer_sender: {
         enabled: true,
@@ -5377,7 +5377,7 @@ class AppController {
         enabled: true,
         label: 'إضافة رصيد من لوحة التحكم',
         varsHint: '{amount} , {balance}',
-        text: 'وفاق موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.'
+        text: 'ستار موبايل | تم إيداع مبلغ {amount} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: {balance} ريال.'
       },
       deposit_approved: {
         enabled: true,
@@ -5498,13 +5498,13 @@ class AppController {
           <h2 class="page-title"><i class="fa-solid fa-shield-halved" style="color:#ef4444;"></i> إدارة وإيقاف الخدمات</h2>
           <p class="page-subtitle">تحكم كامل بإيقاف خدمات محددة أو إيقاف جميع خدمات التطبيق مؤقتاً للصيانة بـ 0 قراءات إضافية</p>
         </div>
-        <button class="btn-primary" id="saveServiceControlBtn" onclick="app.saveServiceControlToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 22px; border-radius:10px; font-weight:800; box-shadow:0 4px 14px rgba(178,4,67,0.28);">
+        <button class="btn-primary" id="saveServiceControlBtn" onclick="app.saveServiceControlToFirebase(this)" style="background:#0F4CAF; border-color:#0F4CAF; padding:10px 22px; border-radius:10px; font-weight:800; box-shadow:0 4px 14px rgba(15,76,175,0.28);">
           <i class="fa-solid fa-floppy-disk"></i> حفظ التعديلات
         </button>
       </div>
       <div id="serviceControlContainer" style="margin-top:16px;">
         <div class="finance-card" style="padding:36px; text-align:center; border-radius:16px;">
-          <i class="fa-solid fa-spinner fa-spin" style="font-size:26px; color:#B20443;"></i>
+          <i class="fa-solid fa-spinner fa-spin" style="font-size:26px; color:#0F4CAF;"></i>
           <p style="margin-top:10px; color:var(--text-muted); font-weight:700;">جاري تحميل حالة الخدمات من Firebase...</p>
         </div>
       </div>
@@ -5664,7 +5664,7 @@ class AppController {
       {
         key: 'yemen_mobile',
         name: 'يمن موبايل',
-        color: '#b20443',
+        color: '#0F4CAF',
         logo: 'assets/images/mobel.png',
         icon: 'fa-sim-card',
         sections: [

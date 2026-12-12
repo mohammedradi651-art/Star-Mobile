@@ -1,8 +1,8 @@
 class FirebaseService {
   constructor(engine) {
     this.engine = engine;
-    this.projectId = 'wafaq-40a74';
-    this.apiKey = 'AIzaSyAkFkVUFR9ztMLSAYvrdZyV6WnXtRcStSQ';
+    this.projectId = 'star-mobile-aeaf3';
+    this.apiKey = 'AIzaSyCx-sqUEWocqUtN4kQ5V-qbX_PNsJc__8o';
     this.baseUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents`;
     this._summaryLoaded = false;
   }
@@ -929,7 +929,7 @@ class FirebaseService {
         title: f.title?.stringValue || '',
         body: f.body?.stringValue || '',
         type: f.type?.stringValue || 'general',
-        sender: f.sender?.stringValue || 'إدارة وفاق',
+        sender: f.sender?.stringValue || 'إدارة ستار موبايل',
         updatedAt: f.updatedAt?.timestampValue || f.updatedAt?.stringValue || f.createdAt?.timestampValue || ''
       };
 
@@ -947,7 +947,7 @@ class FirebaseService {
           body: item.body?.stringValue || '',
           date: formattedDate || dateRaw,
           type: item.type?.stringValue || 'general',
-          sender: item.sender?.stringValue || 'إدارة وفاق',
+          sender: item.sender?.stringValue || 'إدارة ستار موبايل',
           createdAt: createdRaw
         };
       });
@@ -972,7 +972,7 @@ class FirebaseService {
   }
 
   _fcmV1Config = {
-    projectId: 'wafaq-40a74'
+    projectId: 'star-mobile-aeaf3'
   };
   _cachedFcmAccessToken = null;
   _cachedFcmTokenExpiry = 0;
@@ -1036,7 +1036,7 @@ class FirebaseService {
     }
 
     const androidNotif = {
-      channel_id: 'wefaq_notifications_channel',
+      channel_id: 'starmobile_notifications_channel',
       icon: 'ic_notification',
       sound: 'default',
       notification_priority: 'PRIORITY_MAX',
@@ -1145,7 +1145,7 @@ class FirebaseService {
       body: cleanBody,
       date: dateFormatted,
       type: type || 'general',
-      sender: 'إدارة وفاق',
+      sender: 'إدارة ستار موبايل',
       createdAt: nowYemenIso
     };
 
@@ -1156,7 +1156,7 @@ class FirebaseService {
         id: { stringValue: notifId },
         title: { stringValue: cleanTitle },
         body: { stringValue: cleanBody },
-        sender: { stringValue: 'إدارة وفاق' },
+        sender: { stringValue: 'إدارة ستار موبايل' },
         type: { stringValue: type || 'general' },
         updatedAt: { timestampValue: nowUtcIso },
         createdAt: { timestampValue: nowUtcIso },
@@ -1170,7 +1170,7 @@ class FirebaseService {
                   body: { stringValue: String(a.body || '') },
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
-                  sender: { stringValue: String(a.sender || 'إدارة وفاق') },
+                  sender: { stringValue: String(a.sender || 'إدارة ستار موبايل') },
                   createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
@@ -1216,7 +1216,7 @@ class FirebaseService {
         id: { stringValue: latest ? latest.id : '' },
         title: { stringValue: latest ? latest.title : '' },
         body: { stringValue: latest ? latest.body : '' },
-        sender: { stringValue: latest ? latest.sender : 'إدارة وفاق' },
+        sender: { stringValue: latest ? latest.sender : 'إدارة ستار موبايل' },
         type: { stringValue: latest ? latest.type : 'general' },
         updatedAt: { timestampValue: nowIso },
         announcements: {
@@ -1229,7 +1229,7 @@ class FirebaseService {
                   body: { stringValue: String(a.body || '') },
                   date: { stringValue: String(a.date || '') },
                   type: { stringValue: String(a.type || 'general') },
-                  sender: { stringValue: String(a.sender || 'إدارة وفاق') },
+                  sender: { stringValue: String(a.sender || 'إدارة ستار موبايل') },
                   createdAt: { stringValue: String(a.createdAt || nowYemenIso) }
                 }
               }
@@ -1258,7 +1258,7 @@ class FirebaseService {
         id: { stringValue: '' },
         title: { stringValue: '' },
         body: { stringValue: '' },
-        sender: { stringValue: 'إدارة وفاق' },
+        sender: { stringValue: 'إدارة ستار موبايل' },
         type: { stringValue: 'general' },
         updatedAt: { timestampValue: nowIso },
         announcements: {
@@ -1453,7 +1453,7 @@ class FirebaseService {
       { amount: numAmount.toLocaleString(), newBalance: newBalance.toLocaleString() },
       {
         title: 'إيداع رصيد بواسطة الإدارة',
-        body: `وفاق موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`
+        body: `ستار موبايل | تم إيداع مبلغ ${numAmount.toLocaleString()} ريال يمني إلى حسابكم بواسطة الإدارة، رصيدكم الحالي: ${newBalance.toLocaleString()} ريال.`
       }
     ).then(tpl => {
       if (!tpl.enabled) return;
@@ -1796,8 +1796,8 @@ class FirebaseService {
 
     const candidateEmails = [...new Set([
       rawEmail,
-      localPhone ? `${localPhone}@wefaq.com` : '',
-      rawPhoneDigits ? `${rawPhoneDigits}@wefaq.com` : ''
+      localPhone ? `${localPhone}@starmobile.com` : '',
+      rawPhoneDigits ? `${rawPhoneDigits}@starmobile.com` : ''
     ].filter(Boolean))];
 
     const candidatePhones = [...new Set([
@@ -3548,7 +3548,7 @@ class FirebaseService {
       throw new Error(`فشل حفظ قوالب الرسائل (${res.status})`);
     }
     try {
-      await this._authFetch('https://wefaq2.vercel.app/api/sms-gateway', {
+      await this._authFetch('https://star2-admin.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -3834,7 +3834,7 @@ class FirebaseService {
   async sendSmsGateway({ templateKey, phone, vars = {}, customMessage = '' }) {
     if (!phone || String(phone).trim().length < 8) return false;
     try {
-      const res = await this._authFetch('https://wefaq2.vercel.app/api/sms-gateway', {
+      const res = await this._authFetch('https://star2-admin.vercel.app/api/sms-gateway', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
 
-const WEBHOOK_BACKURL = 'https://wefaq2.vercel.app/api/webhook';
+const WEBHOOK_BACKURL = 'https://star2-admin.vercel.app/api/webhook';
 
 function md5(str) {
   return crypto.createHash('md5').update(String(str)).digest('hex');

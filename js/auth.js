@@ -58,7 +58,7 @@ class AuthManager {
 
     const user = data.user || {
       id: 'usr-1',
-      name: 'وفاق موبايل',
+      name: 'ستار موبايل',
       phone: cleanPhone,
       role: 'super_admin',
       roleTitle: 'مدير عام بصلاحيات كاملة'

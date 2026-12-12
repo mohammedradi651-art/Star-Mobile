@@ -386,7 +386,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, message: 'يجب أن تكون كلمة السر 6 أحرف أو أرقام على الأقل.' });
       }
 
-      const email = `${phone}@wefaq.com`;
+      const email = `${phone}@starmobile.com`;
       const dupRes = await fetch(FIRESTORE_RUN_QUERY, {
         method: 'POST',
         headers: {
@@ -563,7 +563,7 @@ export default async function handler(req, res) {
       await patchUserDoc(customerUid, { mustVerifyAccount: true }, token);
 
       const phone = normalizePhone(customerDoc.phoneNumber);
-      const smsMsg = `كلمة السر الجديدة لحسابك في وفاق موبايل هي: ${newPassword}\nيرجى تسجيل الدخول وتأكيد الحساب`;
+      const smsMsg = `كلمة السر الجديدة لحسابك في ستار موبايل هي: ${newPassword}\nيرجى تسجيل الدخول وتأكيد الحساب`;
       const smsRes = await dispatchSmsViaAdmin({
         templateKey: 'agent_reset_password',
         phone,

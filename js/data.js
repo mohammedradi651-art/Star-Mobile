@@ -5,7 +5,7 @@ const DEFAULT_STATE = {
   users: [
     {
       id: 'usr-1',
-      name: 'وفاق موبايل',
+      name: 'ستار موبايل',
       phone: '781032368',
       role: 'super_admin',
       roleTitle: 'مدير عام بصلاحيات كاملة',
@@ -46,7 +46,7 @@ const DEFAULT_STATE = {
   auditLogs: [
     {
       id: 'AUD-START-001',
-      user: 'وفاق موبايل',
+      user: 'ستار موبايل',
       role: 'super_admin',
       action: 'system_initialized',
       actionTitle: 'بدء تشغيل النظام الفعلي الحي وتصفير الأرصدة',
@@ -59,7 +59,7 @@ const DEFAULT_STATE = {
   alerts: [],
 
   settings: {
-    appName: 'وفاق للسداد الإلكتروني',
+    appName: 'ستار موبايل للسداد الإلكتروني',
     currency: 'ريال يمني',
     currencySymbol: 'ر.ي',
     theme: 'light',

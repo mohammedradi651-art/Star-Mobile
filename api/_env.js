@@ -7,7 +7,7 @@ function requireEnv(name) {
 }
 
 export function getFirebaseConfig() {
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'wafaq-40a74';
+  const projectId = process.env.FIREBASE_PROJECT_ID || 'star-mobile-aeaf3';
   return {
     projectId,
     apiKey: process.env.FIREBASE_WEB_API_KEY || '',
@@ -17,7 +17,7 @@ export function getFirebaseConfig() {
 }
 
 export function getFcmConfig() {
-  const projectId = process.env.FIREBASE_PROJECT_ID || 'wafaq-40a74';
+  const projectId = process.env.FIREBASE_PROJECT_ID || 'star-mobile-aeaf3';
   const rawKey = requireEnv('FIREBASE_PRIVATE_KEY');
   return {
     projectId,
@@ -33,7 +33,7 @@ export function getYrbsoConfig() {
     userid: requireEnv('PROVIDER_USERID'),
     username: requireEnv('PROVIDER_USERNAME'),
     password: requireEnv('PROVIDER_PASSWORD'),
-    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'wefaq_yrbso_backpass_2026',
+    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'star_yrbso_backpass_2026',
   };
 }
 
@@ -44,7 +44,7 @@ export function getYrbsoNorthConfig() {
     userid: requireEnv('NORTH_PROVIDER_USERID'),
     username: requireEnv('NORTH_PROVIDER_USERNAME'),
     password: requireEnv('NORTH_PROVIDER_PASSWORD'),
-    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'wefaq_yrbso_backpass_2026',
+    backpassSecret: process.env.PROVIDER_BACKPASS_SECRET || process.env.ADMIN_WEBHOOK_SECRET || 'star_yrbso_backpass_2026',
   };
 }
 

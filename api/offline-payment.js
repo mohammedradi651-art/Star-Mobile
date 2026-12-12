@@ -1443,7 +1443,7 @@ export default async function handler(req, res) {
       service: parsed.service,
       mobile: parsed.target,
       transid,
-      backurl: `https://wefaq2.vercel.app/api/webhook?userId=${user.uid}&uid=${user.uid}&transid=${transid}`,
+      backurl: `https://star2-admin.vercel.app/api/webhook?userId=${user.uid}&uid=${user.uid}&transid=${transid}`,
     };
 
     let topupDelivered = false;
@@ -1650,16 +1650,16 @@ export default async function handler(req, res) {
       await dispatchSmsViaAdmin({
         templateKey: 'telecom_payment',
         phone: senderPhone,
-        customMessage: `وفاق موبايل | طلبك قيد التنفيذ لمبلغ ${totalRequiredAmount} ريال للرقم ${parsed.target}. رصيدك الحالي: ${newBalance} ريال.`,
+        customMessage: `ستار موبايل | طلبك قيد التنفيذ لمبلغ ${totalRequiredAmount} ريال للرقم ${parsed.target}. رصيدك الحالي: ${newBalance} ريال.`,
       }).catch(() => null);
     } else {
       const successSms = parsed.isBalanceActivation
         ? (totalRequiredAmount > 0
-          ? `وفاق موبايل | تم تفعيل الباقة عبر الرصيد بنجاح (خصم تكملة ${totalRequiredAmount} ريال${effectiveSolfa > 0 ? ` شاملة سلفة ${effectiveSolfa}` : ''})\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
-          : `وفاق موبايل | تم تفعيل الباقة من رصيد الرقم ${parsed.target} بنجاح بدون خصم من محفظتك. رصيدك الحالي: ${newBalance} ريال.`)
+          ? `ستار موبايل | تم تفعيل الباقة عبر الرصيد بنجاح (خصم تكملة ${totalRequiredAmount} ريال${effectiveSolfa > 0 ? ` شاملة سلفة ${effectiveSolfa}` : ''})\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
+          : `ستار موبايل | تم تفعيل الباقة من رصيد الرقم ${parsed.target} بنجاح بدون خصم من محفظتك. رصيدك الحالي: ${newBalance} ريال.`)
         : (effectiveSolfa > 0
-          ? `وفاق موبايل | تم تسديد باقة بمبلغ ${calculatedBase} ريال + سلفة ${effectiveSolfa} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
-          : `وفاق موبايل | تم تسديد مبلغ ${totalRequiredAmount} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`);
+          ? `ستار موبايل | تم تسديد باقة بمبلغ ${calculatedBase} ريال + سلفة ${effectiveSolfa} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`
+          : `ستار موبايل | تم تسديد مبلغ ${totalRequiredAmount} ريال بنجاح\nتـ : ${parsed.target} رصيدك الحالي: ${newBalance} ريال.`);
       await dispatchSmsViaAdmin({
         templateKey: 'telecom_payment',
         phone: senderPhone,
