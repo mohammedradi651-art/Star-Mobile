@@ -533,7 +533,11 @@ export default async function handler(req, res) {
           message: 'ليس لديك صلاحية استعادة كلمة السر للعميل',
         });
       }
-      const newPassword = String(Math.floor(100000 + Math.random() * 900000));
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+      let newPassword = '';
+      for (let i = 0; i < 9; i++) {
+        newPassword += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
       const updRes = await fetch(
         `https://identitytoolkit.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/accounts:update`,
         {
@@ -569,8 +573,10 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
+        newPassword,
+        phone,
         smsDispatched: Boolean(smsRes?.success),
-        message: 'تم إرسال كلمة السر الجديدة إلى جوال العميل بنجاح',
+        message: 'تم إنشاء كلمة السر الجديدة بنجاح',
       });
     }
 

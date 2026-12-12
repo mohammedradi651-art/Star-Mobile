@@ -1445,6 +1445,46 @@ class AppController {
     }
   }
 
+  async resetCustomerPasswordFromPanel(uid, customerName = '', customerPhone = '') {
+    if (!uid) return;
+    if (!confirm(`هل تريد تعيين كلمة مرور جديدة عشوائية للعميل (${customerName || customerPhone || uid})؟`)) return;
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    let newPassword = '';
+    for (let i = 0; i < 9; i++) {
+      newPassword += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    try {
+      const res = await fetch('/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': window.authManager?.getSessionToken?.() || ''
+        },
+        body: JSON.stringify({
+          action: 'admin_reset_password',
+          uid,
+          phone: customerPhone,
+          newPassword
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || `HTTP ${res.status}`);
+      }
+      const box = document.getElementById('customerResetPassBox');
+      const codeEl = document.getElementById('customerResetPassValue');
+      if (box && codeEl) {
+        codeEl.textContent = newPassword;
+        box.style.display = 'flex';
+      } else {
+        await navigator.clipboard?.writeText(newPassword).catch(() => {});
+      }
+      window.showToast('تم تغيير كلمة المرور بنجاح، يمكنك نسخها الآن', 'success');
+    } catch (err) {
+      window.showToast(err?.message || 'تعذر تغيير كلمة المرور', 'error');
+    }
+  }
+
   async showCustomerDetails(customerId) {
     const state = this.engine.getState();
     let customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1541,6 +1581,15 @@ class AppController {
         </div>
       </div>
 
+      <div id="customerResetPassBox" style="display:none; align-items:center; justify-content:space-between; gap:10px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:10px 14px; margin-bottom:14px; flex-wrap:wrap;">
+        <div style="font-size:13px; font-weight:700; color:#4c1d95;">
+          كلمة المرور الجديدة: <strong id="customerResetPassValue" style="font-family:monospace; font-size:16px; letter-spacing:1px; background:#fff; padding:3px 10px; border-radius:6px; border:1px solid #c4b5fd; user-select:all;"></strong>
+        </div>
+        <button type="button" class="btn-bank-action" style="background:#7c3aed; color:#fff; border-color:#7c3aed; padding:6px 14px;" onclick="navigator.clipboard.writeText(document.getElementById('customerResetPassValue').textContent).then(()=>window.showToast('تم نسخ كلمة المرور','success'))">
+          <i class="fa-solid fa-copy"></i> نسخ
+        </button>
+      </div>
+
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <h3 style="font-size:14px; font-weight:800; margin:0;">
           سجل كشف الحساب (${ops.length})
@@ -1551,6 +1600,9 @@ class AppController {
           </button>
           <button class="btn-bank-action" style="color:var(--primary);" onclick="app.closeModal('customerDetailModal'); app.openRechargeForCustomer('${customer.id || targetUid}')">
             <i class="fa-solid fa-bolt"></i> شحن رصيد
+          </button>
+          <button class="btn-bank-action" style="color:#7c3aed;" onclick="app.resetCustomerPasswordFromPanel('${customer.uid || customer.id || targetUid}', '${this.escapeHtml(customer.name || '')}', '${this.escapeHtml(customer.phone || '')}')">
+            <i class="fa-solid fa-key"></i> كلمة مرور جديدة
           </button>
           <button class="btn-bank-action" style="color:#d97706;" onclick="app.closeModal('customerDetailModal'); app.openWithdrawForCustomer('${customer.id || targetUid}')">
             <i class="fa-solid fa-hand-holding-dollar"></i> سحب
