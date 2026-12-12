@@ -244,9 +244,17 @@ class AppController {
 
     const mobileToggle = document.getElementById('sidebarToggleBtn');
     const sidebar = document.getElementById('mainSidebar');
+    if (window.innerWidth > 900 && localStorage.getItem('cp_sidebar_collapsed') === '1') {
+      document.body.classList.add('sidebar-collapsed');
+    }
     if (mobileToggle && sidebar) {
       mobileToggle.addEventListener('click', () => {
-        sidebar.classList.toggle('mobile-open');
+        if (window.innerWidth <= 900) {
+          sidebar.classList.toggle('mobile-open');
+        } else {
+          const collapsed = document.body.classList.toggle('sidebar-collapsed');
+          localStorage.setItem('cp_sidebar_collapsed', collapsed ? '1' : '0');
+        }
       });
     }
   }
@@ -883,10 +891,13 @@ class AppController {
     const isNetworkTab = this._customersSubTab === 'network_owners';
 
     return `
-      <div class="page-header">
+      <div class="page-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div class="page-title-box">
           <h1>حسابات وأرصدة العملاء ومالكين الشبكات</h1>
         </div>
+        <button class="btn-primary" onclick="app.refreshCustomersFromCloud(this)" style="padding:9px 16px; border-radius:10px; font-weight:700; font-size:13px;">
+          <i class="fa-solid fa-arrows-rotate" style="margin-left:6px;"></i> تحديث العملاء
+        </button>
       </div>
 
       <!-- تبويبات عزل العملاء العاديين عن مالكين الشبكات -->
@@ -1409,6 +1420,31 @@ class AppController {
     }
   }
 
+  async refreshCustomersFromCloud(btn) {
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري التحديث...';
+    }
+    try {
+      const liveCustomers = await this.firebase.fetchCustomers(true);
+      if (Array.isArray(liveCustomers)) {
+        const st = this.engine.getState();
+        st.customers = liveCustomers;
+        this.engine.saveState(st);
+      }
+      const pageContent = document.getElementById('pageContentContainer');
+      if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+      window.showToast(`تم تحديث قائمة العملاء (${Array.isArray(liveCustomers) ? liveCustomers.length : 0} عميل)`, 'success');
+    } catch (e) {
+      window.showToast(e?.message || 'تعذر تحديث قائمة العملاء', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+  }
+
   async showCustomerDetails(customerId) {
     const state = this.engine.getState();
     let customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1478,7 +1514,11 @@ class AppController {
           <div style="display:flex; align-items:center; gap:8px;">
             <h2 style="font-size:18px; font-weight:800; color:var(--text-main); margin:0;">${this.escapeHtml(customer.name)}</h2>
           </div>
-          <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">رقم الجوال: <strong>${this.escapeHtml(customer.phone || '—')}</strong> | حساب رقم: <strong>${this.escapeHtml(customer.accountNumber || '—')}</strong></span>
+          <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">
+            رقم الجوال: <strong>${this.escapeHtml(customer.phone || '—')}</strong> |
+            حساب رقم: <strong>${this.escapeHtml(customer.accountNumber || '—')}</strong> |
+            المنطقة: <strong>${this.escapeHtml([customer.governorate, customer.district || customer.city].filter(Boolean).join(' - ') || '—')}</strong>
+          </span>
         </div>
         <div style="text-align:left;">
           <div style="font-size:11px; color:var(--text-muted);">الرصيد الحالي</div>
@@ -1486,7 +1526,7 @@ class AppController {
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-bottom:20px;">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap:12px; margin-bottom:20px;">
         <div style="background:var(--bg-subtle); padding:12px; border-radius:var(--radius-sm); text-align:center;">
           <span style="font-size:11px; color:var(--text-muted);">إجمالي الحركات</span>
           <div style="font-size:15px; font-weight:800; color:var(--text-main);">${totalOps} حركة</div>

@@ -420,6 +420,8 @@ class FirebaseService {
           liveCustomer.accountNumber = uf.accountNumber?.stringValue || uf.clientNumber?.stringValue || liveCustomer.accountNumber;
           liveCustomer.balance = Number(uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? liveCustomer.balance ?? 0);
           liveCustomer.status = uf.status?.stringValue || liveCustomer.status || 'active';
+          liveCustomer.governorate = uf.governorate?.stringValue || liveCustomer.governorate || '';
+          liveCustomer.district = uf.district?.stringValue || uf.city?.stringValue || liveCustomer.district || '';
         }
       } catch (e) {
         console.warn('Could not fetch live customer doc:', e);
