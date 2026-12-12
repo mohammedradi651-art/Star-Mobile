@@ -5588,7 +5588,8 @@ class AppController {
         logo: 'assets/images/you.png',
         icon: 'fa-tower-cell',
         sections: [
-          { key: 'categories', label: 'الباقات', type: 'categories' },
+          { key: 'categories', label: 'باقات الدفع المسبق', type: 'categories' },
+          { key: 'postpaid_categories', label: 'باقات الفوترة', type: 'categories' },
           { key: 'fawry', label: 'فئات فوري', type: 'flat' }
         ]
       },
@@ -5599,7 +5600,8 @@ class AppController {
         logo: 'assets/images/spfoon.png',
         icon: 'fa-signal',
         sections: [
-          { key: 'categories', label: 'الباقات', type: 'categories' },
+          { key: 'categories', label: 'باقات الدفع المسبق', type: 'categories' },
+          { key: 'postpaid_categories', label: 'باقات الفوترة', type: 'categories' },
           { key: 'north_fawry', label: 'فوري الشمال', type: 'flat' },
           { key: 'south_fawry', label: 'فوري الجنوب', type: 'flat' }
         ]
