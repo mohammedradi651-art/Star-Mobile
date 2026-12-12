@@ -3328,6 +3328,27 @@ class AppController {
               <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">يحسب التطبيق سعر الدولار تلقائياً بقسمة سعر الفئة بالريال على هذا الرقم (0 قراءات إضافية).</span>
             </div>
 
+            <div class="login-field" style="margin-bottom:20px; padding:14px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0;">
+              <label style="font-size:13px; font-weight:800; margin-bottom:10px; display:block; color:#0f172a;">
+                <i class="fa-solid fa-phone-volume" style="color:#B20443; margin-left:6px;"></i> أرقام التواصل وبوابة الرسائل النصية
+              </label>
+              <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+                <div>
+                  <label style="font-size:11.5px; font-weight:700; margin-bottom:4px; display:block; color:#475569;">رقم الدعم الفني</label>
+                  <input type="text" inputmode="numeric" dir="ltr" id="contactSupportPhoneInput" class="form-control" value="${config.contact_phones?.support_phone || '781032368'}" placeholder="781032368" style="background:#fff; text-align:left;" />
+                </div>
+                <div>
+                  <label style="font-size:11.5px; font-weight:700; margin-bottom:4px; display:block; color:#475569;">رقم بوابة الرسائل (SMS)</label>
+                  <input type="text" inputmode="numeric" dir="ltr" id="contactSmsGatewayPhoneInput" class="form-control" value="${config.contact_phones?.sms_gateway_phone || '781032368'}" placeholder="781032368" style="background:#fff; text-align:left;" />
+                </div>
+                <div>
+                  <label style="font-size:11.5px; font-weight:700; margin-bottom:4px; display:block; color:#475569;">رقم تفعيل توثيق الجهاز</label>
+                  <input type="text" inputmode="numeric" dir="ltr" id="contactDeviceVerifyPhoneInput" class="form-control" value="${config.contact_phones?.device_verify_phone || '781032368'}" placeholder="781032368" style="background:#fff; text-align:left;" />
+                </div>
+              </div>
+              <span style="font-size:11px; color:var(--text-muted); margin-top:6px; display:block;">يُحفظ في كاش التطبيق ليعمل حتى بدون إنترنت.</span>
+            </div>
+
             <div style="display:flex; justify-content:flex-end;">
               <button class="btn-primary" onclick="app.saveAppConfigToFirebase(this)" style="background:#B20443; border-color:#B20443; padding:10px 24px; font-weight:700;">
                 <i class="fa-solid fa-floppy-disk" style="margin-left:6px;"></i> حفظ إعدادات التحديث في فايربيس
@@ -4021,6 +4042,22 @@ class AppController {
       if (!isNaN(rateVal) && rateVal > 0) {
         this.appConfigData.games_usd_rate = rateVal;
       }
+    }
+
+    const supportPhoneInp = document.getElementById('contactSupportPhoneInput');
+    const smsPhoneInp = document.getElementById('contactSmsGatewayPhoneInput');
+    const verifyPhoneInp = document.getElementById('contactDeviceVerifyPhoneInput');
+    if (supportPhoneInp || smsPhoneInp || verifyPhoneInp) {
+      const cleanLocalPhone = (v, fb) => {
+        const digits = String(v || '').replace(/\D/g, '').replace(/^00967/, '').replace(/^967/, '');
+        return digits || fb;
+      };
+      const prevPhones = this.appConfigData.contact_phones || {};
+      this.appConfigData.contact_phones = {
+        support_phone: cleanLocalPhone(supportPhoneInp?.value, prevPhones.support_phone || '781032368'),
+        sms_gateway_phone: cleanLocalPhone(smsPhoneInp?.value, prevPhones.sms_gateway_phone || '781032368'),
+        device_verify_phone: cleanLocalPhone(verifyPhoneInp?.value, prevPhones.device_verify_phone || '781032368'),
+      };
     }
 
     const netFeeInp = document.getElementById('networkOwnerFeeInput');
