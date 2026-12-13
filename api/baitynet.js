@@ -3,6 +3,7 @@ import {
   verifyAdminFirebaseIdToken,
   verifyAdminSessionToken,
 } from './_auth.js';
+import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 
 const DEFAULT_BASE_URL = 'https://apis.baitynet.net/api';
 
@@ -345,6 +346,22 @@ export default async function handler(req, res) {
         idempotencyKey,
         externalRef,
       });
+      if (result.httpStatus === 200 && result.body?.ok && result.body?.order && auth?.uid && auth.uid !== 'admin') {
+        const ord = result.body.order;
+        const amt = Number(ord.price || ord.amount || body.amount || 0);
+        if (amt > 0) {
+          await recordCommissionEntryIfEligible(auth.uid, {
+            id: String(ord.id || idempotencyKey),
+            transid: String(ord.id || idempotencyKey),
+            a: amt,
+            t: 'شراء كرت شبكة بيتي',
+            net: String(ord.network_name || ord.networkName || body.networkName || 'شبكات بيتي'),
+            op: 'شبكات بيتي',
+            s: 'completed',
+            d: new Date().toISOString(),
+          }).catch(() => {});
+        }
+      }
       return res.status(result.httpStatus).json(result.body);
     }
 
