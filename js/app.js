@@ -885,7 +885,7 @@ class AppController {
 
     const regularCustomers = allCustomers.filter(
       c => !ownerUidSet.has(c.id) && !(c.uid && ownerUidSet.has(c.uid))
-    );
+    ).sort((a, b) => (b.agentEnabled ? 1 : 0) - (a.agentEnabled ? 1 : 0));
     const meta = this.firebase?._customersMeta || {};
     const totalCustCount = meta.totalCount ?? regularCustomers.length;
     const regularBalanceSum = meta.totalBalance ?? regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
@@ -962,6 +962,7 @@ class AppController {
                 const subs = isAgent
                   ? regularCustomers.filter(sub => String(sub.parentAgentId || '') === String(c.id))
                   : [];
+                const subCount = Math.max(Number(c.subordinatesCount || 0), subs.length);
                 const isExpanded = isAgent && this._expandedAgentIds && this._expandedAgentIds.has(c.id);
                 const parentAgent = c.parentAgentId
                   ? allCustomers.find(a => String(a.id) === String(c.parentAgentId))
@@ -975,8 +976,8 @@ class AppController {
                         <span style="display:inline-flex; align-items:center; gap:4px; background:rgba(16,185,129,0.14); color:#059669; border:1px solid rgba(16,185,129,0.35); padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800;">
                           <i class="fa-solid fa-user-tie"></i> وكيل
                         </span>
-                        <button type="button" class="btn-bank-action" style="padding:2px 8px; font-size:11px; border-radius:8px; color:#059669; border-color:rgba(16,185,129,0.35); background:#ecfdf5;" onclick="event.stopPropagation(); app.toggleAgentSubordinates('${c.id}')" title="عرض العملاء التابعين للوكيل (${subs.length})">
-                          <i class="fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'}"></i> ${subs.length}
+                        <button type="button" class="btn-bank-action" style="padding:2px 8px; font-size:11px; border-radius:8px; color:#059669; border-color:rgba(16,185,129,0.35); background:#ecfdf5;" onclick="event.stopPropagation(); app.toggleAgentSubordinates('${c.id}')" title="عرض العملاء التابعين للوكيل (${subCount})">
+                          <i class="fa-solid ${isExpanded ? 'fa-chevron-up' : 'fa-chevron-down'}"></i> ${subCount}
                         </button>
                       ` : ''}
                     </div>

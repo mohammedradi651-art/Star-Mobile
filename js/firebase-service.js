@@ -149,9 +149,66 @@ class FirebaseService {
     }
   }
 
+  async fetchAgentsWithCounts() {
+    try {
+      const qUrl = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
+      const res = await this._authFetch(qUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'agentEnabled' },
+                op: 'EQUAL',
+                value: { booleanValue: true }
+              }
+            }
+          }
+        })
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      const agents = (Array.isArray(rows) ? rows : []).filter(r => r.document).map(r => this._mapUserDoc(r.document));
+      const aggUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents:runAggregationQuery?key=${this.apiKey}`;
+      await Promise.all(agents.map(async (ag) => {
+        try {
+          const cRes = await this._authFetch(aggUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              structuredAggregationQuery: {
+                structuredQuery: {
+                  from: [{ collectionId: 'users' }],
+                  where: {
+                    fieldFilter: {
+                      field: { fieldPath: 'parentAgentId' },
+                      op: 'EQUAL',
+                      value: { stringValue: ag.uid }
+                    }
+                  }
+                },
+                aggregations: [{ alias: 'total', count: {} }]
+              }
+            })
+          });
+          if (cRes.ok) {
+            const cRows = await cRes.json();
+            const val = cRows?.[0]?.result?.aggregateFields?.total?.integerValue;
+            if (val !== undefined) ag.subordinatesCount = Number(val);
+          }
+        } catch (_) {}
+      }));
+      return agents;
+    } catch (_) {
+      return [];
+    }
+  }
+
   async fetchCustomers(forceRefresh = false) {
-    const CACHE_KEY = 'alqahoum_cached_customers_v3';
-    const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v3';
+    const CACHE_KEY = 'alqahoum_cached_customers_v4';
+    const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v4';
     const CACHE_TTL_MS = 5 * 60 * 1000;
 
     if (!forceRefresh) {
@@ -174,15 +231,26 @@ class FirebaseService {
 
     try {
       const url = `${this.baseUrl}/users?pageSize=20&key=${this.apiKey}`;
-      const [response, summary] = await Promise.all([
+      const [response, summary, agents] = await Promise.all([
         this._authFetch(url),
-        this.fetchCustomersSummary()
+        this.fetchCustomersSummary(),
+        this.fetchAgentsWithCounts()
       ]);
       if (!response.ok) {
         throw new Error(`HTTP Error ${response.status}`);
       }
       const data = await response.json();
       const customers = (data.documents || []).map(doc => this._mapUserDoc(doc));
+      const byId = new Map(customers.map(c => [c.uid, c]));
+      (agents || []).forEach(ag => {
+        const existing = byId.get(ag.uid);
+        if (existing) {
+          existing.subordinatesCount = ag.subordinatesCount;
+        } else {
+          customers.unshift(ag);
+          byId.set(ag.uid, ag);
+        }
+      });
       const nextPageToken = data.nextPageToken || '';
       const totalCount = summary?.totalCount ?? customers.length;
       const totalBalance = summary?.totalBalance ?? customers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
