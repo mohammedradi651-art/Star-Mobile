@@ -1071,12 +1071,37 @@ class AppController {
     `;
   }
 
-  toggleAgentSubordinates(agentUid) {
+  async toggleAgentSubordinates(agentUid) {
     if (!this._expandedAgentIds) this._expandedAgentIds = new Set();
+    if (!this._fetchedAgentSubs) this._fetchedAgentSubs = new Set();
     if (this._expandedAgentIds.has(agentUid)) {
       this._expandedAgentIds.delete(agentUid);
     } else {
       this._expandedAgentIds.add(agentUid);
+      if (!this._fetchedAgentSubs.has(agentUid) && this.firebase?.fetchAgentSubordinates) {
+        this._fetchedAgentSubs.add(agentUid);
+        this.firebase.fetchAgentSubordinates(agentUid).then(subs => {
+          if (!Array.isArray(subs) || subs.length === 0) return;
+          const st = this.engine.getState();
+          const seen = new Set((st.customers || []).map(c => String(c.uid || c.id)));
+          let changed = false;
+          subs.forEach(s => {
+            const id = String(s.uid || s.id);
+            if (id && !seen.has(id)) {
+              seen.add(id);
+              st.customers.push(s);
+              changed = true;
+            }
+          });
+          if (changed) {
+            this.engine.saveState(st);
+            const pc = document.getElementById('pageContentContainer');
+            if (pc && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {
+              pc.innerHTML = this.renderCustomersView();
+            }
+          }
+        }).catch(() => {});
+      }
     }
     const pageContent = document.getElementById('pageContentContainer');
     if (pageContent && (this.currentView === 'customers' || this.currentView === 'customer-balances')) {

@@ -263,6 +263,30 @@ class FirebaseService {
     return results;
   }
 
+  async fetchAgentSubordinates(agentUid) {
+    if (!agentUid) return [];
+    const url = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
+    const res = await this._authFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'parentAgentId' },
+              op: 'EQUAL',
+              value: { stringValue: String(agentUid) }
+            }
+          }
+        }
+      })
+    });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return (Array.isArray(rows) ? rows : []).filter(r => r.document).map(r => this._mapUserDoc(r.document));
+  }
+
   _toFirestoreValue(val) {
     if (val === null || val === undefined) return { nullValue: null };
     if (typeof val === 'boolean') return { booleanValue: val };
