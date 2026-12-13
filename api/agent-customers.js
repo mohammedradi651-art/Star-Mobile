@@ -6,6 +6,7 @@ import { sendUserDeviceNotification } from './_notify.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
+const FIRESTORE_AGGREGATE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:runAggregationQuery`;
 const FCM_CONFIG = getFcmConfig();
 
 let cachedToken = null;
@@ -165,7 +166,7 @@ function mapUserToCustomer(u) {
 }
 
 async function queryAgentCustomersPage(agentUid, token, { limit = 10, startAfterUid = '' } = {}) {
-  const pageSize = Math.min(Math.max(Number(limit) || 10, 1), 50);
+  const pageSize = Math.min(Math.max(Number(limit) || 10, 1), 500);
   const structuredQuery = {
     from: [{ collectionId: 'users' }],
     where: {
@@ -211,49 +212,104 @@ async function queryAgentCustomersPage(agentUid, token, { limit = 10, startAfter
   return { customers, hasMore, nextCursor };
 }
 
-async function searchAgentCustomerDirect(agentUid, token, rawQuery) {
-  const q = String(rawQuery || '').trim();
-  const digits = q.replace(/[^\d]/g, '');
-  if (!digits) return [];
-
-  const queries = [
-    { fieldPath: 'phoneNumber', value: digits },
-    { fieldPath: 'accountNumber', value: digits },
-  ];
-  const seen = new Set();
-  const results = [];
-
-  for (const item of queries) {
-    const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+async function countAgentCustomers(agentUid, token) {
+  try {
+    const res = await fetch(FIRESTORE_AGGREGATE, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'users' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: item.fieldPath },
-              op: 'EQUAL',
-              value: { stringValue: item.value },
+        structuredAggregationQuery: {
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'parentAgentId' },
+                op: 'EQUAL',
+                value: { stringValue: agentUid },
+              },
             },
           },
-          limit: 5,
+          aggregations: [{ alias: 'total', count: {} }],
         },
       }),
     });
-    const rows = await qRes.json();
-    if (Array.isArray(rows)) {
-      for (const r of rows) {
-        if (!r.document) continue;
-        const u = docToJs(r.document);
-        if (String(u.parentAgentId || '') !== agentUid) continue;
-        if (seen.has(u.uid)) continue;
-        seen.add(u.uid);
-        results.push(mapUserToCustomer(u));
-      }
+    const rows = await res.json();
+    const val = rows?.[0]?.result?.aggregateFields?.total?.integerValue;
+    return val !== undefined ? Number(val) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function searchAgentCustomerDirect(agentUid, token, rawQuery) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return [];
+  const digits = q.replace(/[^\d]/g, '');
+  const seen = new Set();
+  const results = [];
+
+  const addDocs = (rows) => {
+    if (!Array.isArray(rows)) return;
+    for (const r of rows) {
+      if (!r.document) continue;
+      const u = docToJs(r.document);
+      if (String(u.parentAgentId || '') !== agentUid) continue;
+      if (seen.has(u.uid)) continue;
+      seen.add(u.uid);
+      results.push(mapUserToCustomer(u));
+    }
+  };
+
+  if (digits.length >= 3) {
+    for (const fieldPath of ['phoneNumber', 'accountNumber']) {
+      const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  { fieldFilter: { field: { fieldPath }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: digits } } },
+                  { fieldFilter: { field: { fieldPath }, op: 'LESS_THAN_OR_EQUAL', value: { stringValue: `${digits}\uf8ff` } } },
+                ],
+              },
+            },
+            limit: 15,
+          },
+        }),
+      });
+      addDocs(await qRes.json());
+    }
+  }
+
+  if (q.length >= 2 && !/^\d+$/.test(q)) {
+    for (const fieldPath of ['fullName', 'name']) {
+      try {
+        const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'users' }],
+              where: {
+                compositeFilter: {
+                  op: 'AND',
+                  filters: [
+                    { fieldFilter: { field: { fieldPath: 'parentAgentId' }, op: 'EQUAL', value: { stringValue: agentUid } } },
+                    { fieldFilter: { field: { fieldPath }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: q } } },
+                    { fieldFilter: { field: { fieldPath }, op: 'LESS_THAN_OR_EQUAL', value: { stringValue: `${q}\uf8ff` } } },
+                  ],
+                },
+              },
+              limit: 20,
+            },
+          }),
+        });
+        if (qRes.ok) addDocs(await qRes.json());
+      } catch (_) {}
     }
   }
   return results;
@@ -302,16 +358,17 @@ export default async function handler(req, res) {
           nextCursor: '',
         });
       }
-      const limit = Number(body.limit) || 10;
+      const limit = Number(body.limit) || 20;
       const startAfterUid = String(body.startAfterUid || '').trim();
-      const page = await queryAgentCustomersPage(agentUid, token, {
-        limit,
-        startAfterUid,
-      });
+      const [page, totalCount] = await Promise.all([
+        queryAgentCustomersPage(agentUid, token, { limit, startAfterUid }),
+        !startAfterUid ? countAgentCustomers(agentUid, token) : Promise.resolve(null),
+      ]);
       return res.status(200).json({
         success: true,
         permissions: perms,
         customers: page.customers,
+        totalCount: totalCount ?? undefined,
         hasMore: page.hasMore,
         nextCursor: page.nextCursor,
       });

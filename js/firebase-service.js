@@ -94,9 +94,64 @@ class FirebaseService {
     return d.toLocaleString('ar-YE', Object.assign({ timeZone: 'Asia/Aden' }, options || {}));
   }
 
+  _mapUserDoc(doc) {
+    const f = doc.fields || {};
+    const uid = doc.name.split('/').pop();
+    const name = f.name?.stringValue || f.fullName?.stringValue || 'عميل بدون اسم';
+    const phone = (f.phoneNumber?.stringValue || f.phone?.stringValue || '').trim();
+    const accountNumber = (f.accountNumber?.stringValue || f.clientNumber?.stringValue || '').trim();
+    const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? 0);
+    const email = f.email?.stringValue || '';
+    const rawDate = f.createdAt?.timestampValue || doc.createTime;
+    const createdAt = rawDate ? this._yemenIso(rawDate).split('T')[0] : '2026-01-01';
+    const fcmToken = (f.fcmToken?.stringValue || '').trim();
+    const rawStatus = (f.status?.stringValue || 'active').trim().toLowerCase();
+    const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
+    const agentEnabled = (f.agentEnabled?.booleanValue === true) || (f.isAgent?.booleanValue === true);
+    const agentActivatedAt = String(f.agentActivatedAt?.stringValue || '').trim();
+    const parentAgentId = String(f.parentAgentId?.stringValue || '').trim();
+    const agentPermissions = this._fromFirestoreValue(f.agentPermissions) || {};
+    return {
+      id: uid, uid, name: name.trim(), fullName: name.trim(),
+      phone, accountNumber, fcmToken, agentEnabled, agentActivatedAt,
+      parentAgentId, agentPermissions, balance,
+      totalDeposits: 0.0, totalRecharge: 0.0, totalOperations: 0,
+      lastOperationName: '', lastOperationAt: '', createdAt,
+      status: isSuspended ? 'suspended' : 'active', isSuspended, email,
+      notes: `حساب مستخدم معتمد في التطبيق - رقم الحساب: ${accountNumber || phone}`
+    };
+  }
+
+  async fetchCustomersSummary() {
+    try {
+      const aggUrl = `https://firestore.googleapis.com/v1/projects/${this.projectId}/databases/(default)/documents:runAggregationQuery?key=${this.apiKey}`;
+      const res = await this._authFetch(aggUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredAggregationQuery: {
+            structuredQuery: { from: [{ collectionId: 'users' }] },
+            aggregations: [
+              { alias: 'totalCount', count: {} },
+              { alias: 'totalBalance', sum: { field: { fieldPath: 'balance' } } }
+            ]
+          }
+        })
+      });
+      if (!res.ok) return null;
+      const rows = await res.json();
+      const af = rows?.[0]?.result?.aggregateFields || {};
+      const totalCount = af.totalCount?.integerValue !== undefined ? Number(af.totalCount.integerValue) : null;
+      const totalBalance = Number(af.totalBalance?.doubleValue ?? af.totalBalance?.integerValue ?? 0);
+      return { totalCount, totalBalance };
+    } catch (_) {
+      return null;
+    }
+  }
+
   async fetchCustomers(forceRefresh = false) {
-    const CACHE_KEY = 'alqahoum_cached_customers_v2';
-    const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v2';
+    const CACHE_KEY = 'alqahoum_cached_customers_v3';
+    const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v3';
     const CACHE_TTL_MS = 5 * 60 * 1000;
 
     if (!forceRefresh) {
@@ -105,70 +160,36 @@ class FirebaseService {
         const cachedData = localStorage.getItem(CACHE_KEY);
         if (cachedTime && cachedData && (Date.now() - Number(cachedTime) < CACHE_TTL_MS)) {
           const parsed = JSON.parse(cachedData);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
+          if (parsed && Array.isArray(parsed.customers) && parsed.customers.length > 0) {
+            this._customersMeta = {
+              totalCount: parsed.totalCount ?? parsed.customers.length,
+              totalBalance: parsed.totalBalance ?? null,
+              nextPageToken: parsed.nextPageToken || ''
+            };
+            return parsed.customers;
           }
         }
       } catch (err) {}
     }
 
     try {
-      const url = `${this.baseUrl}/users?key=${this.apiKey}`;
-      const response = await this._authFetch(url);
+      const url = `${this.baseUrl}/users?pageSize=20&key=${this.apiKey}`;
+      const [response, summary] = await Promise.all([
+        this._authFetch(url),
+        this.fetchCustomersSummary()
+      ]);
       if (!response.ok) {
         throw new Error(`HTTP Error ${response.status}`);
       }
       const data = await response.json();
-      const docs = data.documents || [];
-      const customers = [];
-
-      docs.forEach(doc => {
-        const f = doc.fields || {};
-        const uid = doc.name.split('/').pop();
-        const name = f.name?.stringValue || f.fullName?.stringValue || 'عميل بدون اسم';
-        const phone = (f.phoneNumber?.stringValue || f.phone?.stringValue || '').trim();
-        const accountNumber = (f.accountNumber?.stringValue || f.clientNumber?.stringValue || '').trim();
-        const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? 0);
-        const email = f.email?.stringValue || '';
-        const rawDate = f.createdAt?.timestampValue || doc.createTime;
-        const createdAt = rawDate ? this._yemenIso(rawDate).split('T')[0] : '2026-01-01';
-
-        const fcmToken = (f.fcmToken?.stringValue || '').trim();
-        const rawStatus = (f.status?.stringValue || 'active').trim().toLowerCase();
-        const isSuspended = (f.isSuspended?.booleanValue === true) || rawStatus === 'suspended' || rawStatus === 'disabled';
-        const agentEnabled = (f.agentEnabled?.booleanValue === true) || (f.isAgent?.booleanValue === true);
-        const agentActivatedAt = String(f.agentActivatedAt?.stringValue || '').trim();
-        const parentAgentId = String(f.parentAgentId?.stringValue || '').trim();
-        const agentPermissions = this._fromFirestoreValue(f.agentPermissions) || {};
-
-        customers.push({
-          id: uid,
-          uid: uid,
-          name: name.trim(),
-          fullName: name.trim(),
-          phone: phone,
-          accountNumber: accountNumber,
-          fcmToken: fcmToken,
-          agentEnabled: agentEnabled,
-          agentActivatedAt: agentActivatedAt,
-          parentAgentId: parentAgentId,
-          agentPermissions: agentPermissions,
-          balance: balance,
-          totalDeposits: 0.0,
-          totalRecharge: 0.0,
-          totalOperations: 0,
-          lastOperationName: '',
-          lastOperationAt: '',
-          createdAt: createdAt,
-          status: isSuspended ? 'suspended' : 'active',
-          isSuspended: isSuspended,
-          email: email,
-          notes: `حساب مستخدم معتمد في التطبيق - رقم الحساب: ${accountNumber || phone}`
-        });
-      });
+      const customers = (data.documents || []).map(doc => this._mapUserDoc(doc));
+      const nextPageToken = data.nextPageToken || '';
+      const totalCount = summary?.totalCount ?? customers.length;
+      const totalBalance = summary?.totalBalance ?? customers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+      this._customersMeta = { totalCount, totalBalance, nextPageToken };
 
       try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify(customers));
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ customers, totalCount, totalBalance, nextPageToken }));
         localStorage.setItem(CACHE_TIME_KEY, String(Date.now()));
       } catch (err) {}
 
@@ -178,6 +199,68 @@ class FirebaseService {
       console.error('Error fetching customers from Firebase:', e);
       return [];
     }
+  }
+
+  async loadMoreCustomers() {
+    const token = this._customersMeta?.nextPageToken || '';
+    if (!token) return [];
+    const url = `${this.baseUrl}/users?pageSize=20&pageToken=${encodeURIComponent(token)}&key=${this.apiKey}`;
+    const response = await this._authFetch(url);
+    if (!response.ok) throw new Error(`HTTP Error ${response.status}`);
+    const data = await response.json();
+    const more = (data.documents || []).map(doc => this._mapUserDoc(doc));
+    this._customersMeta = {
+      ...(this._customersMeta || {}),
+      nextPageToken: data.nextPageToken || ''
+    };
+    return more;
+  }
+
+  async searchCustomersRemote(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    if (q.length < 2) return [];
+    const digits = q.replace(/[^\d]/g, '');
+    const seen = new Set();
+    const results = [];
+    const runPrefix = async (fieldPath, val) => {
+      const url = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
+      const res = await this._authFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'users' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  { fieldFilter: { field: { fieldPath }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: val } } },
+                  { fieldFilter: { field: { fieldPath }, op: 'LESS_THAN_OR_EQUAL', value: { stringValue: `${val}\uf8ff` } } }
+                ]
+              }
+            },
+            limit: 20
+          }
+        })
+      });
+      if (!res.ok) return;
+      const rows = await res.json();
+      (Array.isArray(rows) ? rows : []).forEach(r => {
+        if (!r.document) return;
+        const c = this._mapUserDoc(r.document);
+        if (!seen.has(c.uid)) {
+          seen.add(c.uid);
+          results.push(c);
+        }
+      });
+    };
+    if (digits.length >= 2) {
+      await Promise.all([runPrefix('phoneNumber', digits), runPrefix('accountNumber', digits)]);
+    }
+    if (!/^\d+$/.test(q)) {
+      await Promise.all([runPrefix('fullName', q), runPrefix('name', q)]);
+    }
+    return results;
   }
 
   _toFirestoreValue(val) {
@@ -570,7 +653,8 @@ class FirebaseService {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           structuredQuery: {
-            from: [{ collectionId: 'transactions', allDescendants: true }]
+            from: [{ collectionId: 'transactions', allDescendants: true }],
+            limit: 50
           }
         })
       });
@@ -699,7 +783,7 @@ class FirebaseService {
     const state = this.engine.getState();
     let customers = state.customers || [];
     if (customers.length === 0) {
-      customers = await this.fetchCustomers(true);
+      customers = await this.fetchCustomers(false);
     }
     const transactions = await this.fetchTransactions(customers);
     return (transactions || []).slice(0, limit);

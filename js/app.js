@@ -29,7 +29,7 @@ class AppController {
 
       const p1 = this.provider ? this.provider.queryBalance().catch(() => null) : Promise.resolve(null);
       const p2 = this.firebase ? this.firebase.fetchFinanceSummary().catch(() => null) : Promise.resolve(null);
-      const p3 = this.firebase ? this.firebase.fetchCustomers(true).catch(() => null) : Promise.resolve(null);
+      const p3 = this.firebase ? this.firebase.fetchCustomers(false).catch(() => null) : Promise.resolve(null);
       const p4 = this.firebase ? this.firebase.fetchBankAccounts().catch(() => null) : Promise.resolve(null);
 
       const [provRes, summaryRes, liveCustomers, liveBanks] = await Promise.all([p1, p2, p3, p4]);
@@ -613,6 +613,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -885,7 +892,10 @@ class AppController {
     const regularCustomers = allCustomers.filter(
       c => !ownerUidSet.has(c.id) && !(c.uid && ownerUidSet.has(c.uid))
     );
-    const regularBalanceSum = regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+    const meta = this.firebase?._customersMeta || {};
+    const totalCustCount = meta.totalCount ?? regularCustomers.length;
+    const regularBalanceSum = meta.totalBalance ?? regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+    const hasMoreCustomers = Boolean(meta.nextPageToken);
     const pendingNetsCount = (noData.networks || []).filter(n => n.status === 'pending').length;
     const pendingWdCount = (noData.withdrawals || []).filter(w => w.status === 'pending').length;
     const isNetworkTab = this._customersSubTab === 'network_owners';
@@ -904,7 +914,7 @@ class AppController {
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px;">
         <button class="btn-bank-action" onclick="app.switchCustomersSubTab('regular')"
           style="padding:10px 18px; border-radius:12px; font-size:13.5px; font-weight:800; ${!isNetworkTab ? 'background:var(--primary); color:#fff; border-color:var(--primary);' : 'background:#fff; color:var(--text-main);'}">
-          <i class="fa-solid fa-users"></i> العملاء العاديين (${regularCustomers.length})
+          <i class="fa-solid fa-users"></i> العملاء العاديين (${totalCustCount})
         </button>
         <button class="btn-bank-action" onclick="app.switchCustomersSubTab('network_owners')"
           style="padding:10px 18px; border-radius:12px; font-size:13.5px; font-weight:800; ${isNetworkTab ? 'background:var(--primary); color:#fff; border-color:var(--primary);' : 'background:#fff; color:var(--text-main);'}">
@@ -934,7 +944,7 @@ class AppController {
               class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
             <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
           </div>
-          <span style="font-size:13px; color:var(--text-muted);">${regularCustomers.length} عميل عادي</span>
+          <span style="font-size:13px; color:var(--text-muted);">${totalCustCount} عميل عادي (المعروض ${regularCustomers.length})</span>
         </div>
 
         <div class="table-responsive">
@@ -1055,6 +1065,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
       `}
     `;
@@ -1213,6 +1230,30 @@ class AppController {
     }
   }
 
+  async loadMoreCustomersFromCloud(btn) {
+    if (!this.firebase) return;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري التحميل...'; }
+    try {
+      const more = await this.firebase.loadMoreCustomers();
+      if (Array.isArray(more) && more.length > 0) {
+        const st = this.engine.getState();
+        const seen = new Set((st.customers || []).map(c => String(c.uid || c.id)));
+        more.forEach(c => {
+          const id = String(c.uid || c.id);
+          if (id && !seen.has(id)) {
+            seen.add(id);
+            st.customers.push(c);
+          }
+        });
+        this.engine.saveState(st);
+      }
+      const pageContent = document.getElementById('pageContentContainer');
+      if (pageContent) pageContent.innerHTML = this.renderCustomersView();
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.innerHTML = 'تحميل المزيد'; }
+    }
+  }
+
   filterCustomersTable(term) {
     const clean = term.toLowerCase().trim();
     const rows = document.querySelectorAll('#customersMainTable tbody tr.customer-main-row');
@@ -1224,6 +1265,36 @@ class AppController {
       document.querySelectorAll('#customersMainTable tbody tr.agent-sub-row').forEach(r => {
         r.style.display = 'none';
       });
+    }
+    clearTimeout(this._custRemoteSearchTimer);
+    if (clean.length >= 2 && this.firebase?._customersMeta?.nextPageToken) {
+      this._custRemoteSearchTimer = setTimeout(async () => {
+        try {
+          const found = await this.firebase.searchCustomersRemote(term.trim());
+          if (!Array.isArray(found) || found.length === 0) return;
+          const st = this.engine.getState();
+          const seen = new Set((st.customers || []).map(c => String(c.uid || c.id)));
+          let added = 0;
+          found.forEach(c => {
+            const id = String(c.uid || c.id);
+            if (id && !seen.has(id)) {
+              seen.add(id);
+              st.customers.push(c);
+              added++;
+            }
+          });
+          if (added > 0) {
+            this.engine.saveState(st);
+            const pageContent = document.getElementById('pageContentContainer');
+            if (pageContent) {
+              pageContent.innerHTML = this.renderCustomersView();
+              const inp = document.getElementById('customerSearchInput');
+              if (inp) { inp.value = term; inp.focus(); inp.setSelectionRange(term.length, term.length); }
+              this.filterCustomersTable(term);
+            }
+          }
+        } catch (_) {}
+      }, 450);
     }
   }
 
@@ -2037,6 +2108,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -2128,6 +2206,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -2212,6 +2297,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -2369,6 +2461,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -2430,6 +2529,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -4386,6 +4492,13 @@ class AppController {
             </tbody>
           </table>
         </div>
+        ${hasMoreCustomers ? `
+          <div style="text-align:center; padding:14px 0 4px;">
+            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
+              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
+            </button>
+          </div>
+        ` : ''}
       </div>
     `;
 
