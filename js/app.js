@@ -613,13 +613,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -2108,13 +2102,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -2206,13 +2194,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -2297,13 +2279,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -2461,13 +2437,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -2529,13 +2499,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
   }
@@ -4492,13 +4456,7 @@ class AppController {
             </tbody>
           </table>
         </div>
-        ${hasMoreCustomers ? `
-          <div style="text-align:center; padding:14px 0 4px;">
-            <button type="button" class="btn-secondary" onclick="app.loadMoreCustomersFromCloud(this)" style="padding:9px 22px; border-radius:10px; font-weight:700; font-size:13px;">
-              <i class="fa-solid fa-angles-down" style="margin-left:6px;"></i> تحميل المزيد (20 عميل)
-            </button>
-          </div>
-        ` : ''}
+
       </div>
     `;
 
