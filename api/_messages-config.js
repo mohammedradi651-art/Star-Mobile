@@ -119,9 +119,26 @@ export async function getMessagesConfig({ forceRefresh = false } = {}) {
   }
 }
 
+function shortenProviderError(raw) {
+  let text = String(raw || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/error\s*desc\s*:/i.test(text)) {
+    const parts = text.split(/error\s*desc\s*:/i).map((s) => s.trim()).filter(Boolean);
+    const last = (parts[parts.length - 1] || '')
+      .replace(/error\s*code\s*:\s*\d+/gi, '')
+      .replace(/خطأ من نظام المزود\.?/g, '')
+      .trim();
+    if (last) return last;
+  }
+  return text
+    .replace(/error\s*code\s*:\s*\d+/gi, '')
+    .replace(/(خطأ من نظام المزود\.?\s*)+/g, 'خطأ من نظام المزود. ')
+    .trim();
+}
+
 export function applyProviderErrorRules(rawMessage, rules = []) {
   const msg = String(rawMessage || '').trim();
-  if (!msg || !Array.isArray(rules) || rules.length === 0) return msg;
+  if (!msg) return msg;
+  if (!Array.isArray(rules) || rules.length === 0) return shortenProviderError(msg);
   const lower = msg.toLowerCase();
   for (const rule of rules) {
     if (!rule || rule.enabled === false) continue;
@@ -139,7 +156,7 @@ export function applyProviderErrorRules(rawMessage, rules = []) {
       if (lower.includes(pattern.toLowerCase())) return replacement;
     }
   }
-  return msg;
+  return shortenProviderError(msg);
 }
 
 export function interpolateTemplate(text, vars = {}) {
