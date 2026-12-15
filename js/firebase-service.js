@@ -524,7 +524,13 @@ class FirebaseService {
       prefix = prefix.replace(/[-:\s]*السبب:\s*$/i, '').trim();
       return (prefix ? `${prefix} - ` : '') + 'خطأ من المزود (الصفحة المطلوبة غير موجودة 404)';
     }
-    return text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    text = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/error\s*desc\s*:/i.test(text)) {
+      const parts = text.split(/error\s*desc\s*:/i).map(s => s.trim()).filter(Boolean);
+      const last = (parts[parts.length - 1] || '').replace(/error\s*code\s*:\s*\d+/gi, '').replace(/خطأ من نظام المزود\.?/g, '').trim();
+      if (last) return last;
+    }
+    return text.replace(/error\s*code\s*:\s*\d+/gi, '').replace(/(خطأ من نظام المزود\.?\s*)+/g, 'خطأ من نظام المزود. ').trim();
   }
 
   _mapHistoryEntryToTx(item, uid, customerName, accNum) {
@@ -535,12 +541,27 @@ class FirebaseService {
     const typeName = this._normalizeOpTypeName(item.t || item.transactionType || item.operationType || 'عملية');
     const dateStr = item.d || item.date || item.createdAt || '';
     const statusKey = this._normalizeTxStatus(item.s || item.status, item.r || item.readiness);
-    const network = item.net || item.network || item.networkName || item.op || item.serviceName || '';
+    let network = item.net || item.network || item.networkName || item.op || item.serviceName || '';
     const category = item.cat || item.category || item.className || '';
+    const solfa = Number(item.solfa || item.loanAmount || 0);
     const cardNumber = item.card || item.cardNumber || '';
     const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
     const rawNotes = item.note || item.notes || '';
-    const notes = this._cleanHtmlErrorNote(rawNotes);
+    let notes = this._cleanHtmlErrorNote(rawNotes);
+    if (network.includes('الإنترنت') && network.includes('الهاتف')) {
+      const hint = `${category} ${item.op || ''} ${item.t || ''} ${notes}`.toLowerCase();
+      network = (hint.includes('ثابت') && !hint.includes('انترنت') && !hint.includes('إنترنت')) ? 'الهاتف الثابت' : 'الإنترنت الأرضي';
+    }
+    const solfaText = solfa > 0 ? ` (شامل سلفة ${solfa})` : '';
+    if (statusKey === 'completed' && (!notes || notes.includes('تم تسديد المبلغ بنجاح'))) {
+      if (category) {
+        notes = `${category}${solfaText}`;
+      } else if (solfa > 0) {
+        notes = `${notes || 'تم التسديد بنجاح'}${solfaText}`;
+      }
+    } else if (solfa > 0 && notes && !notes.includes('سلفة')) {
+      notes = `${notes}${solfaText}`;
+    }
     const rcpt = item.rcpt || item.receiptNumber || '';
 
     const isCredit = item.type === 'deposit' || category === 'إيداع' || (newBal > prevBal) || typeName.includes('شحن') || typeName.includes('إيداع') || typeName.includes('تغذية');
@@ -709,6 +730,31 @@ class FirebaseService {
         console.warn('Error fetching fallback transactions:', e);
       }
 
+      const missingUids = [...new Set(
+        transactions
+          .filter(t => t.customerId && (!userMap[t.customerId] || t.executor === 'المستخدم عبر التطبيق'))
+          .map(t => t.customerId)
+      )].slice(0, 20);
+      if (missingUids.length > 0) {
+        const nameMap = {};
+        await Promise.all(missingUids.map(async (mUid) => {
+          try {
+            const uRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(mUid)}?mask.fieldPaths=fullName&mask.fieldPaths=name&key=${this.apiKey}`);
+            if (uRes.ok) {
+              const uDoc = await uRes.json();
+              const nm = uDoc.fields?.fullName?.stringValue || uDoc.fields?.name?.stringValue || '';
+              if (nm) nameMap[mUid] = nm.trim();
+            }
+          } catch (_) {}
+        }));
+        transactions.forEach(t => {
+          if (t.customerId && nameMap[t.customerId]) {
+            t.executor = nameMap[t.customerId];
+            t.sourceName = `العميل: ${nameMap[t.customerId]}`;
+          }
+        });
+      }
+
       transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
 
       return {
@@ -862,6 +908,31 @@ class FirebaseService {
           status: statusKey
         });
       });
+
+      const missingUids = [...new Set(
+        transactions
+          .filter(t => t.customerId && (!userMap[t.customerId] || t.executor === 'المستخدم عبر التطبيق'))
+          .map(t => t.customerId)
+      )].slice(0, 20);
+      if (missingUids.length > 0) {
+        const nameMap = {};
+        await Promise.all(missingUids.map(async (mUid) => {
+          try {
+            const uRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(mUid)}?mask.fieldPaths=fullName&mask.fieldPaths=name&key=${this.apiKey}`);
+            if (uRes.ok) {
+              const uDoc = await uRes.json();
+              const nm = uDoc.fields?.fullName?.stringValue || uDoc.fields?.name?.stringValue || '';
+              if (nm) nameMap[mUid] = nm.trim();
+            }
+          } catch (_) {}
+        }));
+        transactions.forEach(t => {
+          if (t.customerId && nameMap[t.customerId]) {
+            t.executor = nameMap[t.customerId];
+            t.sourceName = `العميل: ${nameMap[t.customerId]}`;
+          }
+        });
+      }
 
       transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
       return transactions;
