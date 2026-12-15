@@ -3,6 +3,7 @@ import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { sendUserDeviceNotification } from './_notify.js';
+import { shortenProviderError } from './_messages-config.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -669,12 +670,14 @@ export async function handleRefund(uid, body) {
     }
     const newBalance = roundMoney(currentBalance + refundAmt);
 
+    const cleanReason = shortenProviderError(reason);
     const oldNote = String(item.note || '');
     item.s = 'failed';
     item.r = 'غير جاهز';
-    item.note = oldNote
-      ? `${oldNote} - تعذر التنفيذ: ${reason}`
-      : `تعذر التنفيذ: ${reason}`;
+    item.failureReason = cleanReason;
+    item.note = oldNote && !oldNote.includes('فشلت العملية')
+      ? `${oldNote} - ${cleanReason}`
+      : cleanReason;
     item.nb = newBalance;
     list[foundIdx] = item;
 

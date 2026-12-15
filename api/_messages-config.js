@@ -119,20 +119,24 @@ export async function getMessagesConfig({ forceRefresh = false } = {}) {
   }
 }
 
-function shortenProviderError(raw) {
+export function shortenProviderError(raw) {
   let text = String(raw || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   if (/error\s*desc\s*:/i.test(text)) {
     const parts = text.split(/error\s*desc\s*:/i).map((s) => s.trim()).filter(Boolean);
     const last = (parts[parts.length - 1] || '')
       .replace(/error\s*code\s*:\s*\d+/gi, '')
       .replace(/خطأ من نظام المزود\.?/g, '')
+      .replace(/^تعذر التنفيذ\s*[:\-]?\s*/g, '')
       .trim();
     if (last) return last;
   }
-  return text
+  text = text
     .replace(/error\s*code\s*:\s*\d+/gi, '')
-    .replace(/(خطأ من نظام المزود\.?\s*)+/g, 'خطأ من نظام المزود. ')
+    .replace(/(خطأ من نظام المزود\.?\s*)+/g, '')
+    .replace(/(تعذر التنفيذ\s*[:\-]?\s*)+/g, '')
+    .replace(/^[\s\-:\.]+/, '')
     .trim();
+  return text || 'فشلت العملية لدى المزود';
 }
 
 export function applyProviderErrorRules(rawMessage, rules = []) {

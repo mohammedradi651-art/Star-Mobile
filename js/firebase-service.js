@@ -530,7 +530,7 @@ class FirebaseService {
       const last = (parts[parts.length - 1] || '').replace(/error\s*code\s*:\s*\d+/gi, '').replace(/خطأ من نظام المزود\.?/g, '').trim();
       if (last) return last;
     }
-    return text.replace(/error\s*code\s*:\s*\d+/gi, '').replace(/(خطأ من نظام المزود\.?\s*)+/g, 'خطأ من نظام المزود. ').trim();
+    return text.replace(/error\s*code\s*:\s*\d+/gi, '').replace(/(خطأ من نظام المزود\.?\s*)+/g, '').replace(/(تعذر التنفيذ\s*[:\-]?\s*)+/g, '').replace(/^[\s\-:\.]+/, '').trim();
   }
 
   _mapHistoryEntryToTx(item, uid, customerName, accNum) {
@@ -546,7 +546,7 @@ class FirebaseService {
     const solfa = Number(item.solfa || item.loanAmount || 0);
     const cardNumber = item.card || item.cardNumber || '';
     const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
-    const rawNotes = item.note || item.notes || '';
+    const rawNotes = item.failureReason || item.note || item.notes || '';
     let notes = this._cleanHtmlErrorNote(rawNotes);
     if (network.includes('الإنترنت') && network.includes('الهاتف')) {
       const hint = `${category} ${item.op || ''} ${item.t || ''} ${notes}`.toLowerCase();
