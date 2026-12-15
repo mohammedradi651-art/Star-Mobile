@@ -91,186 +91,6 @@ function toFsValue(val) {
   return { stringValue: String(val) };
 }
 
-function isTxCompletedStrict(tx) {
-  const s = String(tx.s || tx.status || '').toLowerCase().trim();
-  return (
-    s === 'completed' ||
-    s === 'success' ||
-    s === 'ناجحة' ||
-    s === 'مكتملة' ||
-    s === 'جاهز' ||
-    s === 'جاهزة'
-  );
-}
-
-function isNorthGatewayTx(tx) {
-  const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.net || ''} ${tx.cat || ''} ${tx.note || ''} ${tx.service || ''}`.toLowerCase();
-  return (
-    text.includes('بوابة الشمال') ||
-    text.includes('الشمال') ||
-    text.includes('yemen_north') ||
-    text.includes('yemen_mobile_north')
-  );
-}
-
-function parseIsoWithYemenFallbackMs(raw) {
-  const str = String(raw || '').trim();
-  if (!str) return NaN;
-  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(str);
-  const norm = (!hasTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(str)) ? `${str}+03:00` : str;
-  return Date.parse(norm);
-}
-
-function resolveEffectiveRate(matched, rawTxDate) {
-  if (!matched) return 0;
-  const history = Array.isArray(matched.history) ? matched.history : [];
-  if (history.length === 0) return Number(matched.rate || 0);
-  const txMs = parseIsoWithYemenFallbackMs(rawTxDate);
-  if (Number.isNaN(txMs)) return Number(matched.rate || 0);
-  let chosen = null;
-  for (const h of history) {
-    const effMs = parseIsoWithYemenFallbackMs(h?.effectiveFrom);
-    if (!Number.isNaN(effMs) && effMs <= txMs) {
-      chosen = Number(h.rate || 0);
-    }
-  }
-  return chosen === null ? 0 : chosen;
-}
-
-function matchRate(tx, rates) {
-  const rateServiceKey = String(tx.rateServiceKey || '').trim().toLowerCase();
-  const text = `${tx.t || ''} ${tx.transactionType || ''} ${tx.op || ''} ${tx.operationType || ''} ${tx.net || ''} ${tx.network || ''} ${tx.cat || ''} ${tx.category || ''} ${tx.itemType || ''} ${tx.serviceName || ''} ${tx.note || ''} ${tx.notes || ''} ${tx.networkName || ''}`.toLowerCase();
-  const findByKeywords = (mustAll) =>
-    rates.find((r) => {
-      const s = String(r.service || '').toLowerCase();
-      return mustAll.every((k) => s.includes(k));
-    }) || null;
-
-  if (
-    rateServiceKey === 'you_unified' ||
-    text.includes('الربط الموحد') ||
-    text.includes('الموحد') ||
-    text.includes('موحدة') ||
-    text.includes('unified')
-  ) {
-    const unified = findByKeywords(['الربط الموحد']) || findByKeywords(['الموحد']);
-    if (unified) return unified;
-  }
-
-  for (const r of rates) {
-    const svc = String(r.service || '').trim().toLowerCase();
-    if (svc && text.includes(svc)) return r;
-  }
-
-  if (rateServiceKey === 'baity_networks' || text.includes('بيتي') || text.includes('baity')) {
-    const baityMatch = findByKeywords(['شبكات بيتي']) || findByKeywords(['بيتي']);
-    if (baityMatch) return baityMatch;
-  }
-
-  const hasCard = String(tx.cardNumber || '').trim().length > 0 || String(tx.networkName || '').trim().length > 0;
-  if (
-    !text.includes('الوادي') &&
-    (hasCard || text.includes('كرت') || text.includes('كروت') || text.includes('شبك') || text.includes('وايرلس') || text.includes('واي فاي') || text.includes('wifi'))
-  ) {
-    const cardMatch = rates.find(r => String(r.service || '').trim() === 'الشبكات') || findByKeywords(['شبك']) || findByKeywords(['كرت']);
-    if (cardMatch) return cardMatch;
-  }
-
-  if (text.includes('موبايل') || text.includes('yemen') || text.includes('مزايا')) {
-    if (text.includes('فوري')) return findByKeywords(['موبايل', 'فوري']) || findByKeywords(['فوري']);
-    if (text.includes('باقة') || text.includes('باقات') || String(tx.cat || tx.category || '').trim().length > 0) {
-      return findByKeywords(['موبايل', 'باقات']) || findByKeywords(['موبايل']);
-    }
-    return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
-  }
-  if (text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('yem4g') || text.includes('فورجي') || text.includes('4g')) {
-    return findByKeywords(['فورجي']) || findByKeywords(['4g']);
-  }
-  if (text.includes('عدن نت') || text.includes('عدن') || text.includes('aden')) {
-    return findByKeywords(['عدن']);
-  }
-  if (text.includes('منظومة الوادي') || text.includes('الوادي')) {
-    return findByKeywords(['الوادي']);
-  }
-  if (text.includes('كهرباء')) {
-    return findByKeywords(['كهرباء']);
-  }
-  if (text.includes('مياه') || text.includes('ماء')) {
-    return findByKeywords(['ماء']) || findByKeywords(['مياه']);
-  }
-  if (text.includes('ببجي') || text.includes('pubg')) {
-    return findByKeywords(['ببجي']);
-  }
-  if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
-    return findByKeywords(['فري فاير']);
-  }
-  if (
-    rateServiceKey === 'games' ||
-    text.includes('لعب') ||
-    text.includes('ألعاب') ||
-    text.includes('العاب') ||
-    text.includes('جواهر') ||
-    text.includes('شدات') ||
-    text.includes('تيك توك') ||
-    text.includes('لودو')
-  ) {
-    return rates.find(r => String(r.service || '').trim() === 'الألعاب') || findByKeywords(['الألعاب']) || findByKeywords(['العاب']);
-  }
-  if (rateServiceKey.startsWith('sabafon') || text.includes('سبأفون') || text.includes('سبافون') || text.includes('sabafon')) {
-    if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
-      return findByKeywords(['سبأفون', 'وحدات']) || findByKeywords(['سبافون', 'وحدات']) || findByKeywords(['وحدات']);
-    }
-    if (rateServiceKey === 'sabafon_south' || text.includes('جنوب')) {
-      return findByKeywords(['سبأفون', 'جنوب']) || findByKeywords(['سبافون', 'جنوب']) || findByKeywords(['باقات الجنوب']);
-    }
-    if (text.includes('فوري')) {
-      return findByKeywords(['سبأفون', 'فوري']) || findByKeywords(['سبافون', 'فوري']);
-    }
-    return rates.find(r => String(r.service || '').includes('سبأفون') && String(r.service || '').includes('باقات') && !String(r.service || '').includes('جنوب')) ||
-      findByKeywords(['سبأفون']) || findByKeywords(['سبافون']);
-  }
-  if (
-    rateServiceKey === 'y_credit' ||
-    rateServiceKey === 'y_packages' ||
-    text.includes('تسديد واي') ||
-    text.includes('رصيد واي') ||
-    text.includes('فوري واي') ||
-    text.includes('باقات واي') ||
-    text.includes('باقة واي') ||
-    text.includes('واي -') ||
-    String(tx.net || '').trim() === 'واي' ||
-    /\bwhy\b/.test(text)
-  ) {
-    if (text.includes('فوري')) return findByKeywords(['واي', 'فوري']) || findByKeywords(['واي']);
-    if (rateServiceKey === 'y_packages' || text.includes('باقة') || text.includes('باقات')) {
-      return findByKeywords(['واي', 'باقات']) || findByKeywords(['واي']);
-    }
-    return findByKeywords(['واي', 'رصيد']) || findByKeywords(['واي']);
-  }
-  const isYou =
-    String(tx.service || '').toLowerCase() === 'you' ||
-    String(tx.service || '').toLowerCase() === 'mtn' ||
-    /\b(you|mtn)\b/.test(text) ||
-    text.includes('تسديد يو') ||
-    text.includes('رصيد يو') ||
-    text.includes('فوري يو') ||
-    text.includes('باقات يو') ||
-    text.includes('باقة يو') ||
-    text.includes('يو -');
-  if (isYou) {
-    if (text.includes('فوري')) return findByKeywords(['يو', 'فوري']) || findByKeywords(['يو']);
-    if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
-    return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
-  }
-  if (text.includes('انترنت') || text.includes('إنترنت') || text.includes('adsl')) {
-    return findByKeywords(['الإنترنت']) || findByKeywords(['انترنت']);
-  }
-  if (text.includes('ثابت') || text.includes('هاتف')) {
-    return findByKeywords(['الثابت']);
-  }
-  return null;
-}
-
 function formatNum(v) {
   const r = Math.round(Number(v || 0) * 10000) / 10000;
   return String(r);
@@ -376,7 +196,6 @@ export default async function handler(req, res) {
       if (!isAgent) continue;
 
       const fcmToken = fromFsValue(uDoc.fields?.fcmToken) || '';
-      if (!fcmToken) continue;
 
       const agentActivatedAt = String(
         fromFsValue(uDoc.fields?.agentActivatedAt) || ''
@@ -492,8 +311,10 @@ export default async function handler(req, res) {
       const title = comTpl.title;
       const body = comTpl.body;
 
-      const ok = await sendFcm(accessToken, fcmToken, title, body);
-      if (ok) sentCount++;
+      if (fcmToken) {
+        const ok = await sendFcm(accessToken, fcmToken, title, body);
+        if (ok) sentCount++;
+      }
 
       try {
         const pUrl = `${FIREBASE_CONFIG.baseUrl}/users/${uid}/notifications/${uid}`;
