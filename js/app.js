@@ -892,9 +892,29 @@ class AppController {
     (noData.networks || []).forEach(n => { if (n.ownerUid) ownerUidSet.add(n.ownerUid); });
     (noData.withdrawals || []).forEach(w => { if (w.ownerUid) ownerUidSet.add(w.ownerUid); });
 
-    const regularCustomers = [...allCustomers].sort(
-      (a, b) => (b.agentEnabled ? 1 : 0) - (a.agentEnabled ? 1 : 0)
-    );
+    const custFilter = this._customersFilter || 'all';
+    let regularCustomers = [...allCustomers];
+    if (custFilter === 'has_balance') {
+      regularCustomers = regularCustomers.filter(c => (Number(c.balance) || 0) > 0);
+    } else if (custFilter === 'under_5k') {
+      regularCustomers = regularCustomers.filter(c => (Number(c.balance) || 0) < 5000);
+    }
+    regularCustomers.sort((a, b) => {
+      const ba = Number(a.balance) || 0;
+      const bb = Number(b.balance) || 0;
+      if (custFilter === 'balance_desc') return bb - ba;
+      if (custFilter === 'balance_asc') return ba - bb;
+      if (custFilter === 'under_5k') {
+        const aHas = ba > 0 ? 1 : 0;
+        const bHas = bb > 0 ? 1 : 0;
+        if (aHas !== bHas) return bHas - aHas;
+        if (bb !== ba) return bb - ba;
+      }
+      const ca = Date.parse(String(a.createdAt || '')) || 0;
+      const cb = Date.parse(String(b.createdAt || '')) || 0;
+      if (cb !== ca) return cb - ca;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
     const meta = this.firebase?._customersMeta || {};
     const totalCustCount = meta.totalCount ?? regularCustomers.length;
     const regularBalanceSum = meta.totalBalance ?? regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
@@ -940,12 +960,21 @@ class AppController {
       </div>
 
       <div class="content-box">
-        <div class="box-title-row">
-          <div style="position:relative; width: 320px;">
-            <input type="text" id="customerSearchInput" placeholder="بحث بالاسم أو الهاتف أو الحساب..."
-              oninput="app.filterCustomersTable(this.value)"
-              class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
-            <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
+        <div class="box-title-row" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div style="position:relative; width: 290px;">
+              <input type="text" id="customerSearchInput" placeholder="بحث بالاسم أو الهاتف أو الحساب..."
+                oninput="app.filterCustomersTable(this.value)"
+                class="form-control" style="padding-right:38px; border-radius:20px; font-size:13px;" />
+              <i class="fa-solid fa-magnifying-glass" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); color:var(--text-muted);"></i>
+            </div>
+            <select id="customerFilterSelect" onchange="app.setCustomersFilter(this.value)" class="form-control" style="width:auto; min-width:200px; border-radius:20px; font-size:12.5px; font-weight:700; padding:6px 14px;">
+              <option value="all" ${custFilter === 'all' ? 'selected' : ''}>الكل (الأحدث أولاً)</option>
+              <option value="has_balance" ${custFilter === 'has_balance' ? 'selected' : ''}>الذين معهم رصيد فقط</option>
+              <option value="under_5k" ${custFilter === 'under_5k' ? 'selected' : ''}>الرصيد أقل من 5000</option>
+              <option value="balance_desc" ${custFilter === 'balance_desc' ? 'selected' : ''}>الرصيد: من الأكبر إلى الأصغر</option>
+              <option value="balance_asc" ${custFilter === 'balance_asc' ? 'selected' : ''}>الرصيد: من الأصغر إلى الأكبر</option>
+            </select>
           </div>
           <span style="font-size:13px; color:var(--text-muted);">${totalCustCount} عميل عادي (المعروض ${regularCustomers.length})</span>
         </div>
@@ -1283,6 +1312,20 @@ class AppController {
     }
   }
 
+  setCustomersFilter(val) {
+    this._customersFilter = val || 'all';
+    const prevQ = document.getElementById('customerSearchInput')?.value || '';
+    const pageContent = document.getElementById('pageContentContainer');
+    if (pageContent) {
+      pageContent.innerHTML = this.renderCustomersView();
+      if (prevQ) {
+        const inp = document.getElementById('customerSearchInput');
+        if (inp) inp.value = prevQ;
+        this.filterCustomersTable(prevQ);
+      }
+    }
+  }
+
   filterCustomersTable(term) {
     const clean = term.toLowerCase().trim();
     const rows = document.querySelectorAll('#customersMainTable tbody tr.customer-main-row');
@@ -1585,6 +1628,24 @@ class AppController {
     }
   }
 
+  formatArabicRegistrationDate(raw) {
+    if (!raw) return 'غير مسجل';
+    const ms = Date.parse(String(raw));
+    if (Number.isNaN(ms)) return 'غير مسجل';
+    const d = new Date(ms + 3 * 3600 * 1000);
+    const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const dayName = days[d.getUTCDay()];
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    let h = d.getUTCHours();
+    const m = String(d.getUTCMinutes()).padStart(2, '0');
+    const s = String(d.getUTCSeconds()).padStart(2, '0');
+    const ampm = h >= 12 ? 'م' : 'ص';
+    h = h % 12 || 12;
+    return `${dayName} ${yyyy}/${mm}/${dd} - ${String(h).padStart(2, '0')}:${m}:${s} ${ampm}`;
+  }
+
   async showCustomerDetails(customerId) {
     const state = this.engine.getState();
     let customer = (state.customers || []).find(c => String(c.id) === String(customerId) || String(c.uid) === String(customerId));
@@ -1657,7 +1718,8 @@ class AppController {
           <span style="font-size:12px; color:var(--text-muted); margin-top:4px; display:inline-block;">
             رقم الجوال: <strong>${this.escapeHtml(customer.phone || '—')}</strong> |
             حساب رقم: <strong>${this.escapeHtml(customer.accountNumber || '—')}</strong> |
-            المنطقة: <strong>${this.escapeHtml([customer.governorate, customer.district || customer.city].filter(Boolean).join(' - ') || '—')}</strong>
+            المنطقة: <strong>${this.escapeHtml([customer.governorate, customer.district || customer.city].filter(Boolean).join(' - ') || '—')}</strong> |
+            تاريخ التسجيل: <strong>${this.escapeHtml(this.formatArabicRegistrationDate(customer.createdAt))}</strong>
           </span>
         </div>
         <div style="text-align:left;">

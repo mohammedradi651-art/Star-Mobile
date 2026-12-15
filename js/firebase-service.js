@@ -710,6 +710,7 @@ class FirebaseService {
           liveCustomer.status = uf.status?.stringValue || liveCustomer.status || 'active';
           liveCustomer.governorate = uf.governorate?.stringValue || liveCustomer.governorate || '';
           liveCustomer.district = uf.district?.stringValue || uf.city?.stringValue || liveCustomer.district || '';
+          liveCustomer.createdAt = uf.createdAt?.timestampValue || uf.createdAt?.stringValue || uf.registrationDate?.stringValue || liveCustomer.createdAt || '';
         }
       } catch (e) {
         console.warn('Could not fetch live customer doc:', e);
