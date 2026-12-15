@@ -311,6 +311,19 @@ async function searchAgentCustomerDirect(agentUid, token, rawQuery) {
         if (qRes.ok) addDocs(await qRes.json());
       } catch (_) {}
     }
+    if (results.length === 0) {
+      try {
+        const qLow = q.toLowerCase();
+        const page = await queryAgentCustomersPage(agentUid, token, { limit: 500 });
+        for (const c of page.customers || []) {
+          const hay = `${c.fullName || ''} ${c.name || ''} ${c.phoneNumber || ''} ${c.accountNumber || ''}`.toLowerCase();
+          if (hay.includes(qLow) && !seen.has(c.uid)) {
+            seen.add(c.uid);
+            results.push(c);
+          }
+        }
+      } catch (_) {}
+    }
   }
   return results;
 }
@@ -345,6 +358,11 @@ export default async function handler(req, res) {
     const perms = normalizePermissions(agentDoc?.agentPermissions);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || '').trim();
+
+    if (action === 'check_count') {
+      const totalCount = await countAgentCustomers(agentUid, token);
+      return res.status(200).json({ success: true, totalCount });
+    }
 
     if (action === 'list') {
       const search = String(body.search || '').trim();
