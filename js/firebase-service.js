@@ -766,31 +766,6 @@ class FirebaseService {
         console.warn('Error fetching fallback transactions:', e);
       }
 
-      const missingUids = [...new Set(
-        transactions
-          .filter(t => t.customerId && (!userMap[t.customerId] || t.executor === 'المستخدم عبر التطبيق'))
-          .map(t => t.customerId)
-      )].slice(0, 20);
-      if (missingUids.length > 0) {
-        const nameMap = {};
-        await Promise.all(missingUids.map(async (mUid) => {
-          try {
-            const uRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(mUid)}?mask.fieldPaths=fullName&mask.fieldPaths=name&key=${this.apiKey}`);
-            if (uRes.ok) {
-              const uDoc = await uRes.json();
-              const nm = uDoc.fields?.fullName?.stringValue || uDoc.fields?.name?.stringValue || '';
-              if (nm) nameMap[mUid] = nm.trim();
-            }
-          } catch (_) {}
-        }));
-        transactions.forEach(t => {
-          if (t.customerId && nameMap[t.customerId]) {
-            t.executor = nameMap[t.customerId];
-            t.sourceName = `العميل: ${nameMap[t.customerId]}`;
-          }
-        });
-      }
-
       transactions.sort((a, b) => (this._parseYemenDate(b.rawDate || b.date)?.getTime() || 0) - (this._parseYemenDate(a.rawDate || a.date)?.getTime() || 0));
 
       return {
