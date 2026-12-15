@@ -359,8 +359,9 @@ export function resolveCommissionableAmount(paidAmt, serviceName, appConfig, use
   let configKeys = [];
   if (s.includes('كهرباء')) configKeys = ['electricity'];
   else if (s.includes('ماء') || s.includes('مياه')) configKeys = ['water'];
+  else if (s.includes('ببجي') || s.includes('بوبجي') || s.includes('فري فاير') || s.includes('ألعاب') || s.includes('العاب') || s.includes('pubg') || s.includes('freefire')) configKeys = ['games'];
   else if (s.includes('ربط موحد') || s.includes('الربط الموحد')) configKeys = ['you_unified', 'you_general', 'you'];
-  else if (s.includes('يو') || s.includes('you')) configKeys = ['you_general', 'you'];
+  else if (/(?:^|[\s\-_/()])(يو|you)(?:$|[\s\-_/()])/.test(s)) configKeys = ['you_general', 'you'];
   else if (s.includes('سبأفون') || s.includes('سبافون')) {
     if (s.includes('جنوب')) configKeys = ['sabafon_south'];
     else if (!s.includes('وحدات')) configKeys = ['sabafon_general', 'sabafon'];

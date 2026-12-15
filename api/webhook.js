@@ -17,9 +17,10 @@ import {
 
 function inferServiceKeyFromName(name) {
   const s = String(name || '').toLowerCase();
+  if (s.includes('ألعاب') || s.includes('العاب') || s.includes('لعبة') || s.includes('ببجي') || s.includes('بوبجي') || s.includes('فري فاير') || s.includes('pubg') || s.includes('freefire')) return 'games';
   if (s.includes('موبايل') || s.includes('yemen mobile') || s.includes('yem')) return 'yemen_mobile';
-  if (s.includes('يو') || s.includes('you') || s.includes('mtn')) return 'you';
-  if (s.includes('سبأفون') || s.includes('sabafon')) return 'sabafon';
+  if (/(?:^|[\s\-_/()])(يو|you|mtn)(?:$|[\s\-_/()])/.test(s)) return 'you';
+  if (s.includes('سبأفون') || s.includes('سبافون') || s.includes('sabafon')) return 'sabafon';
   if (s.includes('واي') || s.includes('why')) return 'why';
   if (s.includes('عدن نت') || s.includes('aden')) return 'aden_net';
   if (s.includes('4g') || s.includes('فورجي')) return 'yemen_4g';
@@ -27,7 +28,6 @@ function inferServiceKeyFromName(name) {
   if (s.includes('ثابت') || s.includes('هاتف')) return 'line';
   if (s.includes('مياه') || s.includes('ماء')) return 'water';
   if (s.includes('كهرباء')) return 'electricity';
-  if (s.includes('ألعاب') || s.includes('لعبة') || s.includes('ببجي') || s.includes('فري فاير')) return 'games';
   return 'all';
 }
 

@@ -169,17 +169,21 @@ async function validateGameAgainstCatalog(body, idToken, uid) {
     (item) => String(item?.id || '') === transid
   );
   const minimumAmount = Number(category.price);
+  const validTitle =
+    transaction?.t === `شحن ألعاب - ${game.name}` ||
+    transaction?.t === `${game.name} - ${category.name}`;
   if (
     !transaction ||
     transaction.s !== 'pending' ||
-    transaction.t !== `شحن ألعاب - ${game.name}` ||
+    !validTitle ||
     transaction.gameType !== type ||
     transaction.uniqcode !== uniqcode ||
     transaction.net !== game.name ||
     transaction.cat !== category.name ||
     !Number.isFinite(minimumAmount) ||
     minimumAmount <= 0 ||
-    Number(transaction.a) < minimumAmount
+    Number(transaction.a) <= 0 ||
+    Number(transaction.a) < Math.floor(minimumAmount * 0.5)
   ) {
     return { error: 'لم يتم التحقق من خصم الرصيد أو بيانات عملية الشحن.' };
   }
