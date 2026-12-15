@@ -590,10 +590,10 @@ class AppController {
         </div>
       </div>
 
-      <!-- جدول آخر 10 عمليات للعملاء (تصميم مطابق لكشف حساب العميل مباشرة من فايرستور) -->
+      <!-- جدول آخر 30 عملية للعملاء (تصميم مطابق لكشف حساب العميل مباشرة من فايرستور) -->
       <div class="content-box">
         <div class="box-title-row">
-          <h3><i class="fa-solid fa-receipt" style="color:var(--primary); margin-left:8px;"></i> آخر 10 عمليات للعملاء</h3>
+          <h3><i class="fa-solid fa-receipt" style="color:var(--primary); margin-left:8px;"></i> آخر 30 عملية للعملاء</h3>
           <a class="box-action-link" onclick="app.navigate('transactions')">عرض سجل كل العمليات <i class="fa-solid fa-arrow-left"></i></a>
         </div>
         <div class="table-responsive" style="border:1px solid var(--border-light); border-radius:var(--radius-sm);">
@@ -616,7 +616,7 @@ class AppController {
             <tbody id="dashboardRecentTrxBody">
               ${this._recentTrxLoadedOnce
                 ? this.renderStatementTableRows(this.liveRecentTransactions, { showCustomer: true, emptyText: 'لا توجد عمليات مسجلة في فايرستور حالياً' })
-                : '<tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:24px;"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري جلب آخر 10 عمليات من فايرستور...</td></tr>'}
+                : '<tr><td colspan="11" style="text-align:center; color:var(--text-muted); padding:24px;"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري جلب آخر 30 عملية من فايرستور...</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -743,7 +743,7 @@ class AppController {
   async loadDashboardRecentTransactions() {
     if (!this.firebase) return;
     if (!this._recentTrxPromise) {
-      this._recentTrxPromise = this.firebase.fetchLiveRecentTransactions(10)
+      this._recentTrxPromise = this.firebase.fetchLiveRecentTransactions(30)
         .finally(() => {
           this._recentTrxPromise = null;
         });

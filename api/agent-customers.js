@@ -4,6 +4,7 @@ import { verifyFirebaseIdToken } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { sendUserDeviceNotification } from './_notify.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
+import { readCustomersDirectory, upsertDirectoryCustomer } from './_customers-directory.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FIRESTORE_AGGREGATE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:runAggregationQuery`;
@@ -345,7 +346,17 @@ export default async function handler(req, res) {
     }
 
     const token = await getAdminAccessToken();
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || '').trim();
     const agentDoc = await getUserDoc(agentUid, token);
+
+    if (action === 'sync_self') {
+      if (agentDoc) {
+        await upsertDirectoryCustomer(agentUid, agentDoc, token);
+      }
+      return res.status(200).json({ success: true });
+    }
+
     const isAgent = agentDoc?.agentEnabled === true || agentDoc?.isAgent === true;
     if (!isAgent) {
       return res.status(403).json({
@@ -356,8 +367,6 @@ export default async function handler(req, res) {
     }
 
     const perms = normalizePermissions(agentDoc?.agentPermissions);
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const action = String(body.action || '').trim();
 
     if (action === 'check_count') {
       const totalCount = await countAgentCustomers(agentUid, token);
@@ -366,6 +375,28 @@ export default async function handler(req, res) {
 
     if (action === 'list') {
       const search = String(body.search || '').trim();
+      const dirList = await readCustomersDirectory(token).catch(() => null);
+      if (Array.isArray(dirList)) {
+        let myCustomers = dirList
+          .filter((c) => String(c.parentAgentId || '') === agentUid)
+          .map(mapUserToCustomer);
+        if (search) {
+          const qLow = search.toLowerCase();
+          myCustomers = myCustomers.filter((c) =>
+            `${c.name || ''} ${c.fullName || ''} ${c.phoneNumber || ''} ${c.accountNumber || ''}`
+              .toLowerCase()
+              .includes(qLow)
+          );
+        }
+        return res.status(200).json({
+          success: true,
+          permissions: perms,
+          customers: myCustomers,
+          totalCount: myCustomers.length,
+          hasMore: false,
+          nextCursor: '',
+        });
+      }
       if (search) {
         const found = await searchAgentCustomerDirect(agentUid, token, search);
         return res.status(200).json({
@@ -543,6 +574,24 @@ export default async function handler(req, res) {
         },
         token
       );
+
+      const createdObj = {
+        uid: newUid,
+        name: fullName,
+        fullName,
+        phoneNumber: phone,
+        accountNumber,
+        clientNumber: accountNumber,
+        governorate,
+        district: district || governorate,
+        accountType: 'user',
+        balance: 0,
+        parentAgentId: agentUid,
+        agentName: agentDoc?.name || agentDoc?.fullName || '',
+        status: 'active',
+        createdAt: nowIso,
+      };
+      await upsertDirectoryCustomer(newUid, createdObj, token);
 
       const newCustomerEntry = {
         uid: newUid,
@@ -789,6 +838,11 @@ export default async function handler(req, res) {
         }
       );
       await patchUserDoc(customerUid, { isDisabled: nextDisabled }, token);
+      await upsertDirectoryCustomer(
+        customerUid,
+        { ...customerDoc, status: nextDisabled ? 'suspended' : 'active' },
+        token
+      );
       return res.status(200).json({
         success: true,
         isDisabled: nextDisabled,

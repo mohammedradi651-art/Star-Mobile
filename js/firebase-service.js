@@ -230,6 +230,62 @@ class FirebaseService {
     }
 
     try {
+      const dirRes = await this._authFetch(`${this.baseUrl}/Lineage/customers_directory?key=${this.apiKey}`);
+      if (dirRes.ok) {
+        const dirDoc = await dirRes.json();
+        const rawItems = this._fromFirestoreValue(dirDoc.fields?.items);
+        if (rawItems && typeof rawItems === 'object' && Object.keys(rawItems).length > 0) {
+          const customers = Object.values(rawItems)
+            .filter(it => it && typeof it === 'object' && it.uid)
+            .map(it => {
+              const isAgent = it.agentEnabled === true || it.isAgent === true;
+              return {
+                uid: String(it.uid),
+                id: String(it.uid),
+                name: String(it.fullName || it.name || 'بدون اسم'),
+                fullName: String(it.fullName || it.name || 'بدون اسم'),
+                phone: String(it.phoneNumber || ''),
+                phoneNumber: String(it.phoneNumber || ''),
+                accountNumber: String(it.accountNumber || ''),
+                balance: Number(it.balance || 0),
+                status: String(it.status || 'active'),
+                isSuspended: it.status === 'suspended',
+                isAgent,
+                agentEnabled: isAgent,
+                accountType: String(it.accountType || 'user'),
+                parentAgentId: String(it.parentAgentId || ''),
+                agentName: String(it.agentName || ''),
+                governorate: String(it.governorate || ''),
+                district: String(it.district || ''),
+                createdAt: String(it.createdAt || ''),
+                subordinatesCount: 0,
+                totalOperations: 0,
+                totalDeposits: 0,
+              };
+            });
+          const countMap = {};
+          customers.forEach(c => {
+            if (c.parentAgentId) countMap[c.parentAgentId] = (countMap[c.parentAgentId] || 0) + 1;
+          });
+          customers.forEach(c => { if (c.isAgent) c.subordinatesCount = countMap[c.uid] || 0; });
+          customers.sort((a, b) => {
+            if (a.isAgent !== b.isAgent) return a.isAgent ? -1 : 1;
+            return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+          });
+          const totalCount = customers.length;
+          const totalBalance = customers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+          this._customersMeta = { totalCount, totalBalance, nextPageToken: '' };
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ customers, totalCount, totalBalance, nextPageToken: '' }));
+            localStorage.setItem(CACHE_TIME_KEY, String(Date.now()));
+          } catch (_) {}
+          this._liveCustomersFetched = true;
+          return customers;
+        }
+      }
+    } catch (_) {}
+
+    try {
       const url = `${this.baseUrl}/users?pageSize=20&key=${this.apiKey}`;
       const [response, summary, agents] = await Promise.all([
         this._authFetch(url),
@@ -953,7 +1009,69 @@ class FirebaseService {
     }
   }
 
-  async fetchLiveRecentTransactions(limit = 10) {
+  async _syncDirectoryFields(uid, patch = {}) {
+    if (!uid) return;
+    try {
+      const entries = Object.entries(patch);
+      if (entries.length === 0) return;
+      const masks = entries.map(([k]) => `updateMask.fieldPaths=items.${encodeURIComponent(uid)}.${encodeURIComponent(k)}`).join('&');
+      const fields = {};
+      entries.forEach(([k, v]) => { fields[k] = this._toFirestoreValue(v); });
+      fields.updatedAt = this._toFirestoreValue(new Date().toISOString());
+      const url = `${this.baseUrl}/Lineage/customers_directory?${masks}&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+      await this._authFetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            items: { mapValue: { fields: { [uid]: { mapValue: { fields } } } } },
+            updatedAt: this._toFirestoreValue(new Date().toISOString())
+          }
+        })
+      });
+      localStorage.removeItem('alqahoum_cached_customers_v4');
+    } catch (_) {}
+  }
+
+  async _pushRecentTx(entry) {
+    if (!entry || (!entry.id && !entry.trxId)) return;
+    try {
+      const url = `${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`;
+      const res = await this._authFetch(url);
+      let list = [];
+      if (res.ok) {
+        const doc = await res.json();
+        const parsed = this._fromFirestoreValue(doc.fields?.list);
+        if (Array.isArray(parsed)) list = parsed;
+      }
+      const eid = String(entry.id || entry.trxId || '');
+      const updated = [entry, ...list.filter(x => String(x?.id || x?.trxId || '') !== eid)].slice(0, 30);
+      await this._authFetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            list: this._toFirestoreValue(updated),
+            updatedAt: this._toFirestoreValue(new Date().toISOString())
+          }
+        })
+      });
+    } catch (_) {}
+  }
+
+  async fetchLiveRecentTransactions(limit = 30) {
+    try {
+      const res = await this._authFetch(`${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`);
+      if (res.ok) {
+        const doc = await res.json();
+        const list = this._fromFirestoreValue(doc.fields?.list);
+        if (Array.isArray(list) && list.length > 0) {
+          return list
+            .map(item => this._mapHistoryEntryToTx(item, item.customerId || item.uid || '', item.customerName || '', item.accountNumber || ''))
+            .slice(0, limit);
+        }
+      }
+    } catch (_) {}
     const state = this.engine.getState();
     let customers = state.customers || [];
     if (customers.length === 0) {
@@ -1705,6 +1823,8 @@ class FirebaseService {
     } catch (_) {}
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
+    this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
+    this._pushRecentTx({ id: trxId, trxId, customerId: uid, customerName: '', t: 'إيداع رصيد', op: paymentMethod === 'bank' ? 'إيداع بنكي' : 'إيداع نقدي', a: numAmount, nb: newBalance, dir: 'credit', s: 'completed', r: 'جاهز', d: new Date().toISOString(), note: notes || 'إيداع من الإدارة' }).catch(() => null);
 
     this._resolvePanelNotification(
       'admin_deposit',
@@ -1864,6 +1984,8 @@ class FirebaseService {
     } catch (_) {}
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after withdraw:', e));
+    this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
+    this._pushRecentTx({ id: trxId, trxId, customerId: uid, customerName: '', t: 'سحب رصيد', op: 'سحب من الإدارة', a: numAmount, nb: newBalance, dir: 'debit', s: 'completed', r: 'جاهز', d: new Date().toISOString(), note: reason || 'سحب من الإدارة' }).catch(() => null);
 
     this._resolvePanelNotification(
       'admin_withdraw',
@@ -3553,6 +3675,7 @@ class FirebaseService {
     } catch (_) {}
 
     await this.saveFinanceSummary({ banksTotal }).catch(() => null);
+    this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
 
     await this.sendPersonalNotification(uid, {
       title: 'قبول طلب الإيداع',
@@ -4007,6 +4130,10 @@ class FirebaseService {
     if (!res.ok) {
       throw new Error(`تعذر ربط العميل بالوكيل (${res.status})`);
     }
+    await this._syncDirectoryFields(customerUid, {
+      parentAgentId: String(agentUid || '').trim(),
+      agentName: String(agentName || '').trim()
+    });
     return true;
   }
 

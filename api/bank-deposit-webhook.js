@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { updateDirectoryBalance, pushRecentTransaction } from './_customers-directory.js';
 import {
   verifyFirebaseIdToken,
   verifyAdminFirebaseIdToken,
@@ -771,6 +772,25 @@ export default async function handler(req, res) {
 
       if (result.matched) {
         if (!result.duplicate) {
+          await Promise.all([
+            updateDirectoryBalance(result.userId, result.newBalance),
+            pushRecentTransaction({
+              id: result.requestId || `dep_${Date.now()}`,
+              trxId: result.requestId || `dep_${Date.now()}`,
+              customerId: result.userId,
+              customerName: result.userName || '',
+              t: 'إيداع بنكي',
+              op: result.bankName || 'إيداع',
+              net: result.bankName || '',
+              a: result.amount,
+              nb: result.newBalance,
+              dir: 'credit',
+              s: 'completed',
+              r: 'جاهز',
+              d: new Date().toISOString(),
+              note: `إيداع عبر ${result.bankName || 'البنك'} - مرجع: ${result.reference || ''}`,
+            }),
+          ]).catch(() => null);
           const msgCfg = await getMessagesConfig();
           const depositTpl = resolveNotificationTemplate(
             msgCfg,

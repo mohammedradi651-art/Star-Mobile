@@ -4,6 +4,7 @@ import { verifyFirebaseIdToken } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { sendUserDeviceNotification } from './_notify.js';
 import { shortenProviderError } from './_messages-config.js';
+import { updateDirectoryBalance, pushRecentTransaction } from './_customers-directory.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -535,6 +536,8 @@ async function handleDeduct(uid, body, allowZero = false) {
       writes,
       response: {
         ...response,
+        _lastItem: lastItem,
+        _custName: String(userData.fullName || userData.name || ''),
         ...(lastItem && String(lastItem.s || '') === 'completed'
           ? { _completedEntry: lastItem }
           : {}),
@@ -552,6 +555,16 @@ async function handleDeduct(uid, body, allowZero = false) {
       },
     };
   });
+  const lastItemForDir = txResult?._lastItem;
+  if (lastItemForDir) delete txResult._lastItem;
+  const custNameForDir = txResult?._custName || '';
+  if (txResult?._custName !== undefined) delete txResult._custName;
+  if (!txResult?.duplicate && Number.isFinite(Number(txResult?.newBalance))) {
+    await updateDirectoryBalance(uid, txResult.newBalance).catch(() => null);
+  }
+  if (!txResult?.duplicate && lastItemForDir) {
+    await pushRecentTransaction({ ...lastItemForDir, customerId: uid, customerName: custNameForDir }).catch(() => null);
+  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
@@ -716,6 +729,8 @@ export async function handleRefund(uid, body) {
         fcmToken: String(userData.fcmToken || ''),
         mobile: String(item.p || item.phone || ''),
         serviceName: String(body.serviceName || item.op || item.t || 'عملية سداد'),
+        _refundItem: item,
+        _custName: String(userData.fullName || userData.name || ''),
         ...(userData.parentAgentId
           ? {
               _syncTargets: [
@@ -730,6 +745,16 @@ export async function handleRefund(uid, body) {
       },
     };
   });
+  const refundItemForDir = txResult?._refundItem;
+  if (refundItemForDir) delete txResult._refundItem;
+  const refundCustName = txResult?._custName || '';
+  if (txResult?._custName !== undefined) delete txResult._custName;
+  if (!txResult?.alreadyRefunded && Number.isFinite(Number(txResult?.newBalance))) {
+    await updateDirectoryBalance(uid, txResult.newBalance).catch(() => null);
+  }
+  if (!txResult?.alreadyRefunded && refundItemForDir) {
+    await pushRecentTransaction({ ...refundItemForDir, customerId: uid, customerName: refundCustName }).catch(() => null);
+  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
@@ -776,6 +801,9 @@ export async function markTransactionCompleted(uid, { transId, notes = 'تم ت�
   });
   if (result?.ok && result.item) {
     await recordCommissionEntryIfEligible(uid, result.item).catch(() => null);
+    if (!result.alreadyUpdated) {
+      await pushRecentTransaction({ ...result.item, customerId: uid }).catch(() => null);
+    }
   }
   return result;
 }
@@ -1153,6 +1181,14 @@ async function handleTransfer(uid, body) {
       },
     };
   });
+  if (!txResult?.duplicate) {
+    if (Number.isFinite(Number(txResult?.senderNewBalance))) {
+      await updateDirectoryBalance(uid, txResult.senderNewBalance).catch(() => null);
+    }
+    if (recipientUid && Number.isFinite(Number(txResult?.recipientNewBalance))) {
+      await updateDirectoryBalance(recipientUid, txResult.recipientNewBalance).catch(() => null);
+    }
+  }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
   }
