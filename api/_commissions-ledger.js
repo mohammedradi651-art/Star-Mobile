@@ -160,6 +160,17 @@ export function matchRate(tx, rates) {
     if (unified) return unified;
   }
 
+  if (
+    rateServiceKey === 'internet_telephone' ||
+    text.includes('انترنت') ||
+    text.includes('إنترنت') ||
+    text.includes('يمن نت') ||
+    text.includes('adsl')
+  ) {
+    const netMatch = findByKeywords(['الإنترنت']) || findByKeywords(['انترنت']) || findByKeywords(['النت']);
+    if (netMatch) return netMatch;
+  }
+
   for (const r of rates) {
     const svc = String(r.service || '').trim().toLowerCase();
     if (svc && text.includes(svc)) return r;
@@ -305,8 +316,8 @@ export function matchRate(tx, rates) {
     if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
     return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
   }
-  if (rateServiceKey === 'internet_telephone' || text.includes('انترنت') || text.includes('إنترنت') || text.includes('adsl')) {
-    return findByKeywords(['الإنترنت']) || findByKeywords(['انترنت']);
+  if (rateServiceKey === 'internet_telephone' || text.includes('انترنت') || text.includes('إنترنت') || text.includes('يمن نت') || text.includes('adsl')) {
+    return findByKeywords(['الإنترنت']) || findByKeywords(['انترنت']) || findByKeywords(['النت']);
   }
   if (text.includes('ثابت') || text.includes('هاتف')) {
     return findByKeywords(['الثابت']);
