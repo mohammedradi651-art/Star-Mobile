@@ -96,11 +96,13 @@ class AccountingEngine {
       : (cash + provider + banks);
 
     const customerList = state.customers || [];
-    const customersTotal = state.accounts.useRemoteSummaryCustomers
+    const hasCachedCustomersTotal =
+      state.accounts.cachedCustomersTotal !== null &&
+      state.accounts.cachedCustomersTotal !== undefined &&
+      !Number.isNaN(Number(state.accounts.cachedCustomersTotal));
+    const customersTotal = (state.accounts.useRemoteSummaryCustomers || hasCachedCustomersTotal)
       ? (Number(state.accounts.cachedCustomersTotal) || 0)
-      : (customerList.length > 0
-          ? customerList.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)
-          : (Number(state.accounts.cachedCustomersTotal) || 0));
+      : customerList.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
 
     return {
       cash,
