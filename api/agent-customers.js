@@ -379,7 +379,11 @@ export default async function handler(req, res) {
       if (Array.isArray(dirList)) {
         let myCustomers = dirList
           .filter((c) => String(c.parentAgentId || '') === agentUid)
-          .map(mapUserToCustomer);
+          .map(mapUserToCustomer)
+          .sort((a, b) => {
+            const cmp = String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+            return cmp !== 0 ? cmp : String(a.uid || '').localeCompare(String(b.uid || ''));
+          });
         if (search) {
           const qLow = search.toLowerCase();
           myCustomers = myCustomers.filter((c) =>
