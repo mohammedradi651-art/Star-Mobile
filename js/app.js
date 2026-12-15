@@ -892,9 +892,9 @@ class AppController {
     (noData.networks || []).forEach(n => { if (n.ownerUid) ownerUidSet.add(n.ownerUid); });
     (noData.withdrawals || []).forEach(w => { if (w.ownerUid) ownerUidSet.add(w.ownerUid); });
 
-    const regularCustomers = allCustomers.filter(
-      c => !ownerUidSet.has(c.id) && !(c.uid && ownerUidSet.has(c.uid))
-    ).sort((a, b) => (b.agentEnabled ? 1 : 0) - (a.agentEnabled ? 1 : 0));
+    const regularCustomers = [...allCustomers].sort(
+      (a, b) => (b.agentEnabled ? 1 : 0) - (a.agentEnabled ? 1 : 0)
+    );
     const meta = this.firebase?._customersMeta || {};
     const totalCustCount = meta.totalCount ?? regularCustomers.length;
     const regularBalanceSum = meta.totalBalance ?? regularCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
