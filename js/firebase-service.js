@@ -209,7 +209,7 @@ class FirebaseService {
   async fetchCustomers(forceRefresh = false) {
     const CACHE_KEY = 'alqahoum_cached_customers_v4';
     const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v4';
-    const CACHE_TTL_MS = 5 * 60 * 1000;
+    const CACHE_TTL_MS = 20 * 60 * 1000;
 
     if (!forceRefresh) {
       try {

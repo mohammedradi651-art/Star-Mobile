@@ -29,10 +29,10 @@ class AppController {
 
       const p1 = this.provider ? this.provider.queryBalance().catch(() => null) : Promise.resolve(null);
       const p2 = this.firebase ? this.firebase.fetchFinanceSummary().catch(() => null) : Promise.resolve(null);
-      const p3 = this.firebase ? this.firebase.fetchCustomers(false).catch(() => null) : Promise.resolve(null);
+      const p3 = this.firebase ? this.firebase.fetchCustomersSummary().catch(() => null) : Promise.resolve(null);
       const p4 = this.firebase ? this.firebase.fetchBankAccounts().catch(() => null) : Promise.resolve(null);
 
-      const [provRes, summaryRes, liveCustomers, liveBanks] = await Promise.all([p1, p2, p3, p4]);
+      const [provRes, summaryRes, custSummary, liveBanks] = await Promise.all([p1, p2, p3, p4]);
 
       if (this.firebase) {
         if (!summaryRes || !summaryRes.exists) {
@@ -41,11 +41,15 @@ class AppController {
           const st = this.engine.getState();
           let needsSummaryHeal = false;
 
-          if (Array.isArray(liveCustomers)) {
-            st.customers = liveCustomers;
-            const liveCustTotal = liveCustomers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+          if (custSummary && custSummary.totalBalance !== null && custSummary.totalBalance !== undefined) {
+            const liveCustTotal = Number(custSummary.totalBalance) || 0;
             st.accounts.cachedCustomersTotal = liveCustTotal;
             st.accounts.useRemoteSummaryCustomers = false;
+            this.firebase._customersMeta = {
+              ...(this.firebase._customersMeta || {}),
+              totalCount: custSummary.totalCount ?? this.firebase._customersMeta?.totalCount,
+              totalBalance: liveCustTotal
+            };
             if (Math.abs(liveCustTotal - Number(summaryRes.customersTotal || 0)) > 0.001) {
               needsSummaryHeal = true;
             }
@@ -62,7 +66,7 @@ class AppController {
             }
           }
 
-          if (Array.isArray(liveCustomers) || Array.isArray(liveBanks)) {
+          if ((custSummary && custSummary.totalBalance !== null) || Array.isArray(liveBanks)) {
             st.accounts.useRemoteTotalGeneral = false;
             this.engine.saveState(st);
           }
@@ -74,6 +78,9 @@ class AppController {
           if (needsSummaryHeal) {
             const overrides = {};
             if (provRes && provRes.success) overrides.providerBalance = provRes.balance;
+            if (custSummary && custSummary.totalBalance !== null && custSummary.totalBalance !== undefined) {
+              overrides.customersTotal = Number(custSummary.totalBalance) || 0;
+            }
             await this.firebase.saveFinanceSummary(overrides).catch(() => null);
           }
         }
@@ -844,18 +851,18 @@ class AppController {
         const customers = await this.firebase.fetchCustomers(forceRefresh);
         if (!Array.isArray(customers)) return null;
         const st = this.engine.getState();
-        const prevTotal = Number(st.accounts.cachedCustomersTotal || 0);
-        const newTotal = Number(
-          this.firebase._customersMeta?.totalBalance ??
-          customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)
-        );
         st.customers = customers;
-        st.accounts.cachedCustomersTotal = newTotal;
-        st.accounts.useRemoteSummaryCustomers = false;
-        this.engine.saveState(st);
-        if (Math.abs(newTotal - prevTotal) > 0.001) {
-          this.firebase.saveFinanceSummary({ customersTotal: newTotal }).catch(() => null);
+        const metaTotal = this.firebase._customersMeta?.totalBalance;
+        if (metaTotal !== null && metaTotal !== undefined) {
+          const prevTotal = Number(st.accounts.cachedCustomersTotal || 0);
+          const newTotal = Number(metaTotal) || 0;
+          st.accounts.cachedCustomersTotal = newTotal;
+          st.accounts.useRemoteSummaryCustomers = false;
+          if (Math.abs(newTotal - prevTotal) > 0.001) {
+            this.firebase.saveFinanceSummary({ customersTotal: newTotal }).catch(() => null);
+          }
         }
+        this.engine.saveState(st);
         return customers;
       })().finally(() => {
         this._customersStatsPromise = null;
