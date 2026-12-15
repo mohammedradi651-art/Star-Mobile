@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
+import { sendUserDeviceNotification } from './_notify.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -1138,12 +1139,128 @@ async function handleTransfer(uid, body) {
       writes,
       response: {
         ...response,
+        _notifyTarget: {
+          recipientUid,
+          senderName,
+          amt,
+          opId,
+          recipientNewBalance,
+        },
         ...(syncTargets.length > 0 ? { _syncTargets: syncTargets } : {}),
       },
     };
   });
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
+  }
+  const notifyInfo = txResult?._notifyTarget;
+  if (notifyInfo?.recipientUid) {
+    delete txResult._notifyTarget;
+    await sendUserDeviceNotification({
+      uid: notifyInfo.recipientUid,
+      title: 'استلام حوالة مالية',
+      body: `تم استلام حوالة بمبلغ ${notifyInfo.amt} ريال من ${notifyInfo.senderName || 'مشترك'}. رصيدك الحالي: ${notifyInfo.recipientNewBalance} ريال.`,
+      type: 'transfer_received',
+      data: {
+        operationId: notifyInfo.opId,
+        amount: String(notifyInfo.amt),
+        senderName: notifyInfo.senderName || '',
+      },
+    }).catch(() => {});
+  }
+  return txResult;
+}
+
+async function handleCreditNetworkOwner(buyerUid, body) {
+  const ownerUid = String(body.ownerUid || '').trim();
+  const amt = roundMoney(body.netOwnerAmount ?? body.amount);
+  const opId = String(body.operationId || '').trim();
+  const networkName = String(body.networkName || 'شبكة محلية').trim();
+  const className = String(body.className || '').trim();
+  const cardNumber = String(body.cardNumber || '').trim();
+  const buyerName = String(body.buyerName || '').trim();
+  const buyerAccount = String(body.buyerAccount || '').trim();
+  if (!ownerUid || amt <= 0 || !opId) {
+    throw new HttpError(400, 'بيانات إيداع مالك الشبكة غير مكتملة.');
+  }
+
+  const nowDate = new Date().toISOString();
+  const opKey = `netowner_${opId}`;
+  const txResult = await runCommitTransaction(async (accessToken, tx) => {
+    const ownerPath = `users/${ownerUid}`;
+    const ownerHistoryPath = `users/${ownerUid}/transactions/history`;
+    const opsPath = `users/${ownerUid}/wallet_ops/ops`;
+    const [ownerData, ownerHistory, opsDoc] = await Promise.all([
+      getDocInTx(accessToken, ownerPath, tx),
+      getDocInTx(accessToken, ownerHistoryPath, tx),
+      getDocInTx(accessToken, opsPath, tx),
+    ]);
+    if (!ownerData) throw new HttpError(404, 'حساب مالك الشبكة غير موجود.');
+    const existingOp = opsDoc?.items?.[opKey];
+    if (existingOp?.response) {
+      return { writes: [], response: existingOp.response, replay: true };
+    }
+    const prevBal = roundMoney(ownerData.balance ?? 0);
+    const newBal = roundMoney(prevBal + amt);
+    const list = Array.isArray(ownerHistory?.list) ? [...ownerHistory.list] : [];
+    if (!list.some((e) => String(e?.id || '') === opId)) {
+      list.push(
+        buildHistoryEntry({
+          txId: opId,
+          transactionType: 'إيداع رصيد الشبكة',
+          amount: amt,
+          previousBalance: prevBal,
+          newBalance: newBal,
+          extraData: {
+            status: 'completed',
+            readiness: 'جاهز',
+            direction: 'credit',
+            networkName,
+            className,
+            cardNumber,
+            buyerName,
+            buyerAccount,
+            note: `إيداع مبيعات كرت ${className} (${networkName})`,
+          },
+        })
+      );
+    }
+    const response = { ok: true, ownerUid, previousBalance: prevBal, newBalance: newBal, amount: amt };
+    return {
+      writes: [
+        {
+          update: { name: docName(ownerPath), fields: { balance: toFirestoreValue(newBal) } },
+          updateMask: { fieldPaths: ['balance'] },
+          currentDocument: { exists: true },
+        },
+        {
+          update: {
+            name: docName(ownerHistoryPath),
+            fields: { lastUpdated: toFirestoreValue(nowDate), schema: toFirestoreValue('compact_v1'), list: toFirestoreValue(list) },
+          },
+          updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+        },
+        buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+          action: 'credit_network_owner',
+          operationId: opId,
+          buyerUid,
+          amount: amt,
+          response,
+          createdAt: nowDate,
+        }),
+      ],
+      response,
+    };
+  });
+
+  if (txResult?.ok && !txResult?.replay) {
+    await sendUserDeviceNotification({
+      uid: ownerUid,
+      title: 'إيداع مبيعات الشبكة',
+      body: `تم إيداع مبلغ ${amt} ريال إلى رصيدك من مبيعات ${networkName} (${className}). رصيدك الحالي: ${txResult.newBalance} ريال.`,
+      type: 'network_owner_credit',
+      data: { operationId: opId, amount: String(amt), networkName },
+    }).catch(() => {});
   }
   return txResult;
 }
@@ -1189,6 +1306,10 @@ export default async function handler(req, res) {
     }
     if (action === 'transfer') {
       const result = await handleTransfer(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'credit_network_owner') {
+      const result = await handleCreditNetworkOwner(authUser.uid, body);
       return res.status(200).json(result);
     }
 

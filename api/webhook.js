@@ -1280,9 +1280,7 @@ export default async function handler(req, res) {
         );
     const txDateMs = parseTxCreatedAtMs(prevHistoryItem || resolvedItem);
     const elapsedSeconds = txDateMs > 0 ? (Date.now() - txDateMs) / 1000 : 0;
-    const shouldSendNotification = isFailed
-      ? wasPendingBefore
-      : wasPendingBefore && elapsedSeconds > DELAY_THRESHOLD_SECONDS;
+    const shouldSendNotification = wasPendingBefore;
 
     const msgCfg = await getMessagesConfig();
     const translatedReason = applyProviderErrorRules(
