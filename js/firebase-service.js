@@ -2447,6 +2447,7 @@ class FirebaseService {
     });
 
     this.engine.saveState(state);
+    this._syncDirectoryFields(uid, { status: customer.status }).catch(() => null);
 
     return {
       success: true,
@@ -2501,6 +2502,15 @@ class FirebaseService {
 
     this.engine.saveState(state);
     await this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after delete:', e));
+    try {
+      const delDirUrl = `${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+      await this._authFetch(delDirUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { updatedAt: this._toFirestoreValue(new Date().toISOString()) } })
+      });
+      localStorage.removeItem('alqahoum_cached_customers_v4');
+    } catch (_) {}
 
     return {
       success: true,
