@@ -621,6 +621,13 @@ class FirebaseService {
     const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
     const rawNotes = item.failureReason || item.note || item.notes || '';
     let notes = this._cleanHtmlErrorNote(rawNotes);
+    const recName = String(item.recipientName || item.subscriberName || '').trim();
+    const sndName = String(item.senderName || '').trim();
+    if (typeName.includes('استلام') && sndName && !notes.includes(sndName)) {
+      notes = `استلام حوالة من ${sndName}${notes && notes !== 'استلام حوالة من مشترك' ? ` - ${notes}` : ''}`;
+    } else if (typeName.includes('تحويل لمشترك') && recName && !notes.includes(recName)) {
+      notes = `تحويل لمشترك ${recName}${notes && notes !== 'تحويل لمشترك' ? ` - ${notes}` : ''}`;
+    }
     if (network.includes('الإنترنت') && network.includes('الهاتف')) {
       const hint = `${category} ${item.op || ''} ${item.t || ''} ${notes}`.toLowerCase();
       network = (hint.includes('ثابت') && !hint.includes('انترنت') && !hint.includes('إنترنت')) ? 'الهاتف الثابت' : 'الإنترنت الأرضي';
