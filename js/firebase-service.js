@@ -327,6 +327,42 @@ class FirebaseService {
     }
     if (!/^\d+$/.test(q)) {
       await Promise.all([runPrefix('fullName', q), runPrefix('name', q)]);
+      if (results.length === 0 && this._customersMeta?.nextPageToken) {
+        const qLow = q.toLowerCase();
+        const loadedAll = [];
+        let guard = 0;
+        while (this._customersMeta?.nextPageToken && guard < 30) {
+          guard++;
+          const batch = await this.loadMoreCustomers().catch(() => []);
+          if (!batch || batch.length === 0) break;
+          loadedAll.push(...batch);
+        }
+        if (loadedAll.length > 0) {
+          try {
+            const CACHE_KEY = 'alqahoum_cached_customers_v4';
+            const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v4';
+            const prev = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+            const prevList = Array.isArray(prev.customers) ? prev.customers : [];
+            const seenCached = new Set(prevList.map(c => c.uid));
+            const merged = [...prevList];
+            loadedAll.forEach(c => { if (!seenCached.has(c.uid)) { seenCached.add(c.uid); merged.push(c); } });
+            localStorage.setItem(CACHE_KEY, JSON.stringify({
+              customers: merged,
+              totalCount: this._customersMeta?.totalCount ?? merged.length,
+              totalBalance: this._customersMeta?.totalBalance ?? null,
+              nextPageToken: this._customersMeta?.nextPageToken || ''
+            }));
+            localStorage.setItem(CACHE_TIME_KEY, String(Date.now()));
+          } catch (_) {}
+          loadedAll.forEach(c => {
+            const hay = `${c.fullName || ''} ${c.name || ''} ${c.phoneNumber || ''} ${c.accountNumber || ''}`.toLowerCase();
+            if (hay.includes(qLow) && !seen.has(c.uid)) {
+              seen.add(c.uid);
+              results.push(c);
+            }
+          });
+        }
+      }
     }
     return results;
   }

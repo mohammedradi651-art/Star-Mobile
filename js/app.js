@@ -837,16 +837,18 @@ class AppController {
     });
   }
 
-  async loadCustomersLiveStats() {
+  async loadCustomersLiveStats(forceRefresh = false) {
     if (!this.firebase) return;
     if (!this._customersStatsPromise) {
       this._customersStatsPromise = (async () => {
-        const customers = await this.firebase.fetchCustomers(true);
+        const customers = await this.firebase.fetchCustomers(forceRefresh);
         if (!Array.isArray(customers)) return null;
-        await this.firebase.fetchTransactions(customers);
         const st = this.engine.getState();
         const prevTotal = Number(st.accounts.cachedCustomersTotal || 0);
-        const newTotal = customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0);
+        const newTotal = Number(
+          this.firebase._customersMeta?.totalBalance ??
+          customers.reduce((sum, c) => sum + (Number(c.balance) || 0), 0)
+        );
         st.customers = customers;
         st.accounts.cachedCustomersTotal = newTotal;
         st.accounts.useRemoteSummaryCustomers = false;
@@ -1287,7 +1289,7 @@ class AppController {
       });
     }
     clearTimeout(this._custRemoteSearchTimer);
-    if (clean.length >= 2 && this.firebase?._customersMeta?.nextPageToken) {
+    if (clean.length >= 2 && this.firebase) {
       this._custRemoteSearchTimer = setTimeout(async () => {
         try {
           const found = await this.firebase.searchCustomersRemote(term.trim());
