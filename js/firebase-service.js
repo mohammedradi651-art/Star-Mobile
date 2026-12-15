@@ -209,25 +209,6 @@ class FirebaseService {
   async fetchCustomers(forceRefresh = false) {
     const CACHE_KEY = 'alqahoum_cached_customers_v4';
     const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v4';
-    const CACHE_TTL_MS = 20 * 60 * 1000;
-
-    if (!forceRefresh) {
-      try {
-        const cachedTime = localStorage.getItem(CACHE_TIME_KEY);
-        const cachedData = localStorage.getItem(CACHE_KEY);
-        if (cachedTime && cachedData && (Date.now() - Number(cachedTime) < CACHE_TTL_MS)) {
-          const parsed = JSON.parse(cachedData);
-          if (parsed && Array.isArray(parsed.customers) && parsed.customers.length > 0) {
-            this._customersMeta = {
-              totalCount: parsed.totalCount ?? parsed.customers.length,
-              totalBalance: parsed.totalBalance ?? null,
-              nextPageToken: parsed.nextPageToken || ''
-            };
-            return parsed.customers;
-          }
-        }
-      } catch (err) {}
-    }
 
     try {
       const dirRes = await this._authFetch(`${this.baseUrl}/Lineage/customers_directory?key=${this.apiKey}`);
@@ -1067,9 +1048,38 @@ class FirebaseService {
         const doc = await res.json();
         const list = this._fromFirestoreValue(doc.fields?.list);
         if (Array.isArray(list) && list.length > 0) {
-          return list
-            .map(item => this._mapHistoryEntryToTx(item, item.customerId || item.uid || '', item.customerName || '', item.accountNumber || ''))
-            .slice(0, limit);
+          const stateCusts = this.engine.getState().customers || [];
+          const nameByUid = {};
+          stateCusts.forEach(c => {
+            if (c?.uid && c?.name) nameByUid[String(c.uid)] = String(c.name);
+          });
+          const sliced = list.slice(0, limit);
+          const missingUids = [...new Set(
+            sliced
+              .map(it => String(it.customerId || it.uid || '').trim())
+              .filter((uid, idx) => {
+                const nm = String(sliced[idx]?.customerName || '').trim();
+                return uid && (!nm || nm === uid) && !nameByUid[uid];
+              })
+          )].slice(0, 10);
+          if (missingUids.length > 0) {
+            await Promise.all(missingUids.map(async (mUid) => {
+              try {
+                const uRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(mUid)}?mask.fieldPaths=fullName&mask.fieldPaths=name&mask.fieldPaths=displayName&key=${this.apiKey}`);
+                if (uRes.ok) {
+                  const uDoc = await uRes.json();
+                  const nm = uDoc.fields?.fullName?.stringValue || uDoc.fields?.name?.stringValue || uDoc.fields?.displayName?.stringValue || '';
+                  if (nm) nameByUid[mUid] = nm.trim();
+                }
+              } catch (_) {}
+            }));
+          }
+          return sliced.map(item => {
+            const uid = String(item.customerId || item.uid || '').trim();
+            const rawName = String(item.customerName || '').trim();
+            const resolvedName = (rawName && rawName !== uid) ? rawName : (nameByUid[uid] || rawName);
+            return this._mapHistoryEntryToTx(item, uid, resolvedName, item.accountNumber || '');
+          });
         }
       }
     } catch (_) {}

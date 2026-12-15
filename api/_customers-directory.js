@@ -162,6 +162,20 @@ export async function pushRecentTransaction(entry, tokenOverride = null) {
   try {
     const { baseUrl } = getFirebaseConfig();
     const token = tokenOverride || (await getDirectoryAccessToken());
+    const uid = String(entry.customerId || entry.uid || '').trim();
+    if (uid && (!entry.customerName || String(entry.customerName).trim() === uid)) {
+      try {
+        const uRes = await fetch(`${baseUrl}/users/${encodeURIComponent(uid)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (uRes.ok) {
+          const uDoc = await uRes.json();
+          const uf = uDoc.fields || {};
+          const nm = fromFsVal(uf.fullName) || fromFsVal(uf.name) || fromFsVal(uf.displayName) || '';
+          if (nm) entry = { ...entry, customerName: String(nm).trim() };
+        }
+      } catch (_) {}
+    }
     const url = `${baseUrl}/Lineage/recent_transactions`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     let list = [];
