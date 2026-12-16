@@ -249,6 +249,62 @@ class FirebaseService {
             if (c.parentAgentId) countMap[c.parentAgentId] = (countMap[c.parentAgentId] || 0) + 1;
           });
           customers.forEach(c => { if (c.isAgent) c.subordinatesCount = countMap[c.uid] || 0; });
+          if (forceRefresh && Number(this._customersMeta?.totalCount || 0) > customers.length) {
+            try {
+              const qRes = await this._authFetch(`${this.baseUrl}:runQuery?key=${this.apiKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'users' }] } })
+              });
+              if (qRes.ok) {
+                const rows = await qRes.json();
+                const existingSet = new Set(customers.map(c => c.uid));
+                const missingFields = {};
+                const fieldPaths = [];
+                for (const row of (Array.isArray(rows) ? rows : [])) {
+                  if (!row.document) continue;
+                  const mapped = this._mapUserDoc(row.document);
+                  if (mapped.uid && !existingSet.has(mapped.uid)) {
+                    customers.push(mapped);
+                    existingSet.add(mapped.uid);
+                    const entry = {
+                      uid: mapped.uid,
+                      name: mapped.name,
+                      fullName: mapped.fullName,
+                      phoneNumber: mapped.phoneNumber,
+                      accountNumber: mapped.accountNumber,
+                      balance: mapped.balance,
+                      status: mapped.status || 'active',
+                      isAgent: mapped.isAgent,
+                      agentEnabled: mapped.agentEnabled,
+                      accountType: mapped.accountType || 'user',
+                      parentAgentId: mapped.parentAgentId || '',
+                      agentName: mapped.agentName || '',
+                      governorate: mapped.governorate || '',
+                      district: mapped.district || '',
+                      createdAt: mapped.createdAt || '',
+                      updatedAt: new Date().toISOString()
+                    };
+                    missingFields[mapped.uid] = this._toFirestoreValue(entry);
+                    fieldPaths.push(`updateMask.fieldPaths=items.${encodeURIComponent(mapped.uid)}`);
+                  }
+                }
+                if (fieldPaths.length > 0) {
+                  fieldPaths.push('updateMask.fieldPaths=updatedAt');
+                  await this._authFetch(`${this.baseUrl}/Lineage/customers_directory?${fieldPaths.join('&')}&key=${this.apiKey}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      fields: {
+                        items: { mapValue: { fields: missingFields } },
+                        updatedAt: { stringValue: new Date().toISOString() }
+                      }
+                    })
+                  }).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }
           customers.sort((a, b) => {
             if (a.isAgent !== b.isAgent) return a.isAgent ? -1 : 1;
             return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));

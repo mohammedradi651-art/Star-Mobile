@@ -53,6 +53,9 @@ class AppController {
             if (Math.abs(liveCustTotal - Number(summaryRes.customersTotal || 0)) > 0.001) {
               needsSummaryHeal = true;
             }
+            if (custSummary.totalCount > (st.customers?.length || 0)) {
+              this.loadCustomersLiveStats(true).catch(() => null);
+            }
           }
 
           if (Array.isArray(liveBanks)) {
