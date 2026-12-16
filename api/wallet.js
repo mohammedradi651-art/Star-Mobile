@@ -1392,6 +1392,12 @@ async function handlePurchaseLocalNetworkCard(buyerUid, body) {
     ] = await Promise.all(reads);
 
     if (!buyerData) throw new HttpError(404, 'حساب العميل غير موجود.');
+    if (
+      buyerData.isSuspended === true ||
+      String(buyerData.status || '').trim() === 'suspended'
+    ) {
+      throw new HttpError(403, 'حسابك موقوف حالياً، يرجى التواصل مع الإدارة.');
+    }
     const existingOp = Array.isArray(opsDoc?.items)
       ? opsDoc.items.find((it) => it && it.key === opKey)
       : opsDoc?.items?.[opKey];
@@ -1431,13 +1437,26 @@ async function handlePurchaseLocalNetworkCard(buyerUid, body) {
     const depletedAfter = availableIndices.length === qty;
     const soldAt = nowDate;
 
+    let fallbackCatPrice = 0;
+    if (Array.isArray(netDoc?.categories)) {
+      const matchedCat = netDoc.categories.find(
+        (cat) =>
+          cat &&
+          (String(cat.id ?? '') === classId || String(cat.name ?? '') === classId)
+      );
+      fallbackCatPrice = roundMoney(matchedCat?.price ?? 0);
+    }
+
     const orders = [];
     let totalFacePrice = 0;
     let totalNetOwner = 0;
 
     for (let k = 0; k < qty; k++) {
       const card = cards[availableIndices[k]];
-      const face = roundMoney(card.p ?? card.price ?? body.unitPrice ?? 0);
+      const face = roundMoney(card.p ?? card.price ?? fallbackCatPrice ?? 0);
+      if (!(face > 0)) {
+        throw new HttpError(400, 'سعر الكرت غير صالح، يرجى مراجعة إدارة الشبكة.');
+      }
       const netAmt = roundMoney(face * netRatio);
       card.u = true;
       card.isUsed = true;
