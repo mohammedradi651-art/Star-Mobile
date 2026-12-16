@@ -1316,6 +1316,9 @@ async function handleCreditNetworkOwner(buyerUid, body) {
       net: networkName,
     }).catch(() => null);
     await sendUserDeviceNotification({
+      accessToken: await getDatastoreAccessToken(),
+      projectId: FIREBASE_CONFIG.projectId,
+      firestoreBase: FIREBASE_CONFIG.baseUrl,
       uid: ownerUid,
       title: 'إيداع مبيعات الشبكة',
       body: `لكم قيمة ${cardCount} كرت مبلغ ${amt} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${cardNumber || opId}`,
@@ -1324,6 +1327,9 @@ async function handleCreditNetworkOwner(buyerUid, body) {
     }).catch(() => {});
     if (categoryDepleted) {
       await sendUserDeviceNotification({
+        accessToken: await getDatastoreAccessToken(),
+        projectId: FIREBASE_CONFIG.projectId,
+        firestoreBase: FIREBASE_CONFIG.baseUrl,
         uid: ownerUid,
         title: 'تنبيه نفاذ كروت الشبكة',
         body: `الكروت في الشبكة / ${networkName} للفئة / ${className || 'المحددة'} قد نفذت`,
