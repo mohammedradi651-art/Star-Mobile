@@ -3872,7 +3872,40 @@ class FirebaseService {
 
     const target = list[idx];
     const oldStatus = this._normalizeTxStatus(target.s || target.status, target.r || target.readiness);
+    const readinessLabel = targetStatus === 'completed' ? 'جاهز' : 'غير جاهز';
     if (oldStatus === targetStatus) {
+      try {
+        const recUrl = `${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`;
+        const recRes = await this._authFetch(recUrl);
+        if (recRes.ok) {
+          const recDoc = await recRes.json();
+          const recList = this._fromFirestoreValue(recDoc.fields?.list);
+          if (Array.isArray(recList)) {
+            let recChanged = false;
+            const opStr = String(opId).trim();
+            const updatedRecList = recList.map(item => {
+              if (!item || typeof item !== 'object') return item;
+              const matches = [item.id, item.transactionId, item.trxId, item.transid, item.operationId]
+                .some(v => v !== undefined && v !== null && String(v).trim() === opStr);
+              if (!matches) return item;
+              recChanged = true;
+              return { ...item, s: targetStatus, status: targetStatus, r: readinessLabel, readiness: readinessLabel };
+            });
+            if (recChanged) {
+              await this._authFetch(recUrl, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  fields: {
+                    list: this._toFirestoreValue(updatedRecList),
+                    updatedAt: { stringValue: new Date().toISOString() }
+                  }
+                })
+              }).catch(() => {});
+            }
+          }
+        }
+      } catch (_) {}
       return { oldStatus, newStatus: targetStatus, amount: 0, balanceDelta: 0, newBalance: currentBalance };
     }
 
@@ -3901,7 +3934,6 @@ class FirebaseService {
     }
 
     const updatedBalance = Number((currentBalance + balanceDelta).toFixed(2));
-    const readinessLabel = targetStatus === 'completed' ? 'جاهز' : 'غير جاهز';
 
     list[idx] = {
       ...target,
@@ -3959,10 +3991,12 @@ class FirebaseService {
         const recList = this._fromFirestoreValue(recDoc.fields?.list);
         if (Array.isArray(recList)) {
           let recChanged = false;
+          const opStr = String(opId).trim();
           const updatedRecList = recList.map(item => {
             if (!item || typeof item !== 'object') return item;
-            const itemId = String(item.id || item.trxId || item.transid || item.operationId || '').trim();
-            if (itemId !== String(opId).trim()) return item;
+            const matches = [item.id, item.transactionId, item.trxId, item.transid, item.operationId]
+              .some(v => v !== undefined && v !== null && String(v).trim() === opStr);
+            if (!matches) return item;
             recChanged = true;
             return {
               ...item,
