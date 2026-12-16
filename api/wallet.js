@@ -1293,6 +1293,23 @@ async function handleCreditNetworkOwner(buyerUid, body) {
   });
 
   if (txResult?.ok && !txResult?.replay) {
+    await updateDirectoryBalance(ownerUid, txResult.newBalance).catch(() => null);
+    await pushRecentTransaction({
+      id: opId,
+      customerId: ownerUid,
+      customerName: '',
+      type: 'network_deposit',
+      t: 'إيداع رصيد الشبكة',
+      cat: className,
+      a: amt,
+      amount: amt,
+      newBalance: txResult.newBalance,
+      s: 'completed',
+      direction: 'credit',
+      d: new Date().toISOString(),
+      date: new Date().toISOString(),
+      net: networkName,
+    }).catch(() => null);
     await sendUserDeviceNotification({
       uid: ownerUid,
       title: 'إيداع مبيعات الشبكة',

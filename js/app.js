@@ -36,7 +36,7 @@ class AppController {
 
       if (this.firebase) {
         if (!summaryRes || !summaryRes.exists) {
-          await this.firebase.syncAll(true).catch(() => null);
+          // Do not auto-scan all transactions on startup; wait for manual sync if needed
         } else {
           const st = this.engine.getState();
           let needsSummaryHeal = false;
@@ -6751,10 +6751,14 @@ class AppController {
     this._networkOwnersData.loading = true;
     this._networkOwnersData.error = '';
     try {
-      const [networks, withdrawals] = await Promise.all([
+      const [networks, withdrawals, freshCustomers] = await Promise.all([
         this.firebase.fetchAllLocalNetworks(),
-        this.firebase.fetchAllNetworkWithdrawals().catch(() => [])
+        this.firebase.fetchAllNetworkWithdrawals().catch(() => []),
+        force ? this.firebase.fetchCustomers(true).catch(() => null) : Promise.resolve(null)
       ]);
+      if (Array.isArray(freshCustomers)) {
+        this.engine.getState().customers = freshCustomers;
+      }
       this._networkOwnersData = {
         loaded: true,
         loading: false,

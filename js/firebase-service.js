@@ -1090,13 +1090,7 @@ class FirebaseService {
         }
       }
     } catch (_) {}
-    const state = this.engine.getState();
-    let customers = state.customers || [];
-    if (customers.length === 0) {
-      customers = await this.fetchCustomers(false);
-    }
-    const transactions = await this.fetchTransactions(customers);
-    return (transactions || []).slice(0, limit);
+    return [];
   }
 
   _bankToFirestoreValue(b) {
@@ -4265,7 +4259,21 @@ class FirebaseService {
   // إدارة مالكين الشبكات وطلبات السحب (لوحة التحكم)
   // =========================================================
 
-  async fetchAllLocalNetworks() {
+  async fetchAllLocalNetworks(forceRefresh = false) {
+    if (!forceRefresh) {
+      try {
+        const dirUrl = `${this.baseUrl}/Lineage/networks_directory?key=${this.apiKey}`;
+        const dirRes = await this._authFetch(dirUrl);
+        if (dirRes.ok) {
+          const dirDoc = await dirRes.json();
+          const dirList = this._fromFirestoreValue(dirDoc.fields?.list);
+          if (Array.isArray(dirList)) {
+            return dirList;
+          }
+        }
+      } catch (_) {}
+    }
+
     const queryUrl = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
     const res = await this._authFetch(queryUrl, {
       method: 'POST',
@@ -4314,6 +4322,19 @@ class FirebaseService {
         updatedAt: this._fromFirestoreValue(f.updatedAt) || ''
       });
     }
+    try {
+      const dirUrl = `${this.baseUrl}/Lineage/networks_directory?key=${this.apiKey}`;
+      await this._authFetch(dirUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            list: this._toFirestoreValue(list),
+            updatedAt: { stringValue: new Date().toISOString() }
+          }
+        })
+      });
+    } catch (_) {}
     return list;
   }
 
@@ -4367,6 +4388,7 @@ class FirebaseService {
 
   async bumpNetworksVersion() {
     try {
+      await this.fetchAllLocalNetworks(true).catch(() => {});
       const url = `${this.baseUrl}/Lineage/app_config?updateMask.fieldPaths=networks_version&key=${this.apiKey}`;
       await this._authFetch(url, {
         method: 'PATCH',
