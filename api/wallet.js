@@ -1216,6 +1216,7 @@ async function handleCreditNetworkOwner(buyerUid, body) {
   const grossPrice = roundMoney(body.cardPrice ?? 0);
   const adminFee = grossPrice > 0 ? roundMoney(Math.max(0, grossPrice - amt)) : 0;
   const categoryDepleted = body.categoryDepleted === true;
+  const cardCount = Math.max(1, parseInt(body.cardCount ?? 1, 10) || 1);
   const opId = String(body.operationId || '').trim();
   const networkName = String(body.networkName || 'شبكة محلية').trim();
   const className = String(body.className || '').trim();
@@ -1317,9 +1318,9 @@ async function handleCreditNetworkOwner(buyerUid, body) {
     await sendUserDeviceNotification({
       uid: ownerUid,
       title: 'إيداع مبيعات الشبكة',
-      body: `لكم قيمة 1 كرت مبلغ ${amt} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${cardNumber || opId}`,
+      body: `لكم قيمة ${cardCount} كرت مبلغ ${amt} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${cardNumber || opId}`,
       type: 'network_owner_credit',
-      data: { operationId: opId, amount: String(amt), adminFee: String(adminFee), networkName, cardNumber },
+      data: { operationId: opId, amount: String(amt), adminFee: String(adminFee), cardCount: String(cardCount), networkName, cardNumber },
     }).catch(() => {});
     if (categoryDepleted) {
       await sendUserDeviceNotification({
