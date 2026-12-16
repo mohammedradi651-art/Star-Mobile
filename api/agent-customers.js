@@ -329,6 +329,56 @@ async function searchAgentCustomerDirect(agentUid, token, rawQuery) {
   return results;
 }
 
+async function allocateSequentialAccountNumber(token) {
+  const cfgPath = `projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/Lineage/app_config`;
+  const beginRes = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:beginTransaction`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ options: { readWrite: {} } }),
+    }
+  );
+  const beginJson = await beginRes.json();
+  const tx = beginJson.transaction;
+  if (!tx) throw new Error('Failed to start accountNumber transaction');
+
+  const getRes = await fetch(
+    `${FIRESTORE_BASE}/Lineage/app_config?transaction=${encodeURIComponent(tx)}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  let nextNum = 10000;
+  if (getRes.ok) {
+    const doc = await getRes.json();
+    const cur = Number(fromFsValue(doc.fields?.nextAccountNumber) || 0);
+    if (Number.isInteger(cur) && cur >= 10000) nextNum = cur;
+  }
+
+  const commitRes = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents:commit`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transaction: tx,
+        writes: [
+          {
+            update: {
+              name: cfgPath,
+              fields: { nextAccountNumber: { integerValue: String(nextNum + 1) } },
+            },
+            updateMask: { fieldPaths: ['nextAccountNumber'] },
+          },
+        ],
+      }),
+    }
+  );
+  if (!commitRes.ok) {
+    throw new Error('Failed to commit sequential accountNumber');
+  }
+  return String(nextNum);
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -352,9 +402,26 @@ export default async function handler(req, res) {
 
     if (action === 'sync_self') {
       if (agentDoc) {
+        const rawAcc = String(agentDoc.accountNumber || '').trim();
+        const curAcc = Number(rawAcc);
+        if (!Number.isInteger(curAcc) || curAcc < 10000 || rawAcc.length >= 7) {
+          try {
+            const seqAcc = await allocateSequentialAccountNumber(token);
+            await patchUserDoc(
+              agentUid,
+              { accountNumber: seqAcc, clientNumber: seqAcc },
+              token
+            );
+            agentDoc.accountNumber = seqAcc;
+            agentDoc.clientNumber = seqAcc;
+          } catch (_) {}
+        }
         await upsertDirectoryCustomer(agentUid, agentDoc, token);
       }
-      return res.status(200).json({ success: true });
+      return res.status(200).json({
+        success: true,
+        accountNumber: String(agentDoc?.accountNumber || ''),
+      });
     }
 
     const isAgent = agentDoc?.agentEnabled === true || agentDoc?.isAgent === true;
@@ -776,7 +843,7 @@ export default async function handler(req, res) {
       }
 
       const newUid = String(signUpData.localId);
-      const accountNumber = `16${Math.floor(1000000 + Math.random() * 9000000)}`;
+      const accountNumber = await allocateSequentialAccountNumber(token);
       const nowIso = new Date().toISOString();
 
       await patchUserDoc(
