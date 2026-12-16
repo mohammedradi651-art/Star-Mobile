@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { handleYrbsoTelecom } from './_yrbso.js';
-import { getYrbsoConfig, getYrbsoNorthConfig } from './_env.js';
+import { getYrbsoConfig, getYrbsoNorthConfig, getFirebaseConfig } from './_env.js';
+import { sendUserDeviceNotification } from './_notify.js';
 
 function getSessionSecret() {
   const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
@@ -208,6 +209,32 @@ export default async function handler(req, res) {
         success: false,
         message: 'هذه الخدمة غير مرتبطة حالياً بالمزود الجديد.',
       });
+    }
+
+    if (action === 'send_personal_notification') {
+      const uid = String(body.uid || '').trim();
+      const title = String(body.title || '').trim();
+      const msgBody = String(body.body || '').trim();
+      const type = String(body.type || 'operation_status').trim();
+      const data = body.data && typeof body.data === 'object' ? body.data : {};
+      if (!uid || !title || !msgBody) {
+        return res.status(400).json({ success: false, message: 'Missing uid/title/body' });
+      }
+      const fbCfg = getFirebaseConfig();
+      const tokRes = await getGoogleAccessTokenServer(
+        'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging'
+      );
+      await sendUserDeviceNotification({
+        accessToken: tokRes.access_token,
+        projectId: fbCfg.projectId,
+        firestoreBase: fbCfg.baseUrl,
+        uid,
+        title,
+        body: msgBody,
+        type,
+        data,
+      });
+      return res.status(200).json({ success: true });
     }
 
     return res.status(400).json({ success: false, message: 'Unknown action' });

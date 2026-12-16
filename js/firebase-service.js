@@ -2118,6 +2118,29 @@ class FirebaseService {
   async sendPersonalNotification(uid, { title, body, type = 'deposit_approved', data = {}, fcmToken = '' }) {
     if (!uid) return;
     try {
+      const sessionToken = window.authManager?.getSessionToken?.() || '';
+      if (sessionToken) {
+        const srvRes = await fetch('/api/admin-proxy', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-session': sessionToken
+          },
+          body: JSON.stringify({
+            action: 'send_personal_notification',
+            uid,
+            title: String(title || '').trim(),
+            body: String(body || '').trim(),
+            type,
+            data
+          })
+        });
+        if (srvRes.ok) return;
+      }
+    } catch (e) {
+      console.warn('Server send_personal_notification fallback:', e);
+    }
+    try {
       const url = `${this.baseUrl}/users/${uid}/notifications/${uid}?key=${this.apiKey}`;
       let list = [];
       try {
@@ -3865,8 +3888,10 @@ class FirebaseService {
 
     const rawValues = hJson.fields?.list?.arrayValue?.values || [];
     const list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
-    const idx = list.findIndex(
-      item => String(item.id || item.transactionId || item.transid || item.operationId) === String(opId)
+    const opStr = String(opId).trim();
+    const idx = list.findIndex(item =>
+      [item.id, item.transactionId, item.trxId, item.transid, item.operationId]
+        .some(v => v !== undefined && v !== null && String(v).trim() === opStr)
     );
     if (idx === -1) throw new Error('العملية غير موجودة في سجل العميل.');
 
