@@ -427,6 +427,231 @@ export default async function handler(req, res) {
       });
     }
 
+    if (action === 'payments_report') {
+      const fromMs = Number(body.fromMs) || 0;
+      const toMs = Number(body.toMs) || Date.now();
+
+      const dir = await readCustomersDirectory(token);
+      let childList = (dir?.customers || [])
+        .filter((c) => c && String(c.parentAgentId || '').trim() === agentUid)
+        .map((c) => ({
+          uid: String(c.uid || '').trim(),
+          name: String(c.fullName || c.name || c.phoneNumber || 'عميل').trim(),
+        }))
+        .filter((c) => c.uid);
+
+      if (childList.length === 0) {
+        const qRes = await fetch(FIRESTORE_RUN_QUERY, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'users' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'parentAgentId' },
+                  op: 'EQUAL',
+                  value: { stringValue: agentUid },
+                },
+              },
+              limit: 500,
+            },
+          }),
+        });
+        const rows = await qRes.json();
+        if (Array.isArray(rows)) {
+          for (const r of rows) {
+            if (!r.document?.name) continue;
+            const u = docToJs(r.document);
+            childList.push({
+              uid: r.document.name.split('/').pop(),
+              name: String(u.fullName || u.name || u.phoneNumber || 'عميل').trim(),
+            });
+          }
+        }
+      }
+
+      const parseTxMs = (val) => {
+        if (!val) return null;
+        if (typeof val === 'number') return val;
+        const t = Date.parse(String(val));
+        return Number.isNaN(t) ? null : t;
+      };
+
+      const isCompletedTx = (tx) => {
+        const st = String(tx.s ?? tx.status ?? '').toLowerCase().trim();
+        const rd = String(tx.r ?? tx.readiness ?? '').toLowerCase().trim();
+        const combined = `${st} ${rd}`;
+        if (
+          combined.includes('فاشل') ||
+          combined.includes('ملغ') ||
+          combined.includes('مرفوض') ||
+          combined.includes('غير جاهز') ||
+          st === 'failed' ||
+          st === 'rejected' ||
+          st === 'cancelled'
+        ) {
+          return false;
+        }
+        return true;
+      };
+
+      const isCreditTx = (tx) => {
+        const dirVal = String(tx.dir ?? tx.direction ?? '').toLowerCase().trim();
+        if (dirVal === 'credit' || dirVal === 'in') return true;
+        if (dirVal === 'debit' || dirVal === 'out') return false;
+        const tRaw = String(tx.t ?? tx.transactionType ?? '');
+        return (
+          tRaw.includes('سند قبض') ||
+          tRaw.includes('تغذية') ||
+          tRaw.includes('إيداع') ||
+          tRaw.includes('استلام حوالة') ||
+          tRaw.includes('استرداد')
+        );
+      };
+
+      const accumulateInto = (totals, list) => {
+        let oldestMs = Infinity;
+        if (!Array.isArray(list)) return oldestMs;
+        for (const tx of list) {
+          if (!tx || typeof tx !== 'object') continue;
+          const ms = parseTxMs(tx.d ?? tx.date ?? tx.createdAt);
+          if (ms !== null && ms < oldestMs) oldestMs = ms;
+          if (!isCompletedTx(tx) || isCreditTx(tx)) continue;
+          if (ms === null || ms < fromMs || ms > toMs) continue;
+
+          const tRaw = String(tx.t ?? tx.transactionType ?? '');
+          if (
+            tRaw.includes('شراء كرت') ||
+            tRaw.includes('تحويل') ||
+            tRaw.includes('تغذية') ||
+            tRaw.includes('إيداع') ||
+            tRaw.includes('ايداع') ||
+            tRaw.includes('منظومة') ||
+            tRaw.includes('كهرباء') ||
+            tRaw.includes('ماء') ||
+            tRaw.includes('مياه') ||
+            tRaw.includes('ببجي') ||
+            tRaw.includes('فري فاير') ||
+            tRaw.includes('سحب')
+          ) {
+            continue;
+          }
+
+          const amt = Math.abs(Number(tx.a ?? tx.amount ?? 0) || 0);
+          const net = String(tx.net ?? tx.networkName ?? tx.network ?? '').toLowerCase().trim();
+          const op = String(tx.op ?? tx.operationType ?? tx.operatorName ?? '').toLowerCase().trim();
+          const text = `${net} ${op} ${tRaw.toLowerCase()}`.trim();
+
+          if (text.includes('فورجي') || text.includes('4g') || text.includes('yem4g')) {
+            totals['يمن فورجي'] += amt;
+          } else if (
+            text.includes('يمن موبايل') ||
+            text.includes('موبايل') ||
+            text.includes('yemen_mobile') ||
+            text.includes('yemen_north')
+          ) {
+            totals['يمن موبايل'] += amt;
+          } else if (text.includes('سبأ') || text.includes('سبا') || text.includes('saba')) {
+            totals['سبأفون'] += amt;
+          } else if (
+            tx.gameId == null &&
+            !text.includes('نيو') &&
+            !text.includes('ببجي') &&
+            !text.includes('لعبة') &&
+            (net === 'يو' ||
+              op.includes('تسديد يو') ||
+              text.includes('you') ||
+              /(^|\s)يو(\s|$)/.test(text))
+          ) {
+            totals['YOU'] += amt;
+          } else if (
+            net === 'واي' ||
+            op.includes('تسديد واي') ||
+            text.includes('why') ||
+            /(^|\s)واي(\s|$)/.test(text)
+          ) {
+            totals['واي'] += amt;
+          } else if (
+            text.includes('الإنترنت الأرضي') ||
+            text.includes('الانترنت الأرضي') ||
+            text.includes('الانترنت الارضي') ||
+            text.includes('انترنت') ||
+            text.includes('إنترنت') ||
+            text.includes('يمن نت') ||
+            text.includes('adsl') ||
+            net === 'النت'
+          ) {
+            totals['النت'] += amt;
+          } else if (
+            text.includes('الهاتف الثابت') ||
+            text.includes('ثابت') ||
+            text.includes('hatif')
+          ) {
+            totals['الثابت'] += amt;
+          } else if (text.includes('عدن') || text.includes('aden')) {
+            totals['عدن نت'] += amt;
+          }
+        }
+        return oldestMs;
+      };
+
+      const childrenResults = [];
+      for (let i = 0; i < childList.length; i += 10) {
+        const batch = childList.slice(i, i + 10);
+        const batchRes = await Promise.all(
+          batch.map(async (child) => {
+            const totals = {
+              'يمن موبايل': 0,
+              'سبأفون': 0,
+              'YOU': 0,
+              'واي': 0,
+              'الثابت': 0,
+              'النت': 0,
+              'عدن نت': 0,
+              'يمن فورجي': 0,
+            };
+            try {
+              const hRes = await fetch(
+                `${FIRESTORE_BASE}/users/${encodeURIComponent(child.uid)}/transactions/history`,
+                { headers: { Authorization: `Bearer ${token}` } }
+              );
+              if (hRes.ok) {
+                const hJson = await hRes.json();
+                const list = fromFsValue(hJson.fields?.list);
+                const oldestMs = accumulateInto(totals, list);
+                const activePart = Number(fromFsValue(hJson.fields?.activePart) || 0);
+                if (activePart >= 1 && oldestMs >= fromMs) {
+                  for (let p = activePart; p >= 1; p--) {
+                    const pRes = await fetch(
+                      `${FIRESTORE_BASE}/users/${encodeURIComponent(child.uid)}/transactions/history${p}`,
+                      { headers: { Authorization: `Bearer ${token}` } }
+                    );
+                    if (!pRes.ok) continue;
+                    const pJson = await pRes.json();
+                    const pList = fromFsValue(pJson.fields?.list);
+                    const pOldest = accumulateInto(totals, pList);
+                    if (pOldest < fromMs) break;
+                  }
+                }
+              }
+            } catch (_) {}
+            const grand = Object.values(totals).reduce((s, v) => s + v, 0);
+            return { uid: child.uid, name: child.name, totals, grand };
+          })
+        );
+        childrenResults.push(...batchRes);
+      }
+
+      return res.status(200).json({
+        success: true,
+        children: childrenResults,
+      });
+    }
+
     if (action === 'children_transactions') {
       const qRes = await fetch(FIRESTORE_RUN_QUERY, {
         method: 'POST',
