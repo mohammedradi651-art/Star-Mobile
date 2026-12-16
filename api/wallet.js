@@ -1213,12 +1213,16 @@ async function handleTransfer(uid, body) {
 async function handleCreditNetworkOwner(buyerUid, body) {
   const ownerUid = String(body.ownerUid || '').trim();
   const amt = roundMoney(body.netOwnerAmount ?? body.amount);
+  const grossPrice = roundMoney(body.cardPrice ?? 0);
+  const adminFee = grossPrice > 0 ? roundMoney(Math.max(0, grossPrice - amt)) : 0;
+  const categoryDepleted = body.categoryDepleted === true;
   const opId = String(body.operationId || '').trim();
   const networkName = String(body.networkName || 'شبكة محلية').trim();
   const className = String(body.className || '').trim();
   const cardNumber = String(body.cardNumber || '').trim();
   const buyerName = String(body.buyerName || '').trim();
   const buyerAccount = String(body.buyerAccount || '').trim();
+  const buyerLabel = buyerName || buyerAccount || 'عميل';
   if (!ownerUid || amt <= 0 || !opId) {
     throw new HttpError(400, 'بيانات إيداع مالك الشبكة غير مكتملة.');
   }
@@ -1313,10 +1317,19 @@ async function handleCreditNetworkOwner(buyerUid, body) {
     await sendUserDeviceNotification({
       uid: ownerUid,
       title: 'إيداع مبيعات الشبكة',
-      body: `تم إيداع مبلغ ${amt} ريال إلى رصيدك من مبيعات ${networkName} (${className}). رصيدك الحالي: ${txResult.newBalance} ريال.`,
+      body: `لكم قيمة 1 كرت مبلغ ${amt} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${cardNumber || opId}`,
       type: 'network_owner_credit',
-      data: { operationId: opId, amount: String(amt), networkName },
+      data: { operationId: opId, amount: String(amt), adminFee: String(adminFee), networkName, cardNumber },
     }).catch(() => {});
+    if (categoryDepleted) {
+      await sendUserDeviceNotification({
+        uid: ownerUid,
+        title: 'تنبيه نفاذ كروت الشبكة',
+        body: `الكروت في الشبكة / ${networkName} للفئة / ${className || 'المحددة'} قد نفذت`,
+        type: 'network_cards_depleted',
+        data: { networkName, className },
+      }).catch(() => {});
+    }
   }
   return txResult;
 }
