@@ -21,7 +21,7 @@ async function getDatastoreAccessToken() {
   const header = { alg: 'RS256', typ: 'JWT' };
   const claim = {
     iss: FCM_CONFIG.clientEmail,
-    scope: 'https://www.googleapis.com/auth/datastore',
+    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
     aud: 'https://oauth2.googleapis.com/token',
     exp: now + 3600,
     iat: now,
