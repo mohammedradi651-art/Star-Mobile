@@ -122,6 +122,7 @@ export async function sendUserDeviceNotification({
       title: String(title || ''),
       body: String(body || ''),
       type: String(type || 'device_approved'),
+      tag: String(data?.tag || `${type || 'notif'}_${Date.now()}_${Math.floor(Math.random() * 1000)}`),
       click_action: 'FLUTTER_NOTIFICATION_CLICK',
     };
     for (const [k, v] of Object.entries(data || {})) {
