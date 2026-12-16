@@ -1343,6 +1343,367 @@ async function handleCreditNetworkOwner(buyerUid, body) {
   return txResult;
 }
 
+async function handlePurchaseLocalNetworkCard(buyerUid, body) {
+  const networkId = String(body.networkId || '').trim();
+  const cleanId = networkId.replace(/^local_/, '').trim();
+  const classId = String(body.classId || '').trim();
+  const qty = Math.min(20, Math.max(1, parseInt(body.quantity ?? 1, 10) || 1));
+  const opId = String(body.operationId || '').trim();
+  const networkName = String(body.networkName || 'شبكة محلية').trim();
+  const className = String(body.className || '').trim();
+  if (!cleanId || !classId || !opId) {
+    throw new HttpError(400, 'بيانات شراء الكرت غير مكتملة.');
+  }
+
+  const isSelf = cleanId === buyerUid;
+  const nowDate = new Date().toISOString();
+  const opKey = `purchase_local_${opId}`;
+
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
+    const buyerPath = `users/${buyerUid}`;
+    const buyerHistoryPath = `users/${buyerUid}/transactions/history`;
+    const opsPath = `users/${buyerUid}/wallet_ops/ops`;
+    const netPath = `users/${cleanId}/local_networks/${cleanId}`;
+    const cardsPath = `users/${cleanId}/local_networks/${cleanId}/cards_data/cards`;
+    const appCfgPath = 'Lineage/app_config';
+
+    const reads = [
+      getDocInTx(accessToken, buyerPath, tx),
+      getDocInTx(accessToken, buyerHistoryPath, tx),
+      getDocInTx(accessToken, opsPath, tx),
+      getDocInTx(accessToken, netPath, tx),
+      getDocInTx(accessToken, cardsPath, tx),
+      getDocInTx(accessToken, appCfgPath, tx),
+    ];
+    if (!isSelf) {
+      reads.push(getDocInTx(accessToken, `users/${cleanId}`, tx));
+      reads.push(getDocInTx(accessToken, `users/${cleanId}/transactions/history`, tx));
+    }
+
+    const [
+      buyerData,
+      buyerHistory,
+      opsDoc,
+      netDoc,
+      cardsDoc,
+      appCfg,
+      otherOwnerData,
+      otherOwnerHistory,
+    ] = await Promise.all(reads);
+
+    if (!buyerData) throw new HttpError(404, 'حساب العميل غير موجود.');
+    const existingOp = Array.isArray(opsDoc?.items)
+      ? opsDoc.items.find((it) => it && it.key === opKey)
+      : opsDoc?.items?.[opKey];
+    if (existingOp?.response) {
+      return { writes: [], response: existingOp.response, replay: true };
+    }
+
+    if (netDoc?.isSalesPaused === true) {
+      throw new HttpError(400, 'مبيعات الكروت لهذه الشبكة متوقفة حالياً من قبل إدارة الشبكة.');
+    }
+
+    const rawCards = Array.isArray(cardsDoc?.cards) ? cardsDoc.cards : [];
+    const cards = rawCards.map((c) => (c && typeof c === 'object' ? { ...c } : c));
+    const availableIndices = [];
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      if (!c || typeof c !== 'object') continue;
+      const catId = String(c.cat ?? c.categoryId ?? c.id ?? '');
+      const catName = String(c.categoryName ?? c.name ?? '');
+      const matchesClass = catId === classId || catName === classId;
+      const isAvailable = c.u !== true && c.isUsed !== true;
+      if (matchesClass && isAvailable) availableIndices.push(i);
+    }
+
+    if (availableIndices.length === 0) {
+      throw new HttpError(400, 'نفذت كروت هذه الفئة، يرجى المحاولة لاحقاً.');
+    }
+    if (availableIndices.length < qty) {
+      throw new HttpError(
+        400,
+        `الكمية المطلوبة (${qty}) غير متوفرة، المتبقي حالياً في هذه الفئة (${availableIndices.length}) كرت فقط.`
+      );
+    }
+
+    const feePct = Number(appCfg?.networkOwnerFeePercent ?? 10);
+    const netRatio = Math.max(0, Math.min(1, (100 - feePct) / 100));
+    const depletedAfter = availableIndices.length === qty;
+    const soldAt = nowDate;
+
+    const orders = [];
+    let totalFacePrice = 0;
+    let totalNetOwner = 0;
+
+    for (let k = 0; k < qty; k++) {
+      const card = cards[availableIndices[k]];
+      const face = roundMoney(card.p ?? card.price ?? body.unitPrice ?? 0);
+      const netAmt = roundMoney(face * netRatio);
+      card.u = true;
+      card.isUsed = true;
+      card.soldAt = soldAt;
+      card.net = netAmt;
+      card.feePct = feePct;
+      card.creditedToOwner = true;
+
+      totalFacePrice = roundMoney(totalFacePrice + face);
+      totalNetOwner = roundMoney(totalNetOwner + netAmt);
+
+      orders.push({
+        transactionId: String(Math.floor(10000000 + Math.random() * 90000000)),
+        cardNumber: String(card.c ?? card.cardNo ?? ''),
+        cardPassword: '',
+        price: face,
+        isCategoryDepleted: depletedAfter,
+      });
+    }
+
+    const buyerPrevBal = roundMoney(buyerData.balance ?? 0);
+    if (buyerPrevBal < totalFacePrice) {
+      throw new HttpError(400, 'رصيدك غير كافٍ لإتمام هذه العملية.');
+    }
+
+    const cardsList = orders.map((o) => ({
+      cardNumber: o.cardNumber,
+      cardPassword: o.cardPassword,
+    }));
+    const joinedCards = orders
+      .map((o) => o.cardNumber)
+      .filter(Boolean)
+      .join(', ');
+    const buyerName = String(
+      body.buyerName || buyerData.fullName || buyerData.name || ''
+    ).trim();
+    const buyerAccount = String(
+      body.buyerAccount || buyerData.accountNumber || buyerData.phoneNumber || ''
+    ).trim();
+    const adminFee = roundMoney(Math.max(0, totalFacePrice - totalNetOwner));
+
+    const buyerAfterDebit = roundMoney(buyerPrevBal - totalFacePrice);
+    const buyerEntry = buildHistoryEntry({
+      txId: opId,
+      transactionType: 'شراء كرت شبكة',
+      amount: totalFacePrice,
+      previousBalance: buyerPrevBal,
+      newBalance: buyerAfterDebit,
+      extraData: {
+        status: 'completed',
+        readiness: 'جاهز',
+        direction: 'debit',
+        networkName,
+        className,
+        cardNumber: joinedCards,
+        cards: cardsList,
+        quantity: qty,
+        notes: `${networkName} - ${className}${qty > 1 ? ` (×${qty})` : ''}`,
+      },
+    });
+
+    const ownerPrevBal = isSelf
+      ? buyerAfterDebit
+      : roundMoney(otherOwnerData?.balance ?? 0);
+    const ownerNewBal = roundMoney(ownerPrevBal + totalNetOwner);
+    const ownerEntry = buildHistoryEntry({
+      txId: opId,
+      transactionType: 'إيداع رصيد الشبكة',
+      amount: totalNetOwner,
+      previousBalance: ownerPrevBal,
+      newBalance: ownerNewBal,
+      extraData: {
+        status: 'completed',
+        readiness: 'جاهز',
+        direction: 'credit',
+        networkName,
+        className,
+        cardNumber: joinedCards,
+        buyerName,
+        buyerAccount,
+        note: `إيداع مبيعات ${qty} كرت ${className} (${networkName})`,
+      },
+    });
+
+    const buyerList = Array.isArray(buyerHistory?.list) ? [...buyerHistory.list] : [];
+    buyerList.push(buyerEntry);
+
+    const writes = [
+      {
+        update: {
+          name: docName(cardsPath),
+          fields: {
+            cards: toFirestoreValue(cards),
+            updatedAt: toFirestoreValue(new Date()),
+          },
+        },
+        updateMask: { fieldPaths: ['cards', 'updatedAt'] },
+      },
+    ];
+
+    if (isSelf) {
+      buyerList.push(ownerEntry);
+      writes.push(
+        {
+          update: {
+            name: docName(buyerPath),
+            fields: { balance: toFirestoreValue(ownerNewBal) },
+          },
+          updateMask: { fieldPaths: ['balance'] },
+          currentDocument: { exists: true },
+        },
+        {
+          update: {
+            name: docName(buyerHistoryPath),
+            fields: {
+              lastUpdated: toFirestoreValue(nowDate),
+              schema: toFirestoreValue('compact_v1'),
+              list: toFirestoreValue(buyerList),
+            },
+          },
+          updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+        }
+      );
+    } else {
+      const ownerList = Array.isArray(otherOwnerHistory?.list)
+        ? [...otherOwnerHistory.list]
+        : [];
+      ownerList.push(ownerEntry);
+      writes.push(
+        {
+          update: {
+            name: docName(buyerPath),
+            fields: { balance: toFirestoreValue(buyerAfterDebit) },
+          },
+          updateMask: { fieldPaths: ['balance'] },
+          currentDocument: { exists: true },
+        },
+        {
+          update: {
+            name: docName(buyerHistoryPath),
+            fields: {
+              lastUpdated: toFirestoreValue(nowDate),
+              schema: toFirestoreValue('compact_v1'),
+              list: toFirestoreValue(buyerList),
+            },
+          },
+          updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+        },
+        {
+          update: {
+            name: docName(`users/${cleanId}`),
+            fields: { balance: toFirestoreValue(ownerNewBal) },
+          },
+          updateMask: { fieldPaths: ['balance'] },
+          currentDocument: { exists: true },
+        },
+        {
+          update: {
+            name: docName(`users/${cleanId}/transactions/history`),
+            fields: {
+              lastUpdated: toFirestoreValue(nowDate),
+              schema: toFirestoreValue('compact_v1'),
+              list: toFirestoreValue(ownerList),
+            },
+          },
+          updateMask: { fieldPaths: ['lastUpdated', 'schema', 'list'] },
+        }
+      );
+    }
+
+    const response = {
+      ok: true,
+      orders,
+      totalFacePrice,
+      newBalance: isSelf ? ownerNewBal : buyerAfterDebit,
+      ownerUid: cleanId,
+      ownerNewBalance: ownerNewBal,
+      totalNetOwner,
+      adminFee,
+      cardCount: qty,
+      categoryDepleted: depletedAfter,
+      joinedCards,
+      buyerName,
+      buyerAccount,
+      _buyerEntry: buyerEntry,
+    };
+
+    writes.push(
+      buildWalletOperationsWrite(opsPath, opsDoc, opKey, {
+        action: 'purchase_local_network_card',
+        operationId: opId,
+        buyerUid,
+        ownerUid: cleanId,
+        amount: totalFacePrice,
+        response: {
+          ok: true,
+          orders,
+          totalFacePrice,
+          newBalance: response.newBalance,
+          cardCount: qty,
+          categoryDepleted: depletedAfter,
+        },
+        createdAt: nowDate,
+      })
+    );
+
+    return { writes, response };
+  });
+
+  if (txResult?.ok && !txResult?.replay) {
+    const buyerEntry = txResult._buyerEntry;
+    if (buyerEntry) delete txResult._buyerEntry;
+    const ownerNewBal = txResult.ownerNewBalance;
+    const totalNetOwner = txResult.totalNetOwner;
+    const adminFee = txResult.adminFee;
+    const joinedCards = txResult.joinedCards || '';
+    const buyerLabel = txResult.buyerName || txResult.buyerAccount || 'عميل';
+
+    await updateDirectoryBalance(buyerUid, txResult.newBalance).catch(() => null);
+    if (!isSelf) {
+      await updateDirectoryBalance(cleanId, ownerNewBal).catch(() => null);
+    }
+    if (buyerEntry) {
+      await pushRecentTransaction({
+        ...buyerEntry,
+        customerId: buyerUid,
+        customerName: txResult.buyerName || '',
+      }).catch(() => null);
+    }
+
+    const accessToken = await getDatastoreAccessToken();
+    await sendUserDeviceNotification({
+      accessToken,
+      projectId: FIREBASE_CONFIG.projectId,
+      firestoreBase: FIREBASE_CONFIG.baseUrl,
+      uid: cleanId,
+      title: 'إيداع مبيعات الشبكة',
+      body: `لكم قيمة ${qty} كرت مبلغ ${totalNetOwner} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${joinedCards || opId}`,
+      type: 'network_owner_credit',
+      data: {
+        operationId: opId,
+        amount: String(totalNetOwner),
+        adminFee: String(adminFee),
+        cardCount: String(qty),
+        networkName,
+        cardNumber: joinedCards,
+      },
+    }).catch(() => {});
+
+    if (txResult.categoryDepleted) {
+      await sendUserDeviceNotification({
+        accessToken,
+        projectId: FIREBASE_CONFIG.projectId,
+        firestoreBase: FIREBASE_CONFIG.baseUrl,
+        uid: cleanId,
+        title: 'تنبيه نفاذ كروت الشبكة',
+        body: `الكروت في الشبكة / ${networkName} للفئة / ${className || 'المحددة'} قد نفذت`,
+        type: 'network_cards_depleted',
+        data: { networkName, className },
+      }).catch(() => {});
+    }
+  }
+
+  return txResult;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -1388,6 +1749,10 @@ export default async function handler(req, res) {
     }
     if (action === 'credit_network_owner') {
       const result = await handleCreditNetworkOwner(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'purchase_local_network_card') {
+      const result = await handlePurchaseLocalNetworkCard(authUser.uid, body);
       return res.status(200).json(result);
     }
 

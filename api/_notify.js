@@ -118,18 +118,21 @@ export async function sendUserDeviceNotification({
 
   if (!fcmToken || !projectId) return;
   try {
+    const uniqueTag = String(
+      data?.tag || `${type || 'notif'}_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+    );
     const strData = {
       title: String(title || ''),
       body: String(body || ''),
       type: String(type || 'device_approved'),
-      tag: String(data?.tag || `${type || 'notif'}_${Date.now()}_${Math.floor(Math.random() * 1000)}`),
+      tag: uniqueTag,
       click_action: 'FLUTTER_NOTIFICATION_CLICK',
     };
     for (const [k, v] of Object.entries(data || {})) {
       if (v !== undefined && v !== null) strData[k] = String(v);
     }
 
-    await fetch(
+    const fcmRes = await fetch(
       `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
       {
         method: 'POST',
@@ -150,6 +153,7 @@ export async function sendUserDeviceNotification({
                 channel_id: 'starmobile_notifications_channel',
                 icon: 'ic_notification',
                 sound: 'default',
+                tag: uniqueTag,
                 notification_priority: 'PRIORITY_MAX',
                 default_sound: true,
                 default_vibrate_timings: true,
@@ -162,6 +166,9 @@ export async function sendUserDeviceNotification({
         }),
       }
     );
+    if (!fcmRes.ok) {
+      console.warn('[_notify] FCM error:', fcmRes.status, await fcmRes.text().catch(() => ''));
+    }
   } catch (e) {
     console.warn('[_notify] Failed sending FCM push:', e?.message || e);
   }
