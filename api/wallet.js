@@ -1230,7 +1230,7 @@ async function handleCreditNetworkOwner(buyerUid, body) {
 
   const nowDate = new Date().toISOString();
   const opKey = `netowner_${opId}`;
-  const txResult = await runCommitTransaction(async (accessToken, tx) => {
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
     const ownerPath = `users/${ownerUid}`;
     const ownerHistoryPath = `users/${ownerUid}/transactions/history`;
     const opsPath = `users/${ownerUid}/wallet_ops/ops`;
@@ -1240,7 +1240,9 @@ async function handleCreditNetworkOwner(buyerUid, body) {
       getDocInTx(accessToken, opsPath, tx),
     ]);
     if (!ownerData) throw new HttpError(404, 'حساب مالك الشبكة غير موجود.');
-    const existingOp = opsDoc?.items?.[opKey];
+    const existingOp = Array.isArray(opsDoc?.items)
+      ? opsDoc.items.find((it) => it && it.key === opKey)
+      : opsDoc?.items?.[opKey];
     if (existingOp?.response) {
       return { writes: [], response: existingOp.response, replay: true };
     }
