@@ -8,6 +8,7 @@ import {
 } from './_auth.js';
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
+import { updateDirectoryBalance, updateRecentTransactionStatus } from './_customers-directory.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -1293,6 +1294,7 @@ export default async function handler(req, res) {
       if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit')) {
         return res.status(200).send('OK (Deposit ignored in success notification)');
       }
+      await updateRecentTransactionStatus(finalTransid, 'completed', null).catch(() => null);
       if (shouldSendNotification) {
         const tpl = resolveNotificationTemplate(
           msgCfg,
@@ -1328,6 +1330,7 @@ export default async function handler(req, res) {
 
     if (isFailed) {
       let userFcmToken = null;
+      let refundedNewBalance = null;
       const alreadyRefundedBefore = Boolean(prevHistoryItem?.refunded);
 
       if (amount > 0 && !alreadyRefundedBefore) {
@@ -1377,6 +1380,7 @@ export default async function handler(req, res) {
             });
             if (commitRes.status === 409 && attempt < 2) continue;
             if (commitRes.ok) {
+              refundedNewBalance = newBalance;
               console.log(`[AlQahoum Webhook] Refunded ${amount} YER to ${targetUid}. New balance: ${newBalance}`);
             }
             break;
@@ -1385,6 +1389,10 @@ export default async function handler(req, res) {
           console.warn('[AlQahoum Webhook] Atomic refund error:', refundErr?.message || refundErr);
         }
       }
+      if (refundedNewBalance !== null) {
+        await updateDirectoryBalance(targetUid, refundedNewBalance).catch(() => null);
+      }
+      await updateRecentTransactionStatus(finalTransid, 'failed', refundedNewBalance).catch(() => null);
 
       if (shouldSendNotification) {
         const tpl = resolveNotificationTemplate(

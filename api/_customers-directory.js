@@ -199,3 +199,47 @@ export async function pushRecentTransaction(entry, tokenOverride = null) {
     });
   } catch (_) {}
 }
+
+export async function updateRecentTransactionStatus(opId, status, newBalance = null, tokenOverride = null) {
+  const cleanId = String(opId || '').trim();
+  if (!cleanId) return;
+  try {
+    const { baseUrl } = getFirebaseConfig();
+    const token = tokenOverride || (await getDirectoryAccessToken());
+    const url = `${baseUrl}/Lineage/recent_transactions`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return;
+    const doc = await res.json();
+    const list = fromFsVal(doc.fields?.list);
+    if (!Array.isArray(list) || list.length === 0) return;
+    let changed = false;
+    const readiness = status === 'completed' ? 'جاهز' : (status === 'failed' ? 'فاشلة' : 'قيد الانتظار');
+    const updated = list.map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const itemId = String(item.id || item.trxId || item.transid || item.operationId || '').trim();
+      if (itemId !== cleanId) return item;
+      changed = true;
+      return {
+        ...item,
+        s: status,
+        status,
+        r: readiness,
+        readiness,
+        ...(newBalance !== null && Number.isFinite(Number(newBalance))
+          ? { nb: Number(newBalance), newBalance: Number(newBalance) }
+          : {}),
+      };
+    });
+    if (!changed) return;
+    await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          list: toFsVal(updated),
+          updatedAt: toFsVal(new Date().toISOString()),
+        },
+      }),
+    });
+  } catch (_) {}
+}

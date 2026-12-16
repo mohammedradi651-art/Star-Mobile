@@ -755,6 +755,19 @@ class FirebaseService {
           liveCustomer.governorate = uf.governorate?.stringValue || liveCustomer.governorate || '';
           liveCustomer.district = uf.district?.stringValue || uf.city?.stringValue || liveCustomer.district || '';
           liveCustomer.createdAt = uf.createdAt?.timestampValue || uf.createdAt?.stringValue || uf.registrationDate?.stringValue || liveCustomer.createdAt || '';
+          if (customer && Math.abs(Number(customer.balance || 0) - Number(liveCustomer.balance || 0)) > 0.001) {
+            customer.balance = liveCustomer.balance;
+            this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}.balance&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  items: { mapValue: { fields: { [uid]: { mapValue: { fields: { balance: this._toFirestoreValue(liveCustomer.balance), updatedAt: { stringValue: new Date().toISOString() } } } } } } },
+                  updatedAt: { stringValue: new Date().toISOString() }
+                }
+              })
+            }).catch(() => {});
+          }
         }
       } catch (e) {
         console.warn('Could not fetch live customer doc:', e);
@@ -3910,6 +3923,18 @@ class FirebaseService {
         })
       });
       if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
+      const stCust = (this.engine?.getState?.()?.customers || []).find(c => String(c.uid || c.id) === String(uid));
+      if (stCust) stCust.balance = updatedBalance;
+      this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}.balance&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            items: { mapValue: { fields: { [uid]: { mapValue: { fields: { balance: this._toFirestoreValue(updatedBalance), updatedAt: { stringValue: new Date().toISOString() } } } } } } },
+            updatedAt: { stringValue: new Date().toISOString() }
+          }
+        })
+      }).catch(() => {});
     }
 
     const patchHistRes = await this._authFetch(historyUrl, {
@@ -3925,6 +3950,44 @@ class FirebaseService {
       })
     });
     if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة العملية (${patchHistRes.status})`);
+
+    try {
+      const recUrl = `${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`;
+      const recRes = await this._authFetch(recUrl);
+      if (recRes.ok) {
+        const recDoc = await recRes.json();
+        const recList = this._fromFirestoreValue(recDoc.fields?.list);
+        if (Array.isArray(recList)) {
+          let recChanged = false;
+          const updatedRecList = recList.map(item => {
+            if (!item || typeof item !== 'object') return item;
+            const itemId = String(item.id || item.trxId || item.transid || item.operationId || '').trim();
+            if (itemId !== String(opId).trim()) return item;
+            recChanged = true;
+            return {
+              ...item,
+              s: targetStatus,
+              status: targetStatus,
+              r: readinessLabel,
+              readiness: readinessLabel,
+              ...(balanceDelta !== 0 ? { nb: updatedBalance, newBalance: updatedBalance } : {})
+            };
+          });
+          if (recChanged) {
+            await this._authFetch(recUrl, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  list: this._toFirestoreValue(updatedRecList),
+                  updatedAt: { stringValue: new Date().toISOString() }
+                }
+              })
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch (_) {}
 
     if (targetStatus === 'completed') {
       await fetch('/api/webhook', {

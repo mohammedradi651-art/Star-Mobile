@@ -861,7 +861,7 @@ class AppController {
           const newTotal = Number(metaTotal) || 0;
           st.accounts.cachedCustomersTotal = newTotal;
           st.accounts.useRemoteSummaryCustomers = false;
-          if (Math.abs(newTotal - prevTotal) > 0.001) {
+          if (this.firebase._summaryLoaded && Math.abs(newTotal - prevTotal) > 0.001) {
             this.firebase.saveFinanceSummary({ customersTotal: newTotal }).catch(() => null);
           }
         }
