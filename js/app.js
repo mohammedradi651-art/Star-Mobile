@@ -5601,7 +5601,7 @@ class AppController {
         enabled: true,
         label: 'شراء كرت شبكة (عند إدخال رقم هاتف)',
         varsHint: '{network} , {card} , {amount} , {balance}',
-        text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال، رصيدكم الحالي: {balance} ريال'
+        text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال'
       },
       admin_credit: {
         enabled: true,

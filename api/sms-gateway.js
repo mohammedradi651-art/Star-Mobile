@@ -49,7 +49,7 @@ export const DEFAULT_SMS_TEMPLATES = {
   network_card: {
     enabled: true,
     label: 'شراء كرت شبكة (عند إدخال رقم هاتف)',
-    text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال، رصيدكم الحالي: {balance} ريال',
+    text: 'تم شراء كرت {network} بنجاح، رقم الكرت: {card}، قيمة الكرت: {amount} ريال',
   },
   admin_credit: {
     enabled: false,
@@ -67,7 +67,7 @@ let cachedToken = null;
 let cachedTokenExp = 0;
 let cachedTemplates = null;
 let cachedTemplatesAt = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 async function getAccessToken() {
   const now = Math.floor(Date.now() / 1000);
@@ -162,7 +162,7 @@ async function getTemplatesCached(token, forceRefresh = false) {
     }
     if (cachedTemplates) return cachedTemplates;
 
-    return DEFAULT_SMS_TEMPLATES;
+    return await templatesRefreshPromise;
   }
   return fetchAndCacheTemplates(token);
 }
