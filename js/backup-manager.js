@@ -49,7 +49,7 @@
     }
 
     async render(app) {
-      const pageContent = document.getElementById('pageContent');
+      const pageContent = document.getElementById('pageContentContainer');
       if (!pageContent) return;
 
       pageContent.innerHTML = `
