@@ -715,6 +715,10 @@ class AppController {
             </button>
           `;
         }
+        if (!showCustomer) {
+          const delBtn = `<button class="btn-bank-action" style="color:#dc2626; border-color:rgba(220,38,38,0.4); background:rgba(220,38,38,0.08); padding:3px 7px; font-size:11px;" title="حذف العملية من الكشف والموحد" onclick="app.deleteCustomerTransactionFromStatement('${opUid}', '${opId}')"><i class="fa-solid fa-trash-can"></i></button>`;
+          actionHtml = `<div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">${actionHtml}${delBtn}</div>`;
+        }
       }
 
       const currentBalVal = Number(op.sourceBalanceAfter !== undefined ? op.sourceBalanceAfter : (op.sourceBalanceBefore || 0));
@@ -1802,6 +1806,25 @@ class AppController {
     `;
 
     document.getElementById('customerDetailModalBody').innerHTML = modalContent;
+  }
+
+  async deleteCustomerTransactionFromStatement(uid, opId) {
+    const ok = await window.showAppConfirm('هل تريد حذف هذه العملية نهائياً من كشف حساب العميل ومن آخر العمليات (الموحد)؟', 'حذف العملية', 'danger');
+    if (!ok) return;
+    try {
+      await this.firebase.deleteCustomerTransaction(uid, opId);
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+      window.showToast('تم حذف العملية من كشف العميل والموحد بنجاح.', 'success');
+      if (document.getElementById('customerDetailModal')?.classList.contains('active')) {
+        await this.showCustomerDetails(uid);
+      }
+      if (this.currentView === 'dashboard') {
+        this.navigate('dashboard');
+      }
+    } catch (err) {
+      window.showToast(err.message || 'تعذر حذف العملية', 'error');
+    }
   }
 
   async approvePendingDeposit(uid, opId) {
@@ -5122,6 +5145,7 @@ class AppController {
                 <th style="padding:7px; text-align:center; font-size:12px;">النسبة</th>
                 <th style="padding:7px; text-align:center; font-size:12px;">التحصيل</th>
                 <th style="padding:7px; text-align:center; font-size:12px;">العمولة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">حذف</th>
               </tr>
             </thead>
             <tbody>
@@ -5131,6 +5155,11 @@ class AppController {
                   <td style="padding:7px; text-align:center;">${s.rate}</td>
                   <td style="padding:7px; text-align:center;">${s.collection}</td>
                   <td style="padding:7px; text-align:center; font-weight:800;">${s.commission}</td>
+                  <td style="padding:7px; text-align:center;">
+                    <button type="button" onclick="app.deleteAdvCommissionService('${uid}', 'daily', '${g.dayKey}', '${encodeURIComponent(s.service)}', ${Number(s.rate || 0)})" style="background:rgba(239,68,68,0.08); color:#dc2626; border:1px solid rgba(239,68,68,0.35); border-radius:6px; padding:3px 8px; font-size:11px; cursor:pointer;" title="حذف هذه الخدمة">
+                      <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -5160,6 +5189,7 @@ class AppController {
                 <th style="padding:7px; text-align:center; font-size:12px;">النسبة</th>
                 <th style="padding:7px; text-align:center; font-size:12px;">التحصيل</th>
                 <th style="padding:7px; text-align:center; font-size:12px;">العمولة</th>
+                <th style="padding:7px; text-align:center; font-size:12px;">حذف</th>
               </tr>
             </thead>
             <tbody>
@@ -5169,6 +5199,11 @@ class AppController {
                   <td style="padding:7px; text-align:center;">${s.rate}</td>
                   <td style="padding:7px; text-align:center;">${s.collection}</td>
                   <td style="padding:7px; text-align:center; font-weight:800;">${s.commission}</td>
+                  <td style="padding:7px; text-align:center;">
+                    <button type="button" onclick="app.deleteAdvCommissionService('${uid}', 'monthly', '${m.month || ''}', '${encodeURIComponent(s.service)}', ${Number(s.rate || 0)})" style="background:rgba(239,68,68,0.08); color:#dc2626; border:1px solid rgba(239,68,68,0.35); border-radius:6px; padding:3px 8px; font-size:11px; cursor:pointer;" title="حذف هذه الخدمة">
+                      <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -5232,6 +5267,30 @@ class AppController {
   toggleAdvSubRow(rowId) {
     const el = document.getElementById(rowId);
     if (el) el.style.display = el.style.display === 'none' ? 'table-row' : 'none';
+  }
+
+  async deleteAdvCommissionService(uid, mode, key, serviceEncoded, rate) {
+    const service = decodeURIComponent(serviceEncoded || '');
+    const ok = await window.showAppConfirm(`هل تريد حذف "${service}" من تفاصيل العمولة (${key})؟`, 'حذف تفاصيل العمولة', 'danger');
+    if (!ok) return;
+    try {
+      await this.firebase.deleteCommissionServiceItem(uid, {
+        mode,
+        dayKey: mode === 'daily' ? key : '',
+        month: mode === 'monthly' ? key : '',
+        service,
+        rate
+      });
+      const fresh = await this.firebase.fetchCustomerCommissionDetails(uid);
+      if (this._advAgentDetailsMap?.[uid]) {
+        this._advAgentDetailsMap[uid].details = fresh;
+      }
+      this._selectedAdvDetailMode = mode;
+      this.openAdvCustomerDetails(uid);
+      window.showToast(`تم حذف "${service}" بنجاح.`, 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حذف الخدمة', 'error');
+    }
   }
 
   _formatAdvRatePreviewHtml(rawVal) {

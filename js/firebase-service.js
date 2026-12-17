@@ -286,7 +286,7 @@ class FirebaseService {
                       updatedAt: new Date().toISOString()
                     };
                     missingFields[mapped.uid] = this._toFirestoreValue(entry);
-                    fieldPaths.push(`updateMask.fieldPaths=items.${encodeURIComponent(mapped.uid)}`);
+                    fieldPaths.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${mapped.uid}\``)}`);
                   }
                 }
                 if (fieldPaths.length > 0) {
@@ -757,7 +757,8 @@ class FirebaseService {
           liveCustomer.createdAt = uf.createdAt?.timestampValue || uf.createdAt?.stringValue || uf.registrationDate?.stringValue || liveCustomer.createdAt || '';
           if (customer && Math.abs(Number(customer.balance || 0) - Number(liveCustomer.balance || 0)) > 0.001) {
             customer.balance = liveCustomer.balance;
-            this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}.balance&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+            const uidPath = encodeURIComponent(`items.\`${uid}\``);
+            this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=${uidPath}.balance&updateMask.fieldPaths=${uidPath}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -1072,11 +1073,12 @@ class FirebaseService {
     try {
       const entries = Object.entries(patch);
       if (entries.length === 0) return;
-      const masks = entries.map(([k]) => `updateMask.fieldPaths=items.${encodeURIComponent(uid)}.${encodeURIComponent(k)}`).join('&');
+      const uidPath = encodeURIComponent(`items.\`${uid}\``);
+      const masks = entries.map(([k]) => `updateMask.fieldPaths=${uidPath}.${encodeURIComponent(`\`${k}\``)}`).join('&');
       const fields = {};
       entries.forEach(([k, v]) => { fields[k] = this._toFirestoreValue(v); });
       fields.updatedAt = this._toFirestoreValue(new Date().toISOString());
-      const url = `${this.baseUrl}/Lineage/customers_directory?${masks}&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
+      const url = `${this.baseUrl}/Lineage/customers_directory?${masks}&updateMask.fieldPaths=${uidPath}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
       await this._authFetch(url, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1150,7 +1152,72 @@ class FirebaseService {
               } catch (_) {}
             }));
           }
-          return sliced.map(item => {
+          const pendingItems = sliced.filter(it => {
+            const st = this._normalizeTxStatus(it?.s || it?.status, it?.r || it?.readiness);
+            return st === 'pending' && String(it?.customerId || it?.uid || '').trim();
+          });
+          let healedAny = false;
+          if (pendingItems.length > 0) {
+            const pendingUids = [...new Set(pendingItems.map(it => String(it.customerId || it.uid || '').trim()).filter(Boolean))].slice(0, 6);
+            const historyByUid = {};
+            await Promise.all(pendingUids.map(async (pUid) => {
+              try {
+                const hRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(pUid)}/transactions/history?key=${this.apiKey}`);
+                if (hRes.ok) {
+                  const hDoc = await hRes.json();
+                  const hList = this._fromFirestoreValue(hDoc.fields?.list);
+                  if (Array.isArray(hList)) historyByUid[pUid] = hList;
+                }
+              } catch (_) {}
+            }));
+            for (let idx = 0; idx < list.length; idx++) {
+              const it = list[idx];
+              if (!it || typeof it !== 'object') continue;
+              const pUid = String(it.customerId || it.uid || '').trim();
+              const hList = historyByUid[pUid];
+              if (!hList) continue;
+              const st = this._normalizeTxStatus(it.s || it.status, it.r || it.readiness);
+              if (st !== 'pending') continue;
+              const itIds = [it.id, it.trxId, it.transid, it.operationId, it.rcpt].map(v => String(v || '').trim()).filter(Boolean);
+              if (itIds.length === 0) continue;
+              const realEntry = hList.find(h => {
+                if (!h || typeof h !== 'object') return false;
+                const hIds = [h.id, h.trxId, h.transid, h.operationId, h.rcpt].map(v => String(v || '').trim()).filter(Boolean);
+                return hIds.some(hid => itIds.includes(hid));
+              });
+              if (!realEntry) continue;
+              const realSt = this._normalizeTxStatus(realEntry.s || realEntry.status, realEntry.r || realEntry.readiness);
+              if (realSt !== 'pending') {
+                const realReadiness = realSt === 'completed' ? 'جاهز' : 'فاشلة';
+                list[idx] = {
+                  ...it,
+                  ...realEntry,
+                  customerId: pUid,
+                  customerName: it.customerName || '',
+                  accountNumber: it.accountNumber || '',
+                  s: realSt,
+                  status: realSt,
+                  r: realReadiness,
+                  readiness: realReadiness,
+                };
+                healedAny = true;
+              }
+            }
+            if (healedAny) {
+              this._authFetch(`${this.baseUrl}/Lineage/recent_transactions?updateMask.fieldPaths=list&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  fields: {
+                    list: this._toFirestoreValue(list),
+                    updatedAt: this._toFirestoreValue(new Date().toISOString())
+                  }
+                })
+              }).catch(() => {});
+            }
+          }
+          const finalSliced = list.slice(0, limit);
+          return finalSliced.map(item => {
             const uid = String(item.customerId || item.uid || '').trim();
             const rawName = String(item.customerName || '').trim();
             const resolvedName = (rawName && rawName !== uid) ? rawName : (nameByUid[uid] || rawName);
@@ -2607,14 +2674,60 @@ class FirebaseService {
     this.engine.saveState(state);
     await this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after delete:', e));
     try {
-      const delDirUrl = `${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`;
-      await this._authFetch(delDirUrl, {
+      const delMasks = [`updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\``)}`];
+      if (customerId && String(customerId) !== String(uid)) {
+        delMasks.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${customerId}\``)}`);
+      }
+      delMasks.push('updateMask.fieldPaths=updatedAt');
+      const delDirUrl = `${this.baseUrl}/Lineage/customers_directory?${delMasks.join('&')}`;
+      const delDirRes = await fetch(delDirUrl, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Authorization': `Bearer ${adminToken}`,
+          'Content-Type': 'application/json'
+        },
         body: JSON.stringify({ fields: { updatedAt: this._toFirestoreValue(new Date().toISOString()) } })
       });
+      if (!delDirRes.ok) {
+        const errTxt = await delDirRes.text().catch(() => '');
+        console.warn('Direct directory PATCH delete failed, falling back to full map update:', delDirRes.status, errTxt);
+        const dirGet = await fetch(`${this.baseUrl}/Lineage/customers_directory`, {
+          headers: { 'Authorization': `Bearer ${adminToken}` }
+        });
+        if (dirGet.ok) {
+          const dirDoc = await dirGet.json();
+          const itemsFields = { ...(dirDoc.fields?.items?.mapValue?.fields || {}) };
+          let removed = false;
+          for (const k of Object.keys(itemsFields)) {
+            const itemUid = itemsFields[k]?.mapValue?.fields?.uid?.stringValue || k;
+            const itemAcc = itemsFields[k]?.mapValue?.fields?.accountNumber?.stringValue || '';
+            if (k === String(uid) || k === String(customerId) || itemUid === String(uid) || (customer.accountNumber && itemAcc === String(customer.accountNumber))) {
+              delete itemsFields[k];
+              removed = true;
+            }
+          }
+          if (removed) {
+            await fetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items&updateMask.fieldPaths=updatedAt`, {
+              method: 'PATCH',
+              headers: {
+                'Authorization': `Bearer ${adminToken}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                fields: {
+                  items: { mapValue: { fields: itemsFields } },
+                  updatedAt: this._toFirestoreValue(new Date().toISOString())
+                }
+              })
+            });
+          }
+        }
+      }
       localStorage.removeItem('alqahoum_cached_customers_v4');
-    } catch (_) {}
+      localStorage.removeItem('alqahoum_cached_customers_time_v4');
+    } catch (dirErr) {
+      console.warn('Could not remove deleted customer from customers_directory:', dirErr);
+    }
 
     return {
       success: true,
@@ -3484,6 +3597,134 @@ class FirebaseService {
     };
   }
 
+  async deleteCustomerTransaction(uid, opId) {
+    const cleanUid = String(uid || '').trim();
+    const cleanId = String(opId || '').trim();
+    if (!cleanUid || !cleanId) throw new Error('معرّف العميل أو العملية غير صالح.');
+    const matchesOp = (it) => {
+      if (!it || typeof it !== 'object') return false;
+      return [it.id, it.trxId, it.transid, it.operationId, it.rcpt]
+        .map(v => String(v || '').trim())
+        .includes(cleanId);
+    };
+    const hUrl = `${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/history?key=${this.apiKey}`;
+    const hRes = await this._authFetch(hUrl);
+    if (hRes.ok) {
+      const hDoc = await hRes.json();
+      const hList = this._fromFirestoreValue(hDoc.fields?.list);
+      if (Array.isArray(hList)) {
+        const nextList = hList.filter(it => !matchesOp(it));
+        if (nextList.length !== hList.length) {
+          const patchRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/history?updateMask.fieldPaths=list&updateMask.fieldPaths=lastUpdated&key=${this.apiKey}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fields: {
+                list: this._toFirestoreValue(nextList),
+                lastUpdated: this._toFirestoreValue(new Date().toISOString())
+              }
+            })
+          });
+          if (!patchRes.ok) throw new Error('فشل حذف العملية من سجل العميل.');
+        }
+      }
+    }
+    await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/${encodeURIComponent(cleanId)}?key=${this.apiKey}`, { method: 'DELETE' }).catch(() => {});
+    try {
+      const recRes = await this._authFetch(`${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`);
+      if (recRes.ok) {
+        const recDoc = await recRes.json();
+        const recList = this._fromFirestoreValue(recDoc.fields?.list);
+        if (Array.isArray(recList)) {
+          const nextRec = recList.filter(it => !matchesOp(it));
+          if (nextRec.length !== recList.length) {
+            await this._authFetch(`${this.baseUrl}/Lineage/recent_transactions?updateMask.fieldPaths=list&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  list: this._toFirestoreValue(nextRec),
+                  updatedAt: this._toFirestoreValue(new Date().toISOString())
+                }
+              })
+            });
+          }
+        }
+      }
+    } catch (_) {}
+    return { ok: true };
+  }
+
+  async deleteCommissionServiceItem(uid, { mode = 'daily', dayKey = '', month = '', service = '', rate = 0 } = {}) {
+    const cleanUid = String(uid || '').trim();
+    const cleanSvc = String(service || '').trim();
+    if (!cleanUid || !cleanSvc) throw new Error('بيانات الحذف غير مكتملة.');
+    if (mode === 'daily') {
+      const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-\d{2}$/);
+      if (!m) throw new Error('تاريخ اليوم غير صالح.');
+      const monthDocId = `${m[2]}-${m[1]}`;
+      const docUrl = `${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/commissions/${monthDocId}?key=${this.apiKey}`;
+      const res = await this._authFetch(docUrl);
+      if (!res.ok) throw new Error('تعذر قراءة سجل العمولة.');
+      const doc = await res.json();
+      const entries = this._fromFirestoreValue(doc.fields?.entries);
+      if (!Array.isArray(entries)) return { ok: true };
+      const targetRate = Number(rate);
+      const nextEntries = entries.filter(e => {
+        if (!e || typeof e !== 'object') return false;
+        const eDay = String(e.d || e.ymd || String(e.date || '').slice(0, 10));
+        const eSvc = String(e.s || e.serviceName || '').trim();
+        const eRate = Number(e.r ?? e.rate ?? 0);
+        return !(eDay === dayKey && eSvc === cleanSvc && (Number.isNaN(targetRate) || Math.abs(eRate - targetRate) < 1e-6));
+      });
+      if (nextEntries.length !== entries.length) {
+        const patchRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/commissions/${monthDocId}?updateMask.fieldPaths=entries&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              entries: this._toFirestoreValue(nextEntries),
+              updatedAt: this._toFirestoreValue(new Date().toISOString())
+            }
+          })
+        });
+        if (!patchRes.ok) throw new Error('فشل حفظ التعديل في سجل العمولة.');
+      }
+      return { ok: true };
+    }
+    const cleanMonth = String(month || '').trim();
+    if (!cleanMonth) throw new Error('الشهر غير صالح.');
+    const appUrl = `${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/commissions/${encodeURIComponent(cleanMonth)}/monthly_approval/approval?key=${this.apiKey}`;
+    const res = await this._authFetch(appUrl);
+    if (!res.ok) throw new Error('تعذر قراءة اعتماد الشهر.');
+    const doc = await res.json();
+    const services = this._fromFirestoreValue(doc.fields?.services);
+    if (!Array.isArray(services)) return { ok: true };
+    const targetRate = Number(rate);
+    const nextServices = services.filter(s => {
+      if (!s || typeof s !== 'object') return false;
+      const sName = String(s.service || '').trim();
+      const sRate = Number(s.rate ?? 0);
+      return !(sName === cleanSvc && (Number.isNaN(targetRate) || Math.abs(sRate - targetRate) < 1e-6));
+    });
+    const nextCol = Math.round(nextServices.reduce((sum, s) => sum + Number(s.collection || 0), 0) * 10000) / 10000;
+    const nextCom = Math.round(nextServices.reduce((sum, s) => sum + Number(s.commission || 0), 0) * 10000) / 10000;
+    const patchRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/commissions/${encodeURIComponent(cleanMonth)}/monthly_approval/approval?updateMask.fieldPaths=services&updateMask.fieldPaths=totalCollection&updateMask.fieldPaths=totalCommission&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          services: this._toFirestoreValue(nextServices),
+          totalCollection: this._toFirestoreValue(nextCol),
+          totalCommission: this._toFirestoreValue(nextCom),
+          updatedAt: this._toFirestoreValue(new Date().toISOString())
+        }
+      })
+    });
+    if (!patchRes.ok) throw new Error('فشل حفظ التعديل في اعتماد الشهر.');
+    return { ok: true };
+  }
+
   async fetchFinanceSummary() {
     try {
       const url = `${this.baseUrl}/finance_summary/summary?key=${this.apiKey}`;
@@ -3982,7 +4223,8 @@ class FirebaseService {
       if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
       const stCust = (this.engine?.getState?.()?.customers || []).find(c => String(c.uid || c.id) === String(uid));
       if (stCust) stCust.balance = updatedBalance;
-      this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}.balance&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
+      const uidPath = encodeURIComponent(`items.\`${uid}\``);
+      this._authFetch(`${this.baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=${uidPath}.balance&updateMask.fieldPaths=${uidPath}.updatedAt&updateMask.fieldPaths=updatedAt&key=${this.apiKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

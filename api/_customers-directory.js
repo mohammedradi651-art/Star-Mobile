@@ -201,8 +201,11 @@ export async function pushRecentTransaction(entry, tokenOverride = null) {
 }
 
 export async function updateRecentTransactionStatus(opId, status, newBalance = null, tokenOverride = null) {
-  const cleanId = String(opId || '').trim();
-  if (!cleanId) return;
+  const ids = (Array.isArray(opId) ? opId : [opId])
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+  if (ids.length === 0) return;
+  const idSet = new Set(ids);
   try {
     const { baseUrl } = getFirebaseConfig();
     const token = tokenOverride || (await getDirectoryAccessToken());
@@ -213,16 +216,24 @@ export async function updateRecentTransactionStatus(opId, status, newBalance = n
     const list = fromFsVal(doc.fields?.list);
     if (!Array.isArray(list) || list.length === 0) return;
     let changed = false;
-    const readiness = status === 'completed' ? 'جاهز' : (status === 'failed' ? 'فاشلة' : 'قيد الانتظار');
+    const stLower = String(status || '').trim().toLowerCase();
+    const normalizedStatus = (stLower === 'completed' || stLower === 'success' || stLower === 'جاهز' || stLower === 'ناجحة')
+      ? 'completed'
+      : ((stLower === 'failed' || stLower === 'fail' || stLower === 'error' || stLower === 'فاشلة' || stLower === 'غير جاهز')
+        ? 'failed'
+        : 'pending');
+    const readiness = normalizedStatus === 'completed' ? 'جاهز' : (normalizedStatus === 'failed' ? 'فاشلة' : 'قيد الانتظار');
     const updated = list.map((item) => {
       if (!item || typeof item !== 'object') return item;
-      const itemId = String(item.id || item.trxId || item.transid || item.operationId || '').trim();
-      if (itemId !== cleanId) return item;
+      const candidates = [item.id, item.trxId, item.transid, item.operationId, item.rcpt]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      if (!candidates.some((c) => idSet.has(c))) return item;
       changed = true;
       return {
         ...item,
-        s: status,
-        status,
+        s: normalizedStatus,
+        status: normalizedStatus,
         r: readiness,
         readiness,
         ...(newBalance !== null && Number.isFinite(Number(newBalance))

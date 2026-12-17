@@ -4,7 +4,7 @@ import { verifyFirebaseIdToken } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { sendUserDeviceNotification } from './_notify.js';
 import { shortenProviderError } from './_messages-config.js';
-import { updateDirectoryBalance, pushRecentTransaction } from './_customers-directory.js';
+import { updateDirectoryBalance, pushRecentTransaction, updateRecentTransactionStatus } from './_customers-directory.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -1773,6 +1773,14 @@ export default async function handler(req, res) {
     if (action === 'purchase_local_network_card') {
       const result = await handlePurchaseLocalNetworkCard(authUser.uid, body);
       return res.status(200).json(result);
+    }
+    if (action === 'sync_recent_status') {
+      await updateRecentTransactionStatus(
+        [body.opId, body.transId],
+        body.status || 'completed',
+        body.newBalance ?? null
+      ).catch(() => null);
+      return res.status(200).json({ ok: true });
     }
 
     return res.status(400).json({
