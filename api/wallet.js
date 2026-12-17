@@ -1775,11 +1775,23 @@ export default async function handler(req, res) {
       return res.status(200).json(result);
     }
     if (action === 'sync_recent_status') {
+      const st = String(body.status || 'completed').trim();
       await updateRecentTransactionStatus(
         [body.opId, body.transId],
-        body.status || 'completed',
+        st,
         body.newBalance ?? null
       ).catch(() => null);
+      if (st === 'completed' || st === 'جاهز') {
+        try {
+          const accessToken = await getDatastoreAccessToken();
+          const hDoc = await getDocumentOrNull(accessToken, `users/${authUser.uid}/transactions/history`);
+          const ids = new Set([body.opId, body.transId].map(v => String(v || '').trim()).filter(Boolean));
+          const found = Array.isArray(hDoc?.list)
+            ? hDoc.list.find(it => it && [it.id, it.trxId, it.transid, it.operationId, it.rcpt].some(k => ids.has(String(k || '').trim())))
+            : null;
+          if (found) await recordCommissionEntryIfEligible(authUser.uid, found, accessToken).catch(() => null);
+        } catch (_) {}
+      }
       return res.status(200).json({ ok: true });
     }
 

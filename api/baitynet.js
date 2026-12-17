@@ -348,11 +348,12 @@ export default async function handler(req, res) {
       });
       if (result.httpStatus === 200 && result.body?.ok && result.body?.order && auth?.uid && auth.uid !== 'admin') {
         const ord = result.body.order;
-        const amt = Number(ord.price || ord.amount || body.amount || 0);
+        const amt = Number(ord.baseCost ?? ord.finalCost ?? ord.price ?? ord.amount ?? body.amount ?? 0);
         if (amt > 0) {
+          const txKey = String(idempotencyKey || ord.uuidOrder || ord.id || '').trim();
           await recordCommissionEntryIfEligible(auth.uid, {
-            id: String(ord.id || idempotencyKey),
-            transid: String(ord.id || idempotencyKey),
+            id: txKey,
+            transid: txKey,
             a: amt,
             t: 'شراء كرت شبكة بيتي',
             net: String(ord.network_name || ord.networkName || body.networkName || 'شبكات بيتي'),
