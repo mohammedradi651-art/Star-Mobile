@@ -358,6 +358,9 @@ class AppController {
       case 'service-control':
         this.renderServiceControlView();
         break;
+      case 'backup':
+        if (window.BackupManager) window.BackupManager.render(this);
+        break;
       default:
         pageContent.innerHTML = this.renderDashboardView();
         this.initDashboardCharts();
