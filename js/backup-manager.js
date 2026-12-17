@@ -15,10 +15,10 @@
     }
 
     async _api(payload) {
-      const res = await fetch('/api/backup', {
+      const res = await fetch('/api/admin-proxy', {
         method: 'POST',
         headers: this._headers(),
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ ...payload, action: `backup_${payload.action}` })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) {

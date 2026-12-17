@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { handleYrbsoTelecom } from './_yrbso.js';
 import { getYrbsoConfig, getYrbsoNorthConfig, getFirebaseConfig } from './_env.js';
 import { sendUserDeviceNotification } from './_notify.js';
+import { handleBackupAction } from './_backup.js';
 
 function getSessionSecret() {
   const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
@@ -144,6 +145,10 @@ export default async function handler(req, res) {
         success: false,
         message: 'انتهت جلسة الإدارة، يرجى تسجيل الدخول مجدداً.',
       });
+    }
+
+    if (String(action || '').startsWith('backup_')) {
+      return await handleBackupAction(req, res, { ...body, action: String(action).slice(7) });
     }
 
     if (action === 'get_google_token') {

@@ -123,19 +123,9 @@ async function runPool(items, concurrency, fn) {
   return results;
 }
 
-export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-admin-session, x-webhook-secret');
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed' });
-
-  if (!isAdminAuthorized(req)) {
-    return res.status(401).json({ ok: false, error: 'غير مصرح. يرجى تسجيل الدخول كمدير.' });
-  }
-
+export async function handleBackupAction(req, res, bodyOverride = null) {
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    const body = bodyOverride || (typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {});
     const action = String(body.action || '').trim();
     const { baseUrl, projectId } = getFirebaseConfig();
     const token = await getAccessToken();
