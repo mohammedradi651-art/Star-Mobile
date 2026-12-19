@@ -473,6 +473,24 @@ function findTransactionIndex(list, transid, mobile) {
 
 async function findUserByTransaction(transid, mobile) {
   const accessToken = await getFcmAccessToken();
+  const tid = String(transid || '').trim();
+  if (tid) {
+    for (const docPath of ['Lineage/pending_transactions', 'Lineage/recent_transactions']) {
+      try {
+        const doc = await getFirestoreDoc(docPath, accessToken);
+        const list = Array.isArray(doc?.list) ? doc.list : [];
+        const hit = list.find((it) => {
+          if (!it || typeof it !== 'object') return false;
+          return [it.transid, it.id, it.trxId, it.operationId, it.rcpt]
+            .some((v) => String(v || '').trim() === tid);
+        });
+        const hitUid = String(hit?.uid || hit?.customerId || '').trim();
+        if (hitUid) {
+          return { uid: hitUid, opData: hit };
+        }
+      } catch (_) {}
+    }
+  }
   const userIds = await listAllUserIds();
   const BATCH_SIZE = 25;
   for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
@@ -1299,36 +1317,7 @@ export default async function handler(req, res) {
         updateRecentTransactionStatus(finalTransid, 'completed', null),
         removePendingTransaction([finalTransid, resolvedItem?.id]),
       ]).catch(() => null);
-      if (shouldSendNotification) {
-        const tpl = resolveNotificationTemplate(
-          msgCfg,
-          'operation_success',
-          { serviceName, transid: finalTransid, mobile, amount },
-          {
-            title: 'اكتمال عملية سداد',
-            body: `تم اكتمال وتنفيذ عمليتك المعلقة بنجاح (الخدمة: ${serviceName} - رقم: ${finalTransid}).`,
-          }
-        );
-        if (tpl.enabled) {
-          await sendCustomerAppNotification(
-            targetUid,
-            tpl.title,
-            tpl.body,
-            'operation_success',
-            finalTransid,
-            null,
-            { storeInFirestore: true }
-          );
-        }
-      }
-      await dispatchMatchingServiceNotifications({
-        uid: targetUid,
-        serviceKey: inferredServiceKey,
-        trigger: 'on_success',
-        transid: finalTransid,
-        vars: { serviceName, amount, mobile, transid: finalTransid, reason: '' },
-      });
-      console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked SUCCESS for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, cloudPush=${shouldSendNotification})`);
+      console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked SUCCESS for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, silentSuccess=true)`);
       return res.status(200).send('OK');
     }
 
@@ -1401,7 +1390,7 @@ export default async function handler(req, res) {
         removePendingTransaction([finalTransid, resolvedItem?.id]),
       ]).catch(() => null);
 
-      if (shouldSendNotification) {
+      if (!alreadyRefundedBefore) {
         const tpl = resolveNotificationTemplate(
           msgCfg,
           'operation_failed',
