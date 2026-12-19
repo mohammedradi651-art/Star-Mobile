@@ -361,6 +361,9 @@ class AppController {
       case 'service-control':
         this.renderServiceControlView();
         break;
+      case 'ai-support':
+        this.renderAiSupportView();
+        break;
       case 'backup':
         if (window.BackupManager) window.BackupManager.render(this);
         break;
@@ -7624,6 +7627,109 @@ class AppController {
       window.showToast(e.message || 'تعذر تنفيذ الإجراء', 'error');
     } finally {
       if (btnEl) btnEl.disabled = false;
+    }
+  }
+  async renderAiSupportView() {
+    const pageContent = document.getElementById('pageContent');
+    if (!pageContent) return;
+    pageContent.innerHTML = `
+      <div class="card" style="max-width:680px; margin:0 auto; padding:24px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:18px; flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0; font-size:20px; font-weight:800; color:var(--text-main);">
+              <i class="fa-solid fa-robot" style="color:#6366f1; margin-left:8px;"></i>
+              الذكاء الاصطناعي (الدعم الفني عبر Gemini)
+            </h2>
+            <p style="margin:6px 0 0; font-size:13px; color:var(--text-muted);">
+              عند التفعيل يرد المساعد الذكي تلقائياً على رسائل العملاء في الدعم الفني وتظهر المحادثات كالمعتاد.
+            </p>
+          </div>
+          <span id="aiStatusBadge" class="badge" style="padding:6px 14px; border-radius:20px; font-size:12px; font-weight:700; background:#f1f5f9; color:#64748b;">
+            جاري التحميل...
+          </span>
+        </div>
+
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:16px; margin-bottom:18px; display:flex; align-items:center; justify-content:space-between; gap:16px;">
+          <div>
+            <div style="font-weight:800; font-size:14.5px; color:#1e293b;">تفعيل الرد الآلي بالذكاء الاصطناعي</div>
+            <div style="font-size:12px; color:#64748b; margin-top:3px;">النموذج المستخدم: Gemini 2.5 Flash-Lite (سريع وخفيف ومخصص لخدمات التطبيق فقط)</div>
+          </div>
+          <label style="position:relative; display:inline-block; width:52px; height:28px; flex-shrink:0; cursor:pointer;">
+            <input type="checkbox" id="aiSupportEnabledToggle" style="opacity:0; width:0; height:0;" onchange="window.app.updateAiStatusBadge()" />
+            <span id="aiToggleTrack" style="position:absolute; inset:0; background:#cbd5e1; border-radius:28px; transition:0.25s;"></span>
+            <span id="aiToggleThumb" style="position:absolute; top:3px; left:3px; width:22px; height:22px; background:#fff; border-radius:50%; transition:0.25s; box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>
+          </label>
+        </div>
+
+        <div class="login-field" style="margin-bottom:18px;">
+          <label style="display:block; font-weight:700; font-size:13.5px; margin-bottom:8px;">مفتاح Gemini API</label>
+          <div style="display:flex; gap:8px;">
+            <input type="password" id="aiGeminiApiKeyInput" class="form-control" placeholder="AIzaSy..." dir="ltr" style="flex:1;" />
+            <button type="button" class="btn-secondary" onclick="const i=document.getElementById('aiGeminiApiKeyInput'); i.type=i.type==='password'?'text':'password';" style="padding:0 14px;">
+              <i class="fa-solid fa-eye"></i>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" id="saveAiSupportBtn" class="btn-primary" onclick="window.app.saveAiSupportSettings()" style="width:100%; padding:12px; font-weight:800; border-radius:12px;">
+          <i class="fa-solid fa-floppy-disk"></i> حفظ إعدادات الذكاء الاصطناعي
+        </button>
+      </div>
+    `;
+
+    try {
+      const cfg = await window.firebaseService.fetchAppConfig();
+      const enabled = Boolean(cfg && cfg.aiSupportEnabled);
+      const key = (cfg && cfg.geminiApiKey) ? String(cfg.geminiApiKey) : '';
+      const toggle = document.getElementById('aiSupportEnabledToggle');
+      const keyInput = document.getElementById('aiGeminiApiKeyInput');
+      if (toggle) toggle.checked = enabled;
+      if (keyInput) keyInput.value = key;
+      this.updateAiStatusBadge();
+    } catch (e) {
+      window.showToast('تعذر تحميل إعدادات الذكاء الاصطناعي', 'error');
+    }
+  }
+
+  updateAiStatusBadge() {
+    const toggle = document.getElementById('aiSupportEnabledToggle');
+    const badge = document.getElementById('aiStatusBadge');
+    const track = document.getElementById('aiToggleTrack');
+    const thumb = document.getElementById('aiToggleThumb');
+    const on = Boolean(toggle && toggle.checked);
+    if (track) track.style.background = on ? '#6366f1' : '#cbd5e1';
+    if (thumb) thumb.style.transform = on ? 'translateX(24px)' : 'translateX(0)';
+    if (badge) {
+      badge.textContent = on ? 'مفعّل' : 'مغلق';
+      badge.style.background = on ? '#eef2ff' : '#f1f5f9';
+      badge.style.color = on ? '#4f46e5' : '#64748b';
+    }
+  }
+
+  async saveAiSupportSettings() {
+    const toggle = document.getElementById('aiSupportEnabledToggle');
+    const keyInput = document.getElementById('aiGeminiApiKeyInput');
+    const btn = document.getElementById('saveAiSupportBtn');
+    const aiSupportEnabled = Boolean(toggle && toggle.checked);
+    const geminiApiKey = (keyInput ? keyInput.value : '').trim();
+
+    if (aiSupportEnabled && !geminiApiKey) {
+      window.showToast('يرجى إدخال مفتاح Gemini API أولاً قبل التفعيل', 'error');
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    try {
+      await window.firebaseService.patchAppConfigFields({
+        aiSupportEnabled,
+        geminiApiKey,
+      });
+      this.updateAiStatusBadge();
+      window.showToast('تم حفظ إعدادات الذكاء الاصطناعي بنجاح!', 'success');
+    } catch (e) {
+      window.showToast(e.message || 'تعذر حفظ الإعدادات', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 }
