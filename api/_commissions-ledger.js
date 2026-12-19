@@ -277,11 +277,11 @@ export function matchRate(tx, rates) {
     if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
       return findByKeywords(['سبأفون', 'وحدات']) || findByKeywords(['سبافون', 'وحدات']) || findByKeywords(['وحدات']);
     }
-    if (rateServiceKey === 'sabafon_south' || text.includes('جنوب')) {
-      return findByKeywords(['سبأفون', 'جنوب']) || findByKeywords(['سبافون', 'جنوب']) || findByKeywords(['باقات الجنوب']);
-    }
     if (text.includes('فوري')) {
       return findByKeywords(['سبأفون', 'فوري']) || findByKeywords(['سبافون', 'فوري']);
+    }
+    if (rateServiceKey === 'sabafon_south' || text.includes('جنوب')) {
+      return findByKeywords(['سبأفون', 'جنوب']) || findByKeywords(['سبافون', 'جنوب']) || findByKeywords(['باقات الجنوب']);
     }
     return (
       rates.find(
@@ -307,7 +307,12 @@ export function matchRate(tx, rates) {
     /\bwhy\b/.test(text)
   ) {
     if (text.includes('فوري')) return findByKeywords(['واي', 'فوري']) || findByKeywords(['واي']);
-    if (rateServiceKey === 'y_packages' || text.includes('باقة') || text.includes('باقات')) {
+    if (
+      rateServiceKey === 'y_packages' ||
+      text.includes('باقة') ||
+      text.includes('باقات') ||
+      (catText.length > 0 && !catText.includes('رصيد') && !catText.includes('فوري'))
+    ) {
       return findByKeywords(['واي', 'باقات']) || findByKeywords(['واي']);
     }
     return findByKeywords(['واي', 'رصيد']) || findByKeywords(['واي']);
@@ -315,6 +320,8 @@ export function matchRate(tx, rates) {
   const isYou =
     String(tx.service || '').toLowerCase() === 'you' ||
     String(tx.service || '').toLowerCase() === 'mtn' ||
+    String(tx.net || '').trim() === 'يو' ||
+    String(tx.networkName || '').trim() === 'يو' ||
     /\b(you|mtn)\b/.test(text) ||
     text.includes('تسديد يو') ||
     text.includes('رصيد يو') ||
@@ -324,7 +331,13 @@ export function matchRate(tx, rates) {
     text.includes('يو -');
   if (isYou) {
     if (text.includes('فوري')) return findByKeywords(['يو', 'فوري']) || findByKeywords(['يو']);
-    if (text.includes('باقة') || text.includes('باقات')) return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
+    if (
+      text.includes('باقة') ||
+      text.includes('باقات') ||
+      (catText.length > 0 && !catText.includes('رصيد') && !catText.includes('فوري'))
+    ) {
+      return findByKeywords(['يو', 'باقات']) || findByKeywords(['يو']);
+    }
     return findByKeywords(['يو', 'رصيد']) || findByKeywords(['يو']);
   }
   if (rateServiceKey === 'internet_telephone' || text.includes('انترنت') || text.includes('إنترنت') || text.includes('يمن نت') || text.includes('adsl')) {
