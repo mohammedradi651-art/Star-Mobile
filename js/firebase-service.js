@@ -4139,7 +4139,12 @@ class FirebaseService {
     const target = list[idx];
     const oldStatus = this._normalizeTxStatus(target.s || target.status, target.r || target.readiness);
     const readinessLabel = targetStatus === 'completed' ? 'جاهز' : 'غير جاهز';
-    if (oldStatus === targetStatus) {
+    const matchIdSet = new Set(
+      [opId, target.id, target.transactionId, target.trxId, target.transid, target.operationId, target.rcpt]
+        .map(v => String(v || '').trim())
+        .filter(Boolean)
+    );
+    const syncRecentAndPending = async (nbVal = null) => {
       try {
         const recUrl = `${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`;
         const recRes = await this._authFetch(recUrl);
@@ -4148,14 +4153,20 @@ class FirebaseService {
           const recList = this._fromFirestoreValue(recDoc.fields?.list);
           if (Array.isArray(recList)) {
             let recChanged = false;
-            const opStr = String(opId).trim();
             const updatedRecList = recList.map(item => {
               if (!item || typeof item !== 'object') return item;
-              const matches = [item.id, item.transactionId, item.trxId, item.transid, item.operationId]
-                .some(v => v !== undefined && v !== null && String(v).trim() === opStr);
+              const matches = [item.id, item.transactionId, item.trxId, item.transid, item.operationId, item.rcpt]
+                .some(v => matchIdSet.has(String(v || '').trim()));
               if (!matches) return item;
               recChanged = true;
-              return { ...item, s: targetStatus, status: targetStatus, r: readinessLabel, readiness: readinessLabel };
+              return {
+                ...item,
+                s: targetStatus,
+                status: targetStatus,
+                r: readinessLabel,
+                readiness: readinessLabel,
+                ...(nbVal !== null ? { nb: nbVal, newBalance: nbVal } : {})
+              };
             });
             if (recChanged) {
               await this._authFetch(recUrl, {
@@ -4172,6 +4183,36 @@ class FirebaseService {
           }
         }
       } catch (_) {}
+      try {
+        const pendUrl = `${this.baseUrl}/Lineage/pending_transactions?key=${this.apiKey}`;
+        const pendRes = await this._authFetch(pendUrl);
+        if (pendRes.ok) {
+          const pendDoc = await pendRes.json();
+          const pendList = this._fromFirestoreValue(pendDoc.fields?.list);
+          if (Array.isArray(pendList)) {
+            const filteredPend = pendList.filter(item => {
+              if (!item || typeof item !== 'object') return false;
+              return ![item.id, item.transactionId, item.trxId, item.transid, item.operationId, item.rcpt]
+                .some(v => matchIdSet.has(String(v || '').trim()));
+            });
+            if (filteredPend.length !== pendList.length) {
+              await this._authFetch(pendUrl, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  fields: {
+                    list: this._toFirestoreValue(filteredPend),
+                    updatedAt: { stringValue: new Date().toISOString() }
+                  }
+                })
+              }).catch(() => {});
+            }
+          }
+        }
+      } catch (_) {}
+    };
+    if (oldStatus === targetStatus) {
+      await syncRecentAndPending(null);
       return { oldStatus, newStatus: targetStatus, amount: 0, balanceDelta: 0, newBalance: currentBalance };
     }
 
@@ -4250,44 +4291,8 @@ class FirebaseService {
     });
     if (!patchHistRes.ok) throw new Error(`فشل تحديث حالة العملية (${patchHistRes.status})`);
 
+    await syncRecentAndPending(balanceDelta !== 0 ? updatedBalance : null);
     try {
-      const recUrl = `${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`;
-      const recRes = await this._authFetch(recUrl);
-      if (recRes.ok) {
-        const recDoc = await recRes.json();
-        const recList = this._fromFirestoreValue(recDoc.fields?.list);
-        if (Array.isArray(recList)) {
-          let recChanged = false;
-          const opStr = String(opId).trim();
-          const updatedRecList = recList.map(item => {
-            if (!item || typeof item !== 'object') return item;
-            const matches = [item.id, item.transactionId, item.trxId, item.transid, item.operationId]
-              .some(v => v !== undefined && v !== null && String(v).trim() === opStr);
-            if (!matches) return item;
-            recChanged = true;
-            return {
-              ...item,
-              s: targetStatus,
-              status: targetStatus,
-              r: readinessLabel,
-              readiness: readinessLabel,
-              ...(balanceDelta !== 0 ? { nb: updatedBalance, newBalance: updatedBalance } : {})
-            };
-          });
-          if (recChanged) {
-            await this._authFetch(recUrl, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                fields: {
-                  list: this._toFirestoreValue(updatedRecList),
-                  updatedAt: { stringValue: new Date().toISOString() }
-                }
-              })
-            }).catch(() => {});
-          }
-        }
-      }
     } catch (_) {}
 
     if (targetStatus === 'completed') {

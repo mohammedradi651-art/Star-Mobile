@@ -2,6 +2,7 @@ import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
 import { handleRefund, markTransactionCompleted } from './wallet.js';
+import { recordPendingTransaction } from './_pending.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -63,6 +64,20 @@ async function finalizeProviderResult(
             transId: txId,
             reason: reasonText,
             useItemAmount: true,
+          }).catch(() => null)
+        );
+      } else {
+        tasks.push(
+          recordPendingTransaction({
+            id: txId,
+            transid: txId,
+            uid,
+            t: serviceName || serviceKey,
+            op: serviceName || serviceKey,
+            p: mobile || '',
+            a: Number(amount || data.price || 0) || 0,
+            source: 'auto',
+            serviceKey,
           }).catch(() => null)
         );
       }

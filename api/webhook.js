@@ -9,6 +9,7 @@ import {
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { updateDirectoryBalance, updateRecentTransactionStatus } from './_customers-directory.js';
+import { removePendingTransaction } from './_pending.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -1294,7 +1295,10 @@ export default async function handler(req, res) {
       if (serviceName.includes('تغذية') || serviceName.includes('إيداع') || serviceName.includes('deposit')) {
         return res.status(200).send('OK (Deposit ignored in success notification)');
       }
-      await updateRecentTransactionStatus(finalTransid, 'completed', null).catch(() => null);
+      await Promise.all([
+        updateRecentTransactionStatus(finalTransid, 'completed', null),
+        removePendingTransaction([finalTransid, resolvedItem?.id]),
+      ]).catch(() => null);
       if (shouldSendNotification) {
         const tpl = resolveNotificationTemplate(
           msgCfg,
@@ -1392,7 +1396,10 @@ export default async function handler(req, res) {
       if (refundedNewBalance !== null) {
         await updateDirectoryBalance(targetUid, refundedNewBalance).catch(() => null);
       }
-      await updateRecentTransactionStatus(finalTransid, 'failed', refundedNewBalance).catch(() => null);
+      await Promise.all([
+        updateRecentTransactionStatus(finalTransid, 'failed', refundedNewBalance),
+        removePendingTransaction([finalTransid, resolvedItem?.id]),
+      ]).catch(() => null);
 
       if (shouldSendNotification) {
         const tpl = resolveNotificationTemplate(

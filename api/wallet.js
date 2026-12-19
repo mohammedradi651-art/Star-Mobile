@@ -1,10 +1,16 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
-import { verifyFirebaseIdToken } from './_auth.js';
+import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { sendUserDeviceNotification } from './_notify.js';
 import { shortenProviderError } from './_messages-config.js';
 import { updateDirectoryBalance, pushRecentTransaction, updateRecentTransactionStatus } from './_customers-directory.js';
+import {
+  recordPendingTransaction,
+  removePendingTransaction,
+  listPendingTransactions,
+  checkAndResolvePending,
+} from './_pending.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -564,6 +570,9 @@ async function handleDeduct(uid, body, allowZero = false) {
   }
   if (!txResult?.duplicate && lastItemForDir) {
     await pushRecentTransaction({ ...lastItemForDir, customerId: uid, customerName: custNameForDir }).catch(() => null);
+    if (String(lastItemForDir.s || '') === 'pending') {
+      await recordPendingTransaction({ ...lastItemForDir, customerId: uid, customerName: custNameForDir }).catch(() => null);
+    }
   }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
@@ -640,7 +649,7 @@ export async function handleRefund(uid, body) {
     const item = { ...list[foundIdx] };
     const currentBalance = Number(userData.balance || 0);
 
-    if (String(item.s || '') === 'failed') {
+    if (String(item.s || '') === 'failed' || item.refunded === true) {
       return {
         writes: [],
         response: {
@@ -650,6 +659,10 @@ export async function handleRefund(uid, body) {
           serviceName: String(body.serviceName || item.t || 'عملية سداد'),
         },
       };
+    }
+
+    if (String(item.s || '') === 'completed') {
+      throw new HttpError(403, 'لا يمكن استرجاع رصيد عملية مكتملة.');
     }
 
     const itemType = String(item.t || item.op || '').trim();
@@ -687,6 +700,7 @@ export async function handleRefund(uid, body) {
     const oldNote = String(item.note || '');
     item.s = 'failed';
     item.r = 'غير جاهز';
+    item.refunded = true;
     item.failureReason = cleanReason;
     item.note = oldNote && !oldNote.includes('فشلت العملية')
       ? `${oldNote} - ${cleanReason}`
@@ -754,6 +768,12 @@ export async function handleRefund(uid, body) {
   }
   if (!txResult?.alreadyRefunded && refundItemForDir) {
     await pushRecentTransaction({ ...refundItemForDir, customerId: uid, customerName: refundCustName }).catch(() => null);
+    await removePendingTransaction([
+      refundItemForDir.id,
+      refundItemForDir.transid,
+      transId,
+      opId,
+    ]).catch(() => null);
   }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
@@ -801,6 +821,7 @@ export async function markTransactionCompleted(uid, { transId, notes = 'تم ت�
   });
   if (result?.ok && result.item) {
     await recordCommissionEntryIfEligible(uid, result.item).catch(() => null);
+    await removePendingTransaction([result.item.id, result.item.transid, tid]).catch(() => null);
     if (!result.alreadyUpdated) {
       await pushRecentTransaction({ ...result.item, customerId: uid }).catch(() => null);
     }
@@ -1739,8 +1760,9 @@ export default async function handler(req, res) {
   }
 
   try {
-    const authUser = await verifyFirebaseIdToken(req);
-    if (!authUser?.uid) {
+    const isAdmin = isAdminAuthorized(req);
+    const authUser = isAdmin ? null : await verifyFirebaseIdToken(req);
+    if (!isAdmin && !authUser?.uid) {
       return res.status(401).json({
         ok: false,
         error: 'غير مصرح. يرجى تسجيل الدخول لتنفيذ العملية.',
@@ -1749,6 +1771,53 @@ export default async function handler(req, res) {
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     const action = String(body.action || '').trim();
+
+    if (action === 'list_pending_admin') {
+      if (!isAdmin) {
+        return res.status(403).json({ ok: false, error: 'صلاحية الإدارة مطلوبة.' });
+      }
+      const list = await listPendingTransactions();
+      return res.status(200).json({ ok: true, list });
+    }
+
+    if (action === 'check_pending_status') {
+      const targetUid = isAdmin ? String(body.uid || '').trim() : authUser.uid;
+      const result = await checkAndResolvePending({
+        transid: body.transid || body.transId || body.opId || body.id,
+        uid: targetUid,
+        isAdmin,
+        markTransactionCompleted,
+        handleRefund,
+      });
+      return res.status(200).json(result);
+    }
+
+    if (action === 'resolve_pending_admin') {
+      if (!isAdmin) {
+        return res.status(403).json({ ok: false, error: 'صلاحية الإدارة مطلوبة.' });
+      }
+      const forceStatus = String(body.status || '').trim();
+      if (forceStatus !== 'completed' && forceStatus !== 'failed') {
+        return res.status(400).json({ ok: false, error: 'الحالة المطلوبة غير صالحة.' });
+      }
+      const result = await checkAndResolvePending({
+        transid: body.transid || body.transId || body.opId || body.id,
+        uid: String(body.uid || '').trim(),
+        isAdmin: true,
+        forceStatus,
+        reason: String(body.reason || '').trim(),
+        markTransactionCompleted,
+        handleRefund,
+      });
+      return res.status(200).json(result);
+    }
+
+    if (!authUser?.uid) {
+      return res.status(401).json({
+        ok: false,
+        error: 'غير مصرح. يرجى تسجيل الدخول لتنفيذ العملية.',
+      });
+    }
 
     if (action === 'deduct') {
       const result = await handleDeduct(authUser.uid, body);
@@ -1781,6 +1850,9 @@ export default async function handler(req, res) {
         st,
         body.newBalance ?? null
       ).catch(() => null);
+      if (st === 'completed' || st === 'جاهز' || st === 'failed' || st === 'فاشلة' || st === 'غير جاهز') {
+        await removePendingTransaction([body.opId, body.transId]).catch(() => null);
+      }
       if (st === 'completed' || st === 'جاهز') {
         try {
           const accessToken = await getDatastoreAccessToken();

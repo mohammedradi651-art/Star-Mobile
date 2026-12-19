@@ -341,6 +341,9 @@ class AppController {
       case 'notifications':
         this.renderNotificationsView();
         break;
+      case 'pending-transactions':
+        this.renderPendingTransactionsView();
+        break;
       case 'rates-and-update':
       case 'rates':
       case 'app-config':
@@ -7416,6 +7419,183 @@ class AppController {
       await this.ensureNetworkOwnersLoaded(true);
     } catch (e) {
       window.showToast(e.message || 'تعذر حذف الشبكة', 'error');
+    }
+  }
+
+  async _callPendingWalletApi(payload) {
+    const sessionToken = window.authManager?.getSessionToken?.() || '';
+    const res = await fetch('/api/wallet', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-session': sessionToken,
+      },
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || `خطأ في الخادم (${res.status})`);
+    }
+    return data;
+  }
+
+  renderPendingTransactionsView() {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+    pageContent.innerHTML = `
+      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
+        <div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">
+            <i class="fa-solid fa-clock-rotate-left" style="color:#d97706;margin-left:8px;"></i>
+            العمليات المعلقة
+          </h2>
+          <p style="margin:4px 0 0;font-size:13px;color:#64748b;">
+            مستند واحد فقط (قراءة 1 في كل تحديث) لمتابعة العمليات المعلقة الآلية واليدوية وفحصها بأمان
+          </p>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <select id="pendingFilterSource" class="form-control" style="width:auto;min-width:140px;" onchange="app.renderPendingTableOnly()">
+            <option value="all">الكل</option>
+            <option value="auto">المزود الآلي</option>
+            <option value="manual">الخدمات اليدوية</option>
+          </select>
+          <button class="btn btn-primary" onclick="app.loadPendingTransactions()">
+            <i class="fa-solid fa-rotate"></i> تحديث (قراءة 1)
+          </button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:16px;">
+        <div id="pendingTransactionsTableWrap">
+          <div style="text-align:center;padding:32px;color:#64748b;">جاري تحميل العمليات المعلقة...</div>
+        </div>
+      </div>
+    `;
+    this.loadPendingTransactions();
+  }
+
+  async loadPendingTransactions() {
+    const wrap = document.getElementById('pendingTransactionsTableWrap');
+    if (wrap) {
+      wrap.innerHTML = '<div style="text-align:center;padding:32px;color:#64748b;">جاري تحميل العمليات المعلقة...</div>';
+    }
+    try {
+      const data = await this._callPendingWalletApi({ action: 'list_pending_admin' });
+      this._pendingTransactionsCache = Array.isArray(data.list) ? data.list : [];
+      this.renderPendingTableOnly();
+    } catch (e) {
+      if (wrap) {
+        wrap.innerHTML = `<div style="text-align:center;padding:28px;color:#dc2626;">${this.escapeHtml(e.message || 'تعذر تحميل العمليات المعلقة')}</div>`;
+      }
+    }
+  }
+
+  renderPendingTableOnly() {
+    const wrap = document.getElementById('pendingTransactionsTableWrap');
+    if (!wrap) return;
+    const filter = document.getElementById('pendingFilterSource')?.value || 'all';
+    const raw = Array.isArray(this._pendingTransactionsCache) ? this._pendingTransactionsCache : [];
+    const list = raw.filter(item => {
+      if (filter === 'all') return true;
+      const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
+      return filter === 'manual' ? isMan : !isMan;
+    });
+
+    if (list.length === 0) {
+      wrap.innerHTML = `
+        <div style="text-align:center;padding:40px;color:#059669;font-weight:700;">
+          <i class="fa-solid fa-circle-check" style="font-size:28px;display:block;margin-bottom:8px;"></i>
+          لا توجد عمليات معلقة حالياً
+        </div>
+      `;
+      return;
+    }
+
+    const rowsHtml = list.map(item => {
+      const tid = String(item.transid || item.id || '').trim();
+      const uid = String(item.uid || item.customerId || '').trim();
+      const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
+      const dt = item.d ? new Date(item.d).toLocaleString('ar-YE') : '-';
+      const safeTid = this.escapeHtml(tid);
+      const safeUid = this.escapeHtml(uid);
+      return `
+        <tr>
+          <td style="font-size:12px;white-space:nowrap;">${this.escapeHtml(dt)}</td>
+          <td style="font-weight:700;">${this.escapeHtml(item.customerName || uid || 'عميل')}</td>
+          <td>${this.escapeHtml(item.t || item.op || '-')}</td>
+          <td dir="ltr">${this.escapeHtml(item.p || '-')}</td>
+          <td style="font-weight:700;color:#0f172a;">${Number(item.a || 0).toLocaleString()} ر.ي</td>
+          <td dir="ltr" style="font-family:monospace;font-size:12px;">${safeTid}</td>
+          <td>
+            <span class="badge" style="background:${isMan ? '#fef3c7;color:#92400e' : '#e0f2fe;color:#075985'};padding:4px 8px;border-radius:6px;font-size:11px;font-weight:700;">
+              ${isMan ? 'يدوية' : 'آلية'}
+            </span>
+          </td>
+          <td style="white-space:nowrap;">
+            ${!isMan ? `<button class="btn btn-sm" style="background:#0284c7;color:#fff;margin-left:4px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
+            <button class="btn btn-sm" style="background:#059669;color:#fff;margin-left:4px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">اعتماد ناجحة</button>
+            <button class="btn btn-sm" style="background:#dc2626;color:#fff;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة وإرجاع</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    wrap.innerHTML = `
+      <div style="overflow-x:auto;">
+        <table class="data-table" style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th>التاريخ</th>
+              <th>العميل</th>
+              <th>الخدمة</th>
+              <th>الرقم</th>
+              <th>المبلغ</th>
+              <th>رقم العملية</th>
+              <th>النوع</th>
+              <th>إجراء آمن</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async checkPendingTxFromAdmin(transid, uid, btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await this._callPendingWalletApi({
+        action: 'check_pending_status',
+        transid,
+        uid,
+      });
+      window.showToast(res.message || 'تم الفحص', res.status === 'failed' ? 'warning' : 'success');
+      await this.loadPendingTransactions();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر فحص العملية', 'error');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  async resolvePendingTxFromAdmin(transid, uid, status, btnEl) {
+    const label = status === 'completed' ? 'اعتماد العملية كناجحة؟' : 'تحويل العملية لفاشلة وإرجاع الرصيد للعميل؟';
+    const ok = await window.confirm(label, 'تأكيد إجراء مالي', status === 'completed' ? 'primary' : 'danger');
+    if (!ok) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await this._callPendingWalletApi({
+        action: 'resolve_pending_admin',
+        transid,
+        uid,
+        status,
+      });
+      window.showToast(res.message || 'تم التحديث', 'success');
+      await this.loadPendingTransactions();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر تنفيذ الإجراء', 'error');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
     }
   }
 }
