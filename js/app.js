@@ -7442,42 +7442,51 @@ class AppController {
   renderPendingTransactionsView() {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
+    if (!this._pendingFilterSource) this._pendingFilterSource = 'all';
     pageContent.innerHTML = `
-      <div class="page-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
-        <div>
-          <h2 style="margin:0;font-size:20px;font-weight:800;color:#0f172a;">
-            <i class="fa-solid fa-clock-rotate-left" style="color:#d97706;margin-left:8px;"></i>
+      <div class="page-header" style="flex-wrap:wrap; gap:14px;">
+        <div class="page-title-box">
+          <h1 style="display:flex; align-items:center; gap:10px;">
+            <i class="fa-solid fa-clock-rotate-left" style="color:#d97706;"></i>
             العمليات المعلقة
-          </h2>
-          <p style="margin:4px 0 0;font-size:13px;color:#64748b;">
-            مستند واحد فقط (قراءة 1 في كل تحديث) لمتابعة العمليات المعلقة الآلية واليدوية وفحصها بأمان
-          </p>
+          </h1>
         </div>
-        <div style="display:flex;gap:10px;align-items:center;">
-          <select id="pendingFilterSource" class="form-control" style="width:auto;min-width:140px;" onchange="app.renderPendingTableOnly()">
-            <option value="all">الكل</option>
-            <option value="auto">المزود الآلي</option>
-            <option value="manual">الخدمات اليدوية</option>
-          </select>
-          <button class="btn btn-primary" onclick="app.loadPendingTransactions()">
-            <i class="fa-solid fa-rotate"></i> تحديث (قراءة 1)
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button class="btn-primary" onclick="app.loadPendingTransactions()" style="padding:9px 18px; border-radius:10px; font-weight:700;">
+            <i class="fa-solid fa-rotate"></i> تحديث
           </button>
         </div>
       </div>
 
-      <div class="card" style="padding:16px;">
+      <div class="content-box">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:14px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px;" id="pendingFilterGroup">
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'all' ? 'active' : ''}" onclick="app.setPendingFilter('all', this)">الكل</button>
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'auto' ? 'active' : ''}" onclick="app.setPendingFilter('auto', this)">المزود الآلي</button>
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'manual' ? 'active' : ''}" onclick="app.setPendingFilter('manual', this)">الخدمات اليدوية</button>
+          </div>
+        </div>
         <div id="pendingTransactionsTableWrap">
-          <div style="text-align:center;padding:32px;color:#64748b;">جاري تحميل العمليات المعلقة...</div>
+          <div style="text-align:center; padding:32px; color:var(--text-muted);">
+            <i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري تحميل العمليات المعلقة...
+          </div>
         </div>
       </div>
     `;
     this.loadPendingTransactions();
   }
 
+  setPendingFilter(filter, btnEl) {
+    this._pendingFilterSource = filter || 'all';
+    document.querySelectorAll('#pendingFilterGroup .rates-tab-btn').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    this.renderPendingTableOnly();
+  }
+
   async loadPendingTransactions() {
     const wrap = document.getElementById('pendingTransactionsTableWrap');
     if (wrap) {
-      wrap.innerHTML = '<div style="text-align:center;padding:32px;color:#64748b;">جاري تحميل العمليات المعلقة...</div>';
+      wrap.innerHTML = '<div style="text-align:center; padding:32px; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin" style="margin-left:6px;"></i> جاري تحميل العمليات المعلقة...</div>';
     }
     try {
       const data = await this._callPendingWalletApi({ action: 'list_pending_admin' });
@@ -7485,7 +7494,7 @@ class AppController {
       this.renderPendingTableOnly();
     } catch (e) {
       if (wrap) {
-        wrap.innerHTML = `<div style="text-align:center;padding:28px;color:#dc2626;">${this.escapeHtml(e.message || 'تعذر تحميل العمليات المعلقة')}</div>`;
+        wrap.innerHTML = `<div style="text-align:center; padding:28px; color:#dc2626; font-weight:700;">${this.escapeHtml(e.message || 'تعذر تحميل العمليات المعلقة')}</div>`;
       }
     }
   }
@@ -7493,7 +7502,7 @@ class AppController {
   renderPendingTableOnly() {
     const wrap = document.getElementById('pendingTransactionsTableWrap');
     if (!wrap) return;
-    const filter = document.getElementById('pendingFilterSource')?.value || 'all';
+    const filter = this._pendingFilterSource || 'all';
     const raw = Array.isArray(this._pendingTransactionsCache) ? this._pendingTransactionsCache : [];
     const list = raw.filter(item => {
       if (filter === 'all') return true;
@@ -7503,8 +7512,8 @@ class AppController {
 
     if (list.length === 0) {
       wrap.innerHTML = `
-        <div style="text-align:center;padding:40px;color:#059669;font-weight:700;">
-          <i class="fa-solid fa-circle-check" style="font-size:28px;display:block;margin-bottom:8px;"></i>
+        <div style="text-align:center; padding:40px; color:#059669; font-weight:700;">
+          <i class="fa-solid fa-circle-check" style="font-size:28px; display:block; margin-bottom:8px;"></i>
           لا توجد عمليات معلقة حالياً
         </div>
       `;
@@ -7518,31 +7527,34 @@ class AppController {
       const dt = item.d ? new Date(item.d).toLocaleString('ar-YE') : '-';
       const safeTid = this.escapeHtml(tid);
       const safeUid = this.escapeHtml(uid);
+      const amt = Math.abs(Number(item.a || 0));
       return `
         <tr>
-          <td style="font-size:12px;white-space:nowrap;">${this.escapeHtml(dt)}</td>
-          <td style="font-weight:700;">${this.escapeHtml(item.customerName || uid || 'عميل')}</td>
+          <td style="font-size:12px; white-space:nowrap; color:var(--text-muted);">${this.escapeHtml(dt)}</td>
+          <td style="font-weight:700; color:var(--text-dark);">${this.escapeHtml(item.customerName || uid || 'عميل')}</td>
           <td>${this.escapeHtml(item.t || item.op || '-')}</td>
-          <td dir="ltr">${this.escapeHtml(item.p || '-')}</td>
-          <td style="font-weight:700;color:#0f172a;">${Number(item.a || 0).toLocaleString()} ر.ي</td>
-          <td dir="ltr" style="font-family:monospace;font-size:12px;">${safeTid}</td>
+          <td dir="ltr" style="font-weight:600;">${this.escapeHtml(item.p || '-')}</td>
+          <td style="font-weight:800; color:#b45309;">${amt.toLocaleString()} ر.ي</td>
+          <td dir="ltr" style="font-family:monospace; font-size:12px;">${safeTid}</td>
           <td>
-            <span class="badge" style="background:${isMan ? '#fef3c7;color:#92400e' : '#e0f2fe;color:#075985'};padding:4px 8px;border-radius:6px;font-size:11px;font-weight:700;">
+            <span style="display:inline-block; background:${isMan ? '#fef3c7' : '#e0f2fe'}; color:${isMan ? '#92400e' : '#075985'}; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">
               ${isMan ? 'يدوية' : 'آلية'}
             </span>
           </td>
           <td style="white-space:nowrap;">
-            ${!isMan ? `<button class="btn btn-sm" style="background:#0284c7;color:#fff;margin-left:4px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
-            <button class="btn btn-sm" style="background:#059669;color:#fff;margin-left:4px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">اعتماد ناجحة</button>
-            <button class="btn btn-sm" style="background:#dc2626;color:#fff;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة وإرجاع</button>
+            <div style="display:inline-flex; gap:6px; align-items:center;">
+              ${!isMan ? `<button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#e0f2fe; color:#0369a1;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
+              <button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#dcfce7; color:#15803d;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">اعتماد ناجحة</button>
+              <button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#fee2e2; color:#b91c1c;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة وإرجاع</button>
+            </div>
           </td>
         </tr>
       `;
     }).join('');
 
     wrap.innerHTML = `
-      <div style="overflow-x:auto;">
-        <table class="data-table" style="width:100%;border-collapse:collapse;">
+      <div class="table-responsive" style="border:1px solid var(--border-light); border-radius:var(--radius-sm);">
+        <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
           <thead>
             <tr>
               <th>التاريخ</th>
@@ -7552,7 +7564,7 @@ class AppController {
               <th>المبلغ</th>
               <th>رقم العملية</th>
               <th>النوع</th>
-              <th>إجراء آمن</th>
+              <th>الإجراء</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
