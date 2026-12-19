@@ -237,7 +237,19 @@ export function matchRate(tx, rates) {
     return findByKeywords(['موبايل', 'رصيد']) || findByKeywords(['موبايل']);
   }
 
-  if (rateServiceKey === 'yemen_4g' || text.includes('يمن فورجي') || text.includes('يمن 4g') || text.includes('yem4g') || text.includes('فورجي') || text.includes('4g')) {
+  if (
+    rateServiceKey === 'yemen_4g' ||
+    text.includes('يمن فورجي') ||
+    text.includes('يمن 4g') ||
+    text.includes('yem4g') ||
+    (!rateServiceKey.startsWith('you') &&
+      !rateServiceKey.startsWith('sabafon') &&
+      !rateServiceKey.startsWith('y_') &&
+      !text.includes('يو') &&
+      !text.includes('سبأفون') &&
+      !text.includes('سبافون') &&
+      (text.includes('فورجي') || text.includes('4g')))
+  ) {
     return findByKeywords(['فورجي']) || findByKeywords(['4g']);
   }
   if (text.includes('عدن نت') || text.includes('عدن') || text.includes('aden')) {
