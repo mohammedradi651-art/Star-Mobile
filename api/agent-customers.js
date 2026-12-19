@@ -156,7 +156,7 @@ function mapUserToCustomer(u) {
   return {
     uid: u.uid,
     name: u.name || u.fullName || '',
-    phoneNumber: u.phoneNumber || '',
+    phoneNumber: u.phoneNumber || u.phone || u.mobile || '',
     accountNumber: u.accountNumber || u.clientNumber || '',
     district: u.district || u.city || '',
     balance: Number(u.balance || 0),

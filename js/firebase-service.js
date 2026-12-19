@@ -104,6 +104,7 @@ class FirebaseService {
       f.phoneNumber?.stringValue || f.phoneNumber?.integerValue ||
       f.phone?.stringValue || f.phone?.integerValue ||
       f.mobile?.stringValue || f.mobile?.integerValue ||
+      f.customerPhone?.stringValue || f.whatsapp?.stringValue ||
       f.tel?.stringValue || emailPhone || ''
     ).trim();
     const accountNumber = (f.accountNumber?.stringValue || f.clientNumber?.stringValue || '').trim();
@@ -120,7 +121,7 @@ class FirebaseService {
     const agentPermissions = this._fromFirestoreValue(f.agentPermissions) || {};
     return {
       id: uid, uid, name: name.trim(), fullName: name.trim(),
-      phone, accountNumber, fcmToken, agentEnabled, agentActivatedAt,
+      phone, phoneNumber: phone, accountNumber, fcmToken, agentEnabled, agentActivatedAt,
       parentAgentId, agentPermissions, balance,
       totalDeposits: 0.0, totalRecharge: 0.0, totalOperations: 0,
       lastOperationName: '', lastOperationAt: '', createdAt,
@@ -260,6 +261,48 @@ class FirebaseService {
             if (c.parentAgentId) countMap[c.parentAgentId] = (countMap[c.parentAgentId] || 0) + 1;
           });
           customers.forEach(c => { if (c.isAgent) c.subordinatesCount = countMap[c.uid] || 0; });
+          const missingPhoneCusts = customers.filter(c => !c.phone).slice(0, 30);
+          if (missingPhoneCusts.length > 0) {
+            try {
+              const patchItems = {};
+              const patchMasks = [];
+              await Promise.all(missingPhoneCusts.map(async (c) => {
+                try {
+                  const uRes = await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(c.uid)}?key=${this.apiKey}`);
+                  if (!uRes.ok) return;
+                  const uDoc = await uRes.json();
+                  const mapped = this._mapUserDoc(uDoc);
+                  if (mapped.phone) {
+                    c.phone = mapped.phone;
+                    c.phoneNumber = mapped.phone;
+                    patchItems[c.uid] = {
+                      mapValue: {
+                        fields: {
+                          phoneNumber: this._toFirestoreValue(mapped.phone),
+                          updatedAt: { stringValue: new Date().toISOString() },
+                        }
+                      }
+                    };
+                    patchMasks.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${c.uid}\`.phoneNumber`)}`);
+                    patchMasks.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${c.uid}\`.updatedAt`)}`);
+                  }
+                } catch (_) {}
+              }));
+              if (patchMasks.length > 0) {
+                patchMasks.push('updateMask.fieldPaths=updatedAt');
+                this._authFetch(`${this.baseUrl}/Lineage/customers_directory?${patchMasks.join('&')}&key=${this.apiKey}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    fields: {
+                      items: { mapValue: { fields: patchItems } },
+                      updatedAt: { stringValue: new Date().toISOString() },
+                    }
+                  })
+                }).catch(() => {});
+              }
+            } catch (_) {}
+          }
           if (forceRefresh && Number(this._customersMeta?.totalCount || 0) > customers.length) {
             try {
               const qRes = await this._authFetch(`${this.baseUrl}:runQuery?key=${this.apiKey}`, {
@@ -282,7 +325,7 @@ class FirebaseService {
                       uid: mapped.uid,
                       name: mapped.name,
                       fullName: mapped.fullName,
-                      phoneNumber: mapped.phoneNumber,
+                      phoneNumber: mapped.phoneNumber || mapped.phone || '',
                       accountNumber: mapped.accountNumber,
                       balance: mapped.balance,
                       status: mapped.status || 'active',
