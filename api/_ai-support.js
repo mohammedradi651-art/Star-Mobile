@@ -8,18 +8,8 @@ const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 let cachedConfig = null;
 let cachedConfigAt = 0;
-
-function extractFsString(field) {
-  if (!field) return '';
-  if (typeof field.stringValue === 'string') return field.stringValue;
-  return '';
-}
-
-function extractFsBool(field) {
-  if (!field) return false;
-  if (typeof field.booleanValue === 'boolean') return field.booleanValue;
-  return false;
-}
+let cachedBanks = null;
+let cachedBanksAt = 0;
 
 function toFsValue(val) {
   if (val === null || val === undefined) return { nullValue: null };
@@ -60,39 +50,206 @@ function fromFsValue(v) {
   return null;
 }
 
-async function getAiSupportSettings(accessToken) {
+function docFieldsToObj(fields) {
+  const out = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    out[k] = fromFsValue(v);
+  }
+  return out;
+}
+
+async function getAppConfigCached(accessToken) {
   const now = Date.now();
-  if (cachedConfig && now - cachedConfigAt < 60000) {
+  if (cachedConfig && now - cachedConfigAt < 300000) {
     return cachedConfig;
   }
-
   const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/Lineage/app_config`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
-    return { aiSupportEnabled: false, geminiApiKey: '' };
+    return { aiSupportEnabled: false, geminiApiKey: '', raw: {} };
   }
   const doc = await res.json();
-  const f = doc.fields || {};
+  const raw = docFieldsToObj(doc.fields);
   cachedConfig = {
-    aiSupportEnabled: extractFsBool(f.aiSupportEnabled),
-    geminiApiKey: extractFsString(f.geminiApiKey).trim(),
+    aiSupportEnabled: Boolean(raw.aiSupportEnabled),
+    geminiApiKey: String(raw.geminiApiKey || '').trim(),
+    raw,
   };
   cachedConfigAt = now;
   return cachedConfig;
 }
 
-async function generateGeminiReply({ apiKey, customerName, message, history }) {
+async function getBanksCached(accessToken) {
+  const now = Date.now();
+  if (cachedBanks && now - cachedBanksAt < 600000) {
+    return cachedBanks;
+  }
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/banks/all_banks`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return [];
+  const doc = await res.json();
+  const list = fromFsValue(doc?.fields?.banksList);
+  if (!Array.isArray(list)) return [];
+  cachedBanks = list
+    .filter((b) => b && (String(b.status || 'active').toLowerCase() === 'active' || !b.status))
+    .map((b) => ({
+      name: String(b.bankName || b.name || '').trim(),
+      accountNumber: String(b.accountNumber || '').trim(),
+      accountHolder: String(b.accountHolder || '').trim(),
+    }))
+    .filter((b) => b.name);
+  cachedBanksAt = now;
+  return cachedBanks;
+}
+
+async function getUserProfile(accessToken, uid) {
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/users/${uid}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return null;
+  const doc = await res.json();
+  return docFieldsToObj(doc.fields);
+}
+
+async function getRecentTransactions(accessToken, uid) {
+  const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/users/${uid}/transactions/history`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return [];
+  const doc = await res.json();
+  const list = fromFsValue(doc?.fields?.list);
+  if (!Array.isArray(list)) return [];
+  return list.slice(-5).reverse().map((t) => ({
+    title: t.t || t.net || 'عملية',
+    amount: t.a,
+    status: t.r || t.s || '',
+    category: t.cat || '',
+    date: t.d || '',
+  }));
+}
+
+function resolveEffectiveRates(appRaw, user) {
+  const base = (appRaw.rates && typeof appRaw.rates === 'object') ? { ...appRaw.rates } : {};
+  const isVip = Boolean(user?.isVip || user?.vip);
+  if (isVip && appRaw.vip_rates && typeof appRaw.vip_rates === 'object') {
+    Object.assign(base, appRaw.vip_rates);
+  }
+  const phone = String(user?.phoneNumber || user?.phone || '').trim();
+  const custom = appRaw.custom_rates;
+  if (custom && typeof custom === 'object') {
+    if (phone && custom[phone] && typeof custom[phone] === 'object') {
+      Object.assign(base, custom[phone]);
+    }
+  }
+  return base;
+}
+
+function extractMatchingCatalogItems(appRaw, queryText) {
+  const catalog = appRaw.telecom_catalog;
+  if (!catalog || typeof catalog !== 'object') return [];
+  const q = queryText.toLowerCase();
+  const results = [];
+
+  const serviceKeywords = [
+    ['yemen_mobile', ['موبايل', 'يمن موبايل', 'مزايا', 'ثري جي', 'فورجي', '4g']],
+    ['you', ['يو', 'you', 'ام تي ان']],
+    ['sabafon', ['سبأفون', 'سبافون', 'sabafon']],
+    ['why', ['واي', 'why']],
+    ['aden_net', ['عدن نت', 'aden']],
+    ['yemen_4g', ['يمن فورجي', '4g', 'فورجي']],
+    ['adsl', ['انترنت', 'إنترنت', 'ارضي', 'أرضي', 'adsl', 'ثابت']],
+    ['games', ['العاب', 'ألعاب', 'ببجي', 'فري فاير', 'شدات', 'جواهر', 'pubg']],
+  ];
+
+  const matchedKeys = new Set();
+  for (const [key, kws] of serviceKeywords) {
+    if (kws.some((k) => q.includes(k))) matchedKeys.add(key);
+  }
+
+  for (const [sectionKey, sectionVal] of Object.entries(catalog)) {
+    if (matchedKeys.size > 0 && !matchedKeys.has(sectionKey)) continue;
+    if (!sectionVal || typeof sectionVal !== 'object') continue;
+    for (const [subKey, items] of Object.entries(sectionVal)) {
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        if (!item || item.enabled === false) continue;
+        const name = String(item.name || item.title || '').trim();
+        const price = item.price ?? item.amount ?? item.cost;
+        if (!name) continue;
+        if (matchedKeys.size > 0 || name.toLowerCase().includes(q) || q.includes(name.toLowerCase())) {
+          results.push({ section: `${sectionKey}/${subKey}`, name, price });
+          if (results.length >= 25) return results;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+async function buildSmartContext({ accessToken, uid, message, appRaw }) {
+  const q = message.toLowerCase();
+  const wantsAccount = /حساب|رقم|رصيد|كم معي|بيانات|معلومات|هاتف|جوال|اسمي|vip|وكيل/.test(q);
+  const wantsDeposit = /ايداع|إيداع|غذي|تغذية|بنك|مصرف|كريمي|مشقاص|عمقي|امجاد|أمجاد|بسيري|بي كاش|تحويل بنكي|حول/.test(q);
+  const wantsRates = /سعر|بكم|كم|نسب|عمول|خصم|رصيد|باقة|باقات|تحويل|من|الى|إلى|شدات|جواهر|ببجي|موبايل|يو|سبأفون|سبافون|واي|عدن|انترنت|إنترنت|ثابت|فورجي|4g|لعبة|العاب|ألعاب/.test(q);
+  const wantsTx = /عملية|عمليات|آخر|اخر|حوال|سجل|فحص|معلق/.test(q);
+
+  const ctx = {};
+  let user = null;
+  if (wantsAccount || wantsRates || wantsTx) {
+    user = await getUserProfile(accessToken, uid);
+    if (user) {
+      ctx.customer = {
+        accountNumber: user.accountNumber || '',
+        balance: user.balance ?? 0,
+        phone: user.phoneNumber || user.phone || '',
+        isVip: Boolean(user.isVip || user.vip),
+        role: user.role || user.accountType || 'عميل',
+      };
+    }
+  }
+
+  if (wantsDeposit) {
+    const banks = await getBanksCached(accessToken);
+    if (banks.length > 0) ctx.depositBanks = banks;
+    ctx.depositInstructions = 'افتح صفحة "غذي حسابك"، اختر البنك، حوّل للحساب الظاهر ثم أدخل رقم المرجع (أو رقم حسابك بالمشقاص) والمبلغ واضغط إضافة المبلغ لحسابي.';
+  }
+
+  if (wantsRates) {
+    const rates = resolveEffectiveRates(appRaw, user);
+    if (Object.keys(rates).length > 0) ctx.customerRates = rates;
+    const pkgMatches = extractMatchingCatalogItems(appRaw, message);
+    if (pkgMatches.length > 0) ctx.matchingPackages = pkgMatches;
+  }
+
+  if (wantsTx) {
+    const txs = await getRecentTransactions(accessToken, uid);
+    if (txs.length > 0) ctx.recentTransactions = txs;
+  }
+
+  if (appRaw.support_phone) {
+    ctx.supportPhone = appRaw.support_phone;
+  }
+
+  return ctx;
+}
+
+async function generateGeminiReply({ apiKey, customerName, message, history, smartContext }) {
   const firstName = String(customerName || '').trim().split(/\s+/)[0] || 'عميلنا';
+  const contextJson = JSON.stringify(smartContext);
+
   const systemPrompt = [
-    `أنت موظف الدعم الفني لتطبيق "${APP_NAME}".`,
-    `خدمات التطبيق: تسديد الرصيد والباقات (يمن موبايل، يو، سبأفون، واي، عدن نت، فورجي، الإنترنت الأرضي والثابت)، كروت الواي فاي، تغذية الحساب، التحويل لمشترك، شحن الألعاب، وفحص العمليات المعلقة.`,
+    `أنت موظف الدعم الفني الذكي لتطبيق "${APP_NAME}".`,
+    `خدمات التطبيق: تسديد الرصيد والباقات (يمن موبايل، يو، سبأفون، واي، عدن نت، فورجي، الإنترنت الأرضي والثابت)، كروت الواي فاي، تغذية الحساب بالبنوك، التحويل لمشترك، شحن الألعاب، وفحص العمليات المعلقة.`,
+    `البيانات الحقيقية المتاحة لك الآن بصيغة JSON (اعتمد عليها حرفياً ولا تخترع أي رقم أو حساب غير موجود فيها):`,
+    contextJson,
     `قواعد الرد الصارمة:`,
     `1. نادِ العميل باسمه الأول فقط (${firstName}) بأسلوب لطيف ومختصر.`,
-    `2. اجعل الرد قصيراً ومباشراً جداً (سطر واحد إلى سطرين فقط، من 12 إلى 30 كلمة كحد أقصى، بدون مقدمات أو إطالة).`,
+    `2. اجعل الرد قصيراً ومباشراً (1 إلى 3 أسطر واضحة ومرتبة، بدون مقدمات طويلة).`,
     `3. استخدم 1 إلى 2 إيموجي مناسبة فقط.`,
-    `4. أجب فقط عن خدمات "${APP_NAME}"، واعتذر باختصار عن أي سؤال خارج التطبيق.`,
-    `5. لا تخترع أرصدة أو أرقام عمليات؛ عند الحاجة لمراجعة عملية اطلب رقم العملية باختصار.`,
+    `4. إذا سأل عن رقم حسابه، رصيده، بنوك الإيداع، أو أسعار/نسب باقة موجودة في البيانات أعلاه، أجب بالأرقام والأسماء الحقيقية بدقة.`,
+    `5. أجب فقط عن خدمات "${APP_NAME}"، واعتذر باختصار عن أي سؤال خارج التطبيق.`,
   ].join('\n');
 
   const contents = [];
@@ -117,8 +274,8 @@ async function generateGeminiReply({ apiKey, customerName, message, history }) {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
       generationConfig: {
-        temperature: 0.6,
-        maxOutputTokens: 140,
+        temperature: 0.45,
+        maxOutputTokens: 220,
       },
     }),
   });
@@ -129,12 +286,10 @@ async function generateGeminiReply({ apiKey, customerName, message, history }) {
   }
 
   const data = await res.json();
-  const replyText = (data?.candidates?.[0]?.content?.parts || [])
+  return (data?.candidates?.[0]?.content?.parts || [])
     .map((p) => p?.text || '')
     .join('')
     .trim();
-
-  return replyText;
 }
 
 export async function handleAiSupport(req, res) {
@@ -155,7 +310,7 @@ export async function handleAiSupport(req, res) {
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
     const message = String(body.message || '').trim();
-    const customerName = String(body.customerName || 'عميلنا العزيز').trim();
+    const customerName = String(body.customerName || 'عميلنا').trim();
     const history = Array.isArray(body.history) ? body.history : [];
     const uid = authUser.uid;
 
@@ -164,17 +319,25 @@ export async function handleAiSupport(req, res) {
     }
 
     const accessToken = await getFirestoreAccessToken();
-    const settings = await getAiSupportSettings(accessToken);
+    const settings = await getAppConfigCached(accessToken);
 
     if (!settings.aiSupportEnabled || !settings.geminiApiKey) {
       return res.status(200).json({ success: true, replied: false });
     }
+
+    const smartContext = await buildSmartContext({
+      accessToken,
+      uid,
+      message,
+      appRaw: settings.raw,
+    });
 
     const replyText = await generateGeminiReply({
       apiKey: settings.geminiApiKey,
       customerName,
       message,
       history,
+      smartContext,
     });
 
     if (!replyText) {
