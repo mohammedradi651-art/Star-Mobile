@@ -10,6 +10,7 @@ let cachedConfig = null;
 let cachedConfigAt = 0;
 let cachedBanks = null;
 let cachedBanksAt = 0;
+const cachedUsers = new Map();
 
 function toFsValue(val) {
   if (val === null || val === undefined) return { nullValue: null };
@@ -105,12 +106,23 @@ async function getBanksCached(accessToken) {
 }
 
 async function getUserProfile(accessToken, uid) {
+  const now = Date.now();
+  const hit = cachedUsers.get(uid);
+  if (hit && now - hit.at < 120000) {
+    return hit.data;
+  }
   const res = await fetch(`${FIREBASE_CONFIG.baseUrl}/users/${uid}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) return null;
   const doc = await res.json();
-  return docFieldsToObj(doc.fields);
+  const data = docFieldsToObj(doc.fields);
+  cachedUsers.set(uid, { data, at: now });
+  if (cachedUsers.size > 200) {
+    const firstKey = cachedUsers.keys().next().value;
+    cachedUsers.delete(firstKey);
+  }
+  return data;
 }
 
 async function getRecentTransactions(accessToken, uid) {
@@ -132,21 +144,52 @@ async function getRecentTransactions(accessToken, uid) {
 
 function resolveEffectiveRates(appRaw, user) {
   const base = (appRaw.rates && typeof appRaw.rates === 'object') ? { ...appRaw.rates } : {};
-  const isVip = Boolean(user?.isVip || user?.vip);
+  const phoneClean = String(user?.phoneNumber || user?.phone || '').replace(/[^0-9]/g, '');
+
+  const vipList = Array.isArray(appRaw.vip_numbers) ? appRaw.vip_numbers : [];
+  const isVip = Boolean(user?.isVip || user?.vip) || (
+    phoneClean.length > 0 && vipList.some((v) => {
+      const vc = String(v || '').replace(/[^0-9]/g, '');
+      return vc.length > 0 && phoneClean.endsWith(vc);
+    })
+  );
+
   if (isVip && appRaw.vip_rates && typeof appRaw.vip_rates === 'object') {
     Object.assign(base, appRaw.vip_rates);
   }
-  const phone = String(user?.phoneNumber || user?.phone || '').trim();
+
   const custom = appRaw.custom_rates;
-  if (custom && typeof custom === 'object') {
-    if (phone && custom[phone] && typeof custom[phone] === 'object') {
-      Object.assign(base, custom[phone]);
+  if (phoneClean && custom && typeof custom === 'object') {
+    for (const [k, rules] of Object.entries(custom)) {
+      const kc = String(k).replace(/[^0-9]/g, '');
+      if (kc && phoneClean.endsWith(kc) && rules && typeof rules === 'object') {
+        Object.assign(base, rules);
+      }
     }
   }
   return base;
 }
 
-function extractMatchingCatalogItems(appRaw, queryText) {
+function getRateForSection(effectiveRates, sectionKey) {
+  if (!effectiveRates || typeof effectiveRates !== 'object') return 0;
+  const aliases = {
+    yemen_4g: ['yemen_4g', 'yemen4g', '4g'],
+    yemen_mobile: ['yemen_mobile', 'yemenmobile', 'ym'],
+    you: ['you', 'mtn'],
+    sabafon: ['sabafon'],
+    why: ['why'],
+    aden_net: ['aden_net', 'adennet'],
+    internet: ['internet', 'adsl', 'line'],
+    games: ['games'],
+  };
+  for (const k of (aliases[sectionKey] || [sectionKey])) {
+    const val = Number(effectiveRates[k]);
+    if (Number.isFinite(val) && val > 0) return val;
+  }
+  return 0;
+}
+
+function extractMatchingCatalogItems(appRaw, queryText, effectiveRates) {
   const catalog = appRaw.telecom_catalog;
   if (!catalog || typeof catalog !== 'object') return [];
   const q = queryText.toLowerCase();
@@ -168,17 +211,19 @@ function extractMatchingCatalogItems(appRaw, queryText) {
     if (kws.some((k) => q.includes(k))) matchedKeys.add(key);
   }
 
-  function pushItem(sectionLabel, item) {
+  function pushItem(sectionKey, sectionLabel, item) {
     if (!item || typeof item !== 'object' || item.enabled === false) return;
     const name = String(item.offerName || item.name || item.category || item.title || '').trim();
-    const price = item.price ?? item.amount ?? item.cost;
-    if (!name || price === undefined || price === null) return;
+    const baseNum = Number(item.price ?? item.amount ?? item.cost);
+    if (!name || !Number.isFinite(baseNum) || baseNum <= 0) return;
+    const rate = getRateForSection(effectiveRates, sectionKey);
+    const finalPrice = rate > 0 ? Math.round(baseNum * rate * 100) / 100 : baseNum;
     const extra = [item.data, item.validity].filter((x) => x && x !== '-').join(' / ');
     if (matchedKeys.size > 0 || name.toLowerCase().includes(q) || q.includes(name.toLowerCase())) {
       results.push({
         section: sectionLabel,
         name: extra ? `${name} (${extra})` : name,
-        price,
+        finalPrice,
       });
     }
   }
@@ -193,17 +238,17 @@ function extractMatchingCatalogItems(appRaw, queryText) {
         if (entry && typeof entry === 'object' && Array.isArray(entry.offers)) {
           const catTitle = String(entry.title || subKey).trim();
           for (const offer of entry.offers) {
-            pushItem(`${sectionKey}/${catTitle}`, offer);
+            pushItem(sectionKey, `${sectionKey}/${catTitle}`, offer);
             if (results.length >= 30) return results;
           }
         } else if (entry && typeof entry === 'object' && Array.isArray(entry.items)) {
           const catTitle = String(entry.title || subKey).trim();
           for (const offer of entry.items) {
-            pushItem(`${sectionKey}/${catTitle}`, offer);
+            pushItem(sectionKey, `${sectionKey}/${catTitle}`, offer);
             if (results.length >= 30) return results;
           }
         } else {
-          pushItem(`${sectionKey}/${subKey}`, entry);
+          pushItem(sectionKey, `${sectionKey}/${subKey}`, entry);
         }
       }
     }
@@ -242,7 +287,7 @@ async function buildSmartContext({ accessToken, uid, message, appRaw }) {
   if (wantsRates) {
     const rates = resolveEffectiveRates(appRaw, user);
     if (Object.keys(rates).length > 0) ctx.customerRates = rates;
-    const pkgMatches = extractMatchingCatalogItems(appRaw, message);
+    const pkgMatches = extractMatchingCatalogItems(appRaw, message, rates);
     if (pkgMatches.length > 0) ctx.matchingPackages = pkgMatches;
   }
 
