@@ -124,6 +124,17 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   const descLower = rawDesc.toLowerCase();
 
   if (action === 'status') {
+    if (/not\s*exists|not\s*found|غير\s*موجود|لا\s*يوجد/i.test(rawDesc)) {
+      return {
+        ...raw,
+        resultCode: '1',
+        status: 'pending',
+        statusUnknown: true,
+        readiness: 'قيد الانتظار',
+        resultDesc: 'قيد المراجعة لدى المزود',
+        transid: raw.transid || transid,
+      };
+    }
     if (rawCode === '0') {
       const isDone = String(raw.isDone ?? '') === '1';
       const isBan = String(raw.isBan ?? '') === '1';
@@ -155,17 +166,6 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
         status: 'pending',
         readiness: 'قيد الانتظار',
         resultDesc: rawDesc || 'قيد المعالجة',
-        transid: raw.transid || transid,
-      };
-    }
-    if (/not\s*exists|not\s*found|غير\s*موجود|لا\s*يوجد/i.test(rawDesc)) {
-      return {
-        ...raw,
-        resultCode: '1',
-        status: 'pending',
-        statusUnknown: true,
-        readiness: 'قيد الانتظار',
-        resultDesc: 'قيد المراجعة لدى المزود',
         transid: raw.transid || transid,
       };
     }
