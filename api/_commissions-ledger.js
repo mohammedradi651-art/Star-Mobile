@@ -160,6 +160,17 @@ export function matchRate(tx, rates) {
     if (unified) return unified;
   }
 
+  const opHint = `${tx.op || ''} ${tx.operationType || ''} ${tx.t || ''} ${tx.transactionType || ''} ${tx.note || ''}`.toLowerCase();
+  const netExact = String(tx.net || tx.network || '').trim().toLowerCase();
+  if (
+    netExact === 'الهاتف الثابت' ||
+    opHint.includes('الهاتف الثابت') ||
+    (opHint.includes('ثابت') && !opHint.includes('انترنت') && !opHint.includes('إنترنت'))
+  ) {
+    const landlineMatch = findByKeywords(['الهاتف الثابت']) || findByKeywords(['ثابت']);
+    if (landlineMatch) return landlineMatch;
+  }
+
   if (
     rateServiceKey === 'internet_telephone' ||
     text.includes('انترنت') ||

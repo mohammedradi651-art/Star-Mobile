@@ -684,7 +684,7 @@ class FirebaseService {
     } else if (typeName.includes('تحويل لمشترك') && recName && !notes.includes(recName)) {
       notes = `تحويل لمشترك ${recName}${notes && notes !== 'تحويل لمشترك' ? ` - ${notes}` : ''}`;
     }
-    if (network.includes('الإنترنت') && network.includes('الهاتف')) {
+    if ((network.includes('الإنترنت') || network.includes('الانترنت')) && network.includes('الهاتف')) {
       const hint = `${category} ${item.op || ''} ${item.t || ''} ${notes}`.toLowerCase();
       network = (hint.includes('ثابت') && !hint.includes('انترنت') && !hint.includes('إنترنت')) ? 'الهاتف الثابت' : 'الإنترنت الأرضي';
     }
