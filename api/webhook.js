@@ -1322,7 +1322,29 @@ export default async function handler(req, res) {
         updateRecentTransactionStatus(finalTransid, 'completed', null),
         removePendingTransaction([finalTransid, resolvedItem?.id]),
       ]).catch(() => null);
-      console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked SUCCESS for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, silentSuccess=true)`);
+      if (shouldSendNotification) {
+        const tpl = resolveNotificationTemplate(
+          msgCfg,
+          'operation_success',
+          { serviceName, transid: finalTransid, mobile, amount },
+          {
+            title: 'اكتمال عملية سداد',
+            body: `تم اكتمال وتنفيذ عمليتك المعلقة بنجاح (الخدمة: ${serviceName} - رقم: ${finalTransid}).`,
+          }
+        );
+        if (tpl.enabled) {
+          await sendCustomerAppNotification(
+            targetUid,
+            tpl.title,
+            tpl.body,
+            'operation_success',
+            finalTransid,
+            null,
+            { storeInFirestore: true }
+          );
+        }
+      }
+      console.log(`[AlQahoum Webhook] Transaction ${finalTransid} marked SUCCESS for user ${targetUid} (wasPending=${wasPendingBefore}, elapsed=${elapsedSeconds.toFixed(1)}s, cloudPush=${shouldSendNotification})`);
       return res.status(200).send('OK');
     }
 

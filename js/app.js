@@ -1896,6 +1896,13 @@ class AppController {
         deltaMsg = ` (تم خصم ${Math.abs(Number(res.balanceDelta)).toLocaleString()} ريال من رصيد العميل)`;
       }
       window.showToast(`تم تحديث الحالة إلى ${isCompleted ? 'ناجحة' : 'فاشلة'}${deltaMsg}.`, 'success');
+      this._callPendingWalletApi({
+        action: 'notify_status_change_admin',
+        uid,
+        opId,
+        status: targetStatus,
+        balanceDelta: res.balanceDelta || 0,
+      }).catch(() => {});
 
       const modalOpen = document.getElementById('customerDetailModal')?.classList.contains('active');
       if (modalOpen) {

@@ -3,7 +3,7 @@ import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { sendUserDeviceNotification } from './_notify.js';
-import { shortenProviderError } from './_messages-config.js';
+import { shortenProviderError, sendCustomerPushAndRecord } from './_messages-config.js';
 import { updateDirectoryBalance, pushRecentTransaction, updateRecentTransactionStatus } from './_customers-directory.js';
 import {
   recordPendingTransaction,
@@ -774,6 +774,15 @@ export async function handleRefund(uid, body) {
       transId,
       opId,
     ]).catch(() => null);
+    await sendCustomerPushAndRecord({
+      uid,
+      fcmToken: txResult.fcmToken || '',
+      title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+      body: `تعذر تنفيذ عمليتك رقم ${txResult.operationId} (${txResult.serviceName}). تم استرجاع مبلغ ${txResult.refundedAmount} ريال إلى رصيدك.`,
+      type: 'operation_failed',
+      transid: txResult.operationId,
+      storeInApp: true,
+    }).catch(() => null);
   }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
@@ -1809,7 +1818,44 @@ export default async function handler(req, res) {
         markTransactionCompleted,
         handleRefund,
       });
+      if (forceStatus === 'completed' && result?.ok && result?.uid && !result?.alreadyFinal) {
+        const tid = String(body.transid || body.transId || body.opId || body.id || '').trim();
+        await sendCustomerPushAndRecord({
+          uid: result.uid,
+          title: 'اكتمال عملية سداد',
+          body: `تم اعتماد وتنفيذ عمليتك (${result.serviceName || 'عملية سداد'} - رقم: ${tid}) بنجاح.`,
+          type: 'operation_success',
+          transid: tid,
+          storeInApp: true,
+        }).catch(() => null);
+      }
       return res.status(200).json(result);
+    }
+
+    if (action === 'notify_status_change_admin') {
+      if (!isAdmin) {
+        return res.status(403).json({ ok: false, error: 'صلاحية الإدارة مطلوبة.' });
+      }
+      const targetUid = String(body.uid || '').trim();
+      const targetStatus = String(body.status || '').trim().toLowerCase();
+      const opId = String(body.opId || body.transid || '').trim();
+      const delta = Number(body.balanceDelta || 0);
+      if (targetUid) {
+        const isComp = targetStatus === 'completed';
+        const title = isComp ? 'تحديث حالة عملية: ناجحة' : 'تحديث حالة عملية: فاشلة';
+        const bodyMsg = isComp
+          ? `تم تحديث حالة عمليتك رقم ${opId} إلى ناجحة.`
+          : `تم تحديث حالة عمليتك رقم ${opId} إلى فاشلة${delta > 0 ? ` وتم إرجاع ${delta} ريال إلى رصيدك` : ''}.`;
+        await sendCustomerPushAndRecord({
+          uid: targetUid,
+          title,
+          body: bodyMsg,
+          type: isComp ? 'operation_success' : 'operation_failed',
+          transid: opId,
+          storeInApp: true,
+        }).catch(() => null);
+      }
+      return res.status(200).json({ ok: true });
     }
 
     if (!authUser?.uid) {

@@ -335,6 +335,8 @@ export async function checkAndResolvePending({
       ]).catch(() => null);
       return {
         ok: Boolean(res?.ok),
+        uid: targetUid,
+        serviceName: String(item.op || item.t || 'عملية سداد'),
         status: 'completed',
         readiness: 'جاهز',
         message: 'تم اعتماد العملية كناجحة.',
