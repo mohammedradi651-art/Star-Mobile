@@ -408,7 +408,11 @@ export async function checkAndResolvePending({
   }
 
   if (pCode === '-1' || pStatus === 'failed') {
-    const reasonText = String(pData.resultDesc || 'رفض من المزود').trim();
+    const rawReason = String(pData.resultDesc || 'رفض من المزود').trim();
+    const isNotExists = /not\s*exists|not\s*found/i.test(rawReason);
+    const reasonText = isNotExists
+      ? 'لم تصل العملية إلى المزود (بسبب إغلاق التطبيق أو ضعف الشبكة أثناء الإرسال).'
+      : rawReason;
     const refRes = await handleRefund(targetUid, {
       transId: queryTid,
       operationId: String(item.id || queryTid),
@@ -425,7 +429,9 @@ export async function checkAndResolvePending({
       readiness: 'غير جاهز',
       newBalance: refRes?.newBalance ?? null,
       refundedAmount: refRes?.refundedAmount ?? 0,
-      message: `تم التحقق من المزود: العملية فاشلة (${reasonText}) وتم إرجاع الرصيد.`,
+      message: isNotExists
+        ? 'لم تصل العملية إلى المزود، وتم إرجاع الرصيد إلى حسابك بأمان.'
+        : `تم التحقق من المزود: العملية فاشلة (${reasonText}) وتم إرجاع الرصيد.`,
     };
   }
 
