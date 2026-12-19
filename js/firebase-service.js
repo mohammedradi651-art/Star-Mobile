@@ -98,7 +98,14 @@ class FirebaseService {
     const f = doc.fields || {};
     const uid = doc.name.split('/').pop();
     const name = f.name?.stringValue || f.fullName?.stringValue || 'عميل بدون اسم';
-    const phone = (f.phoneNumber?.stringValue || f.phone?.stringValue || '').trim();
+    const rawEmail = f.email?.stringValue || '';
+    const emailPhone = /^\d{7,12}@/.test(rawEmail) ? rawEmail.split('@')[0] : '';
+    const phone = String(
+      f.phoneNumber?.stringValue || f.phoneNumber?.integerValue ||
+      f.phone?.stringValue || f.phone?.integerValue ||
+      f.mobile?.stringValue || f.mobile?.integerValue ||
+      f.tel?.stringValue || emailPhone || ''
+    ).trim();
     const accountNumber = (f.accountNumber?.stringValue || f.clientNumber?.stringValue || '').trim();
     const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? 0);
     const email = f.email?.stringValue || '';
@@ -220,13 +227,17 @@ class FirebaseService {
             .filter(it => it && typeof it === 'object' && it.uid)
             .map(it => {
               const isAgent = it.agentEnabled === true || it.isAgent === true;
+              const rawPh = String(
+                it.phoneNumber || it.phone || it.mobile || it.tel ||
+                (/^\d{7,12}@/.test(String(it.email || '')) ? String(it.email).split('@')[0] : '') || ''
+              ).trim();
               return {
                 uid: String(it.uid),
                 id: String(it.uid),
                 name: String(it.fullName || it.name || 'بدون اسم'),
                 fullName: String(it.fullName || it.name || 'بدون اسم'),
-                phone: String(it.phoneNumber || ''),
-                phoneNumber: String(it.phoneNumber || ''),
+                phone: rawPh,
+                phoneNumber: rawPh,
                 accountNumber: String(it.accountNumber || ''),
                 balance: Number(it.balance || 0),
                 status: String(it.status || 'active'),
@@ -662,21 +673,31 @@ class FirebaseService {
     return text.replace(/error\s*code\s*:\s*\d+/gi, '').replace(/(خطأ من نظام المزود\.?\s*)+/g, '').replace(/(تعذر التنفيذ\s*[:\-]?\s*)+/g, '').replace(/^[\s\-:\.]+/, '').trim();
   }
 
+  _repairCorruptText(str) {
+    let s = String(str || '');
+    if (!s.includes('\uFFFD')) return s;
+    s = s
+      .replace(/يمن\s*موباي\uFFFD+/g, 'يمن موبايل')
+      .replace(/سداد\s*\uFFFD+اتورة/g, 'سداد فاتورة')
+      .replace(/\uFFFD+/g, '');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
   _mapHistoryEntryToTx(item, uid, customerName, accNum) {
     const docId = String(item.id || item.transactionId || item.transid || item.operationId || '');
     const amount = Number(item.a !== undefined ? item.a : (item.amount || 0));
     const prevBal = Number(item.pb !== undefined ? item.pb : (item.previousBalance || 0));
     const newBal = Number(item.nb !== undefined ? item.nb : (item.newBalance || 0));
-    const typeName = this._normalizeOpTypeName(item.t || item.transactionType || item.operationType || 'عملية');
+    const typeName = this._repairCorruptText(this._normalizeOpTypeName(item.t || item.transactionType || item.operationType || 'عملية'));
     const dateStr = item.d || item.date || item.createdAt || '';
     const statusKey = this._normalizeTxStatus(item.s || item.status, item.r || item.readiness);
-    let network = item.net || item.network || item.networkName || item.op || item.serviceName || '';
-    const category = item.cat || item.category || item.className || '';
+    let network = this._repairCorruptText(item.net || item.network || item.networkName || item.op || item.serviceName || '');
+    const category = this._repairCorruptText(item.cat || item.category || item.className || '');
     const solfa = Number(item.solfa || item.loanAmount || 0);
     const cardNumber = item.card || item.cardNumber || '';
     const targetPhone = item.ph || item.phone || item.targetPhone || item.targetNumber || '';
     const rawNotes = item.failureReason || item.note || item.notes || '';
-    let notes = this._cleanHtmlErrorNote(rawNotes);
+    let notes = this._repairCorruptText(this._cleanHtmlErrorNote(rawNotes));
     const recName = String(item.recipientName || item.subscriberName || '').trim();
     const sndName = String(item.senderName || '').trim();
     if (typeName.includes('استلام') && sndName && !notes.includes(sndName)) {

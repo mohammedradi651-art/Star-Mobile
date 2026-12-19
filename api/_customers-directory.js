@@ -73,7 +73,10 @@ export function buildDirectoryEntry(uid, d = {}) {
     uid: String(uid || d.uid || ''),
     name: String(d.fullName || d.name || d.displayName || '').trim(),
     fullName: String(d.fullName || d.name || d.displayName || '').trim(),
-    phoneNumber: String(d.phoneNumber || d.phone || '').trim(),
+    phoneNumber: String(
+      d.phoneNumber || d.phone || d.mobile || d.tel ||
+      (/^\d{7,12}@/.test(String(d.email || '')) ? String(d.email).split('@')[0] : '') || ''
+    ).trim(),
     accountNumber: String(d.accountNumber || d.clientNumber || d.account_number || '').trim(),
     balance: Number(d.balance || 0),
     status: String(d.status || 'active').trim(),
