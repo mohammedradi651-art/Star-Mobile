@@ -447,7 +447,9 @@ export async function appendCommissionEntriesToMonthDoc(agentUid, monthKey, newE
   let added = 0;
   for (const entry of newEntries) {
     const id = String(entry?.id || entry?.txId || '').trim();
-    if (!id || seenIds.has(id)) continue;
+    const baseId = id.replace(/_\d+$/, '');
+    const isDup = !id || seenIds.has(id) || (baseId !== id && seenIds.has(baseId)) || [...seenIds].some((s) => s.startsWith(`${id}_`));
+    if (isDup) continue;
     seenIds.add(id);
     existing.push(entry);
     added++;

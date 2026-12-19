@@ -1789,7 +1789,8 @@ export default async function handler(req, res) {
           const found = Array.isArray(hDoc?.list)
             ? hDoc.list.find(it => it && [it.id, it.trxId, it.transid, it.operationId, it.rcpt].some(k => ids.has(String(k || '').trim())))
             : null;
-          if (found) await recordCommissionEntryIfEligible(authUser.uid, found, accessToken).catch(() => null);
+          const isCardPurchase = String(found?.t || '').includes('شراء كرت');
+          if (found && !isCardPurchase) await recordCommissionEntryIfEligible(authUser.uid, found, accessToken).catch(() => null);
         } catch (_) {}
       }
       return res.status(200).json({ ok: true });
