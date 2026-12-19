@@ -790,7 +790,7 @@ export async function handleRefund(uid, body) {
   return txResult;
 }
 
-export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد المبلغ بنجاح !' } = {}) {
+export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد عملية الرصيد بنجاح !' } = {}) {
   const tid = String(transId || '').trim();
   if (!uid || !tid) return { ok: false };
   const result = await runFirestoreTransaction(async (accessToken, tx) => {

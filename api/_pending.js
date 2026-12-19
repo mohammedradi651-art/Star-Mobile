@@ -395,7 +395,7 @@ export async function checkAndResolvePending({
   if (pCode === '0' || pStatus === 'success' || pStatus === 'completed') {
     await markTransactionCompleted(targetUid, {
       transId: queryTid,
-      notes: String(pData.resultDesc || 'تم تسديد المبلغ بنجاح !').trim(),
+      notes: String(pData.resultDesc || 'تم تسديد عملية الرصيد بنجاح !').trim(),
     });
     await Promise.all([
       removePendingTransaction(allIds, token),

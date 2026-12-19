@@ -668,7 +668,7 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
         const status = isSuccess ? 'completed' : isFailed ? 'failed' : 'pending';
         const readiness = isSuccess ? 'جاهز' : isFailed ? 'غير جاهز' : 'قيد الانتظار';
         const msg = isSuccess
-          ? 'تم تسديد المبلغ بنجاح !'
+          ? 'تم تسديد عملية الرصيد بنجاح !'
           : providerMessage || (isPending ? 'استلم المزود الطلب والعملية قيد التنفيذ' : 'رفض من المزود');
 
         updatedList[idx] = {
