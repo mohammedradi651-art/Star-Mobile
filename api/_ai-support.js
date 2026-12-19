@@ -4,7 +4,7 @@ import { getFirestoreAccessToken } from './_commissions-ledger.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const APP_NAME = 'ستار موبايل';
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 let cachedConfig = null;
 let cachedConfigAt = 0;
