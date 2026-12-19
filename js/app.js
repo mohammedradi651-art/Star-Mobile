@@ -7459,7 +7459,8 @@ class AppController {
       </div>
 
       <div class="content-box">
-        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:14px;">
+        <div class="box-title-row" style="margin-bottom:14px;">
+          <h3><i class="fa-solid fa-clock-rotate-left" style="color:#d97706; margin-left:8px;"></i> سجل العمليات المعلقة</h3>
           <div style="display:flex; flex-wrap:wrap; gap:8px;" id="pendingFilterGroup">
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'all' ? 'active' : ''}" onclick="app.setPendingFilter('all', this)">الكل</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'auto' ? 'active' : ''}" onclick="app.setPendingFilter('auto', this)">المزود الآلي</button>
@@ -7530,22 +7531,24 @@ class AppController {
       const amt = Math.abs(Number(item.a || 0));
       return `
         <tr>
-          <td style="font-size:12px; white-space:nowrap; color:var(--text-muted);">${this.escapeHtml(dt)}</td>
-          <td style="font-weight:700; color:var(--text-dark);">${this.escapeHtml(item.customerName || uid || 'عميل')}</td>
-          <td>${this.escapeHtml(item.t || item.op || '-')}</td>
-          <td dir="ltr" style="font-weight:600;">${this.escapeHtml(item.p || '-')}</td>
-          <td style="font-weight:800; color:#b45309;">${amt.toLocaleString()} ر.ي</td>
-          <td dir="ltr" style="font-family:monospace; font-size:12px;">${safeTid}</td>
-          <td>
-            <span style="display:inline-block; background:${isMan ? '#fef3c7' : '#e0f2fe'}; color:${isMan ? '#92400e' : '#075985'}; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">
+          <td style="font-size:11.5px; white-space:nowrap; color:var(--text-muted);">${this.escapeHtml(dt)}</td>
+          <td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${this.escapeHtml(item.customerName || uid || 'عميل')}</td>
+          <td style="white-space:nowrap; font-weight:700; color:#0284c7;">
+            <span style="background:rgba(2,132,199,0.1); padding:3px 8px; border-radius:8px; font-size:11.5px;">${this.escapeHtml(item.t || item.op || '-')}</span>
+          </td>
+          <td dir="ltr" style="font-family:monospace; font-size:11.5px; color:var(--text-main); white-space:nowrap;">${this.escapeHtml(item.p || '—')}</td>
+          <td style="font-weight:800; white-space:nowrap; color:#d97706;">${amt.toLocaleString()} ريال</td>
+          <td dir="ltr" style="font-family:monospace; font-size:11.5px; color:var(--text-muted); white-space:nowrap;">${safeTid}</td>
+          <td style="white-space:nowrap;">
+            <span style="display:inline-block; background:${isMan ? 'rgba(245,158,11,0.14)' : 'rgba(2,132,199,0.12)'}; color:${isMan ? '#b45309' : '#0369a1'}; padding:3px 10px; border-radius:8px; font-size:11.5px; font-weight:700;">
               ${isMan ? 'يدوية' : 'آلية'}
             </span>
           </td>
           <td style="white-space:nowrap;">
-            <div style="display:inline-flex; gap:6px; align-items:center;">
-              ${!isMan ? `<button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#e0f2fe; color:#0369a1;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
-              <button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#dcfce7; color:#15803d;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">اعتماد ناجحة</button>
-              <button type="button" style="border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; cursor:pointer; background:#fee2e2; color:#b91c1c;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة وإرجاع</button>
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              ${!isMan ? `<button type="button" class="btn-bank-action" style="color:#0284c7; border-color:rgba(2,132,199,0.4); background:rgba(2,132,199,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
+              <button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">ناجحة</button>
+              <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة</button>
             </div>
           </td>
         </tr>
@@ -7591,8 +7594,12 @@ class AppController {
   }
 
   async resolvePendingTxFromAdmin(transid, uid, status, btnEl) {
-    const label = status === 'completed' ? 'اعتماد العملية كناجحة؟' : 'تحويل العملية لفاشلة وإرجاع الرصيد للعميل؟';
-    const ok = await window.confirm(label, 'تأكيد إجراء مالي', status === 'completed' ? 'primary' : 'danger');
+    const isCompleted = status === 'completed';
+    const title = isCompleted ? 'تحويل العملية إلى ناجحة' : 'تحويل العملية إلى فاشلة';
+    const label = isCompleted
+      ? 'هل تريد اعتماد هذه العملية كناجحة؟'
+      : 'هل تريد تحويل هذه العملية إلى فاشلة وإرجاع المبلغ تلقائياً إلى رصيد العميل؟';
+    const ok = await window.showAppConfirm(label, title, isCompleted ? 'primary' : 'danger');
     if (!ok) return;
     if (btnEl) btnEl.disabled = true;
     try {
