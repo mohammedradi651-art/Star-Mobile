@@ -753,7 +753,7 @@ class FirebaseService {
       network = (hint.includes('ثابت') && !hint.includes('انترنت') && !hint.includes('إنترنت')) ? 'الهاتف الثابت' : 'الإنترنت الأرضي';
     }
     const solfaText = solfa > 0 ? ` (شامل سلفة ${solfa})` : '';
-    if (statusKey === 'completed' && (!notes || notes.includes('تم تسديد المبلغ بنجاح'))) {
+    if (statusKey === 'completed' && (!notes || notes.includes('تم تسديد المبلغ بنجاح') || notes.includes('تم تسديد عملية الرصيد بنجاح'))) {
       if (category) {
         notes = `${category}${solfaText}`;
       } else if (solfa > 0) {
