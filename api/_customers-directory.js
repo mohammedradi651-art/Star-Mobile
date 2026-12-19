@@ -98,7 +98,7 @@ export async function upsertDirectoryCustomer(uid, userObj, tokenOverride = null
     const { baseUrl } = getFirebaseConfig();
     const token = tokenOverride || (await getDirectoryAccessToken());
     const entry = buildDirectoryEntry(uid, userObj);
-    const url = `${baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}&updateMask.fieldPaths=updatedAt`;
+    const url = `${baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\``)}&updateMask.fieldPaths=updatedAt`;
     await fetch(url, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -119,7 +119,7 @@ export async function updateDirectoryBalance(uid, newBalance, tokenOverride = nu
   try {
     const { baseUrl } = getFirebaseConfig();
     const token = tokenOverride || (await getDirectoryAccessToken());
-    const url = `${baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=items.${encodeURIComponent(uid)}.balance&updateMask.fieldPaths=items.${encodeURIComponent(uid)}.updatedAt&updateMask.fieldPaths=updatedAt`;
+    const url = `${baseUrl}/Lineage/customers_directory?updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\`.balance`)}&updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\`.updatedAt`)}&updateMask.fieldPaths=updatedAt`;
     await fetch(url, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
