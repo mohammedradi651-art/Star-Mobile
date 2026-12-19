@@ -136,7 +136,7 @@ async function generateGeminiReply({ apiKey, customerName, message, history }) {
   return replyText;
 }
 
-export default async function handler(req, res) {
+export async function handleAiSupport(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');

@@ -10,6 +10,7 @@ import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.j
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { updateDirectoryBalance, updateRecentTransactionStatus } from './_customers-directory.js';
 import { removePendingTransaction } from './_pending.js';
+import { handleAiSupport } from './_ai-support.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -1086,6 +1087,10 @@ export default async function handler(req, res) {
         },
       });
       return res.status(200).json({ success: true, message: 'Deletion request alert sent' });
+    }
+
+    if (action === 'ai_support_reply') {
+      return await handleAiSupport(req, res);
     }
 
     if (action === 'admin_alert' || action === 'admin_support_message' || action === 'admin_deposit_alert' || action === 'admin_network_alert') {
