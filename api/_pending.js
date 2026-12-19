@@ -375,7 +375,7 @@ export async function checkAndResolvePending({
   }
 
   const queryTid = String(item.transid || item.id || tid).trim();
-  const mobile = String(item.p || item.phone || '').trim();
+  const mobile = String(item.ph || item.p || item.phone || '').trim();
   const opText = String(item.t || item.op || '').toLowerCase();
   const svcHint = opText.includes('شمال') ? 'yemen_north' : '';
 

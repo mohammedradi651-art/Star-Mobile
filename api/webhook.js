@@ -1164,9 +1164,14 @@ export default async function handler(req, res) {
     let serviceName = String(payload.service || query.service || payload.op || 'عملية إلكترونية').trim();
 
     const backpass = String(query.backpass || payload.backpass || '').trim();
-    if (!isAdminAuthorized(req) && !verifyBackpass(transid, backpass)) {
-      console.warn(`[Yrbso Webhook] Unauthorized callback for transid=${transid}`);
+    const hasValidBackpass = isAdminAuthorized(req) || verifyBackpass(transid, backpass);
+    if (!hasValidBackpass && backpass) {
+      console.warn(`[Yrbso Webhook] Unauthorized callback (wrong backpass) for transid=${transid}`);
       return res.status(401).send('Unauthorized (Invalid backpass)');
+    }
+    if (!hasValidBackpass && !transid) {
+      console.warn('[Yrbso Webhook] Unauthorized callback (no transid and no backpass)');
+      return res.status(401).send('Unauthorized');
     }
 
     if (action === 'done' || action === 'ban') {
