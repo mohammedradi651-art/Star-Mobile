@@ -1305,6 +1305,7 @@ class FirebaseService {
           balance: { doubleValue: Number(b.balance) || 0 },
           status: { stringValue: String(b.status || 'active') },
           icon: { stringValue: String(b.icon || 'building-columns') },
+          logoUrl: { stringValue: String(b.logoUrl || '') },
           createdAt: { stringValue: String(b.createdAt || new Date().toISOString()) }
         }
       }
@@ -1322,6 +1323,7 @@ class FirebaseService {
       balance: Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? 0),
       status: f.status?.stringValue || 'active',
       icon: f.icon?.stringValue || 'building-columns',
+      logoUrl: f.logoUrl?.stringValue || '',
       createdAt: f.createdAt?.stringValue || new Date().toISOString()
     };
   }
@@ -1408,7 +1410,7 @@ class FirebaseService {
     }
   }
 
-  async addBankAccount({ bankName, accountHolder = '', accountNumber = '', initialBalance = 0, executor = 'المدير العام' }) {
+  async addBankAccount({ bankName, accountHolder = '', accountNumber = '', initialBalance = 0, logoUrl = '', executor = 'المدير العام' }) {
     initialBalance = Number(initialBalance) || 0;
     if (!bankName || !bankName.trim()) {
       throw new Error('يرجى إدخال اسم البنك أو المصرف.');
@@ -1416,6 +1418,7 @@ class FirebaseService {
     const cleanName = bankName.trim();
     const cleanHolder = (accountHolder || '').trim();
     const cleanAccount = (accountNumber || '').trim();
+    const cleanLogo = (logoUrl || '').trim();
 
     const currentBanks = this.engine.getState().accounts.bankAccounts || [];
     const bankId = `bank-${Date.now().toString().slice(-4)}`;
@@ -1430,6 +1433,7 @@ class FirebaseService {
       balance: initialBalance,
       status: 'active',
       icon: 'building-columns',
+      logoUrl: cleanLogo,
       createdAt: new Date().toISOString()
     };
 
@@ -1442,6 +1446,7 @@ class FirebaseService {
       accountHolder: cleanHolder,
       accountNumber: cleanAccount,
       initialBalance,
+      logoUrl: cleanLogo,
       executor
     });
   }
@@ -1467,7 +1472,7 @@ class FirebaseService {
     }
   }
 
-  async updateBankAccount({ id, bankName, accountHolder, accountNumber }) {
+  async updateBankAccount({ id, bankName, accountHolder, accountNumber, logoUrl }) {
     if (!id) throw new Error('معرف الحساب البنكي مفقود.');
     const state = this.engine.getState();
     const currentBanks = state.accounts.bankAccounts || [];
@@ -1482,10 +1487,13 @@ class FirebaseService {
     if (accountNumber !== undefined) {
       target.accountNumber = accountNumber.trim();
     }
+    if (logoUrl !== undefined) {
+      target.logoUrl = String(logoUrl || '').trim();
+    }
 
     await this._saveAllBanksToFirestore(currentBanks);
     if (typeof this.engine.updateBankAccount === 'function') {
-      this.engine.updateBankAccount({ id, bankName, accountHolder, accountNumber });
+      this.engine.updateBankAccount({ id, bankName, accountHolder, accountNumber, logoUrl });
     } else {
       this.engine.saveState(state);
     }

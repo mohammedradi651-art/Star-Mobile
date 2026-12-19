@@ -507,6 +507,10 @@
             <label>الرصيد الابتدائي (ريال)</label>
             <input type="number" id="newBankInitialBalance" class="form-control" placeholder="0" min="0" value="0" />
           </div>
+          <div class="login-field">
+            <label>رابط شعار البنك (اختياري)</label>
+            <input type="url" id="newBankLogoUrl" class="form-control" placeholder="https://example.com/bank-logo.png" dir="ltr" />
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" onclick="app.closeModal('addBankModal')">إلغاء</button>
@@ -541,6 +545,10 @@
             <label>رقم الحساب البنكي</label>
             <input type="text" id="editBankAccountNumber" class="form-control" placeholder="رقم الحساب البنكي"
               required />
+          </div>
+          <div class="login-field">
+            <label>رابط شعار البنك (اختياري)</label>
+            <input type="url" id="editBankLogoUrl" class="form-control" placeholder="https://example.com/bank-logo.png" dir="ltr" />
           </div>
         </div>
         <div class="modal-footer">
@@ -947,6 +955,7 @@
       const accountHolder = (document.getElementById('newBankAccountHolder')?.value || '').trim();
       const accountNumber = (document.getElementById('newBankAccountNumber')?.value || '').trim();
       const initialBalance = Number(document.getElementById('newBankInitialBalance').value) || 0;
+      const logoUrl = (document.getElementById('newBankLogoUrl')?.value || '').trim();
 
       if (!bankName) {
         alert('يرجى إدخال اسم البنك أو المصرف.');
@@ -967,6 +976,7 @@
             accountHolder,
             accountNumber,
             initialBalance,
+            logoUrl,
             executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
           });
         } else {
@@ -975,6 +985,7 @@
             accountHolder,
             accountNumber,
             initialBalance,
+            logoUrl,
             executor: window.authManager.getCurrentUser()?.name || 'المدير العام'
           });
         }
@@ -984,6 +995,7 @@
         if (document.getElementById('newBankAccountHolder')) document.getElementById('newBankAccountHolder').value = '';
         if (document.getElementById('newBankAccountNumber')) document.getElementById('newBankAccountNumber').value = '';
         document.getElementById('newBankInitialBalance').value = '0';
+        if (document.getElementById('newBankLogoUrl')) document.getElementById('newBankLogoUrl').value = '';
         window.app.closeModal('addBankModal');
         if (typeof populateModalSelects === 'function') populateModalSelects();
         if (window.app) {
@@ -1010,6 +1022,7 @@
       const bankName = document.getElementById('editBankName').value.trim();
       const accountHolder = document.getElementById('editBankAccountHolder').value.trim();
       const accountNumber = document.getElementById('editBankAccountNumber').value.trim();
+      const logoUrl = (document.getElementById('editBankLogoUrl')?.value || '').trim();
 
       if (!bankName) {
         alert('يرجى إدخال اسم البنك أو المصرف.');
@@ -1029,14 +1042,16 @@
             id: bankId,
             bankName,
             accountHolder,
-            accountNumber
+            accountNumber,
+            logoUrl
           });
         } else if (window.accountingEngine && typeof window.accountingEngine.updateBankAccount === 'function') {
           window.accountingEngine.updateBankAccount({
             id: bankId,
             bankName,
             accountHolder,
-            accountNumber
+            accountNumber,
+            logoUrl
           });
         }
 

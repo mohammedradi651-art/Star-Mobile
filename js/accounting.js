@@ -331,6 +331,7 @@ class AccountingEngine {
     accountName = '',
     accountNumber = '',
     initialBalance = 0,
+    logoUrl = '',
     notes = '',
     executor = 'المدير العام'
   }) {
@@ -352,6 +353,7 @@ class AccountingEngine {
       initialBalance,
       status: 'active',
       icon: 'building-columns',
+      logoUrl: (logoUrl || '').trim(),
       createdAt: this.getCurrentTimestamp()
     };
 
@@ -416,7 +418,7 @@ class AccountingEngine {
     return { success: true, deleted };
   }
 
-  updateBankAccount({ id, bankName, accountHolder, accountNumber }) {
+  updateBankAccount({ id, bankName, accountHolder, accountNumber, logoUrl }) {
     const state = this.getState();
     const bank = (state.accounts.bankAccounts || []).find(b => String(b.id) === String(id));
     if (!bank) throw new Error('الحساب البنكي غير موجود.');
@@ -427,6 +429,9 @@ class AccountingEngine {
     }
     if (accountNumber !== undefined) {
       bank.accountNumber = accountNumber.trim();
+    }
+    if (logoUrl !== undefined) {
+      bank.logoUrl = String(logoUrl || '').trim();
     }
     this.saveState(state);
     return bank;

@@ -2863,11 +2863,13 @@ class AppController {
     const nameInput = document.getElementById('editBankName');
     const holderInput = document.getElementById('editBankAccountHolder');
     const numberInput = document.getElementById('editBankAccountNumber');
+    const logoInput = document.getElementById('editBankLogoUrl');
 
     if (idInput) idInput.value = bank.id;
     if (nameInput) nameInput.value = bank.bankName || '';
     if (holderInput) holderInput.value = bank.accountHolder || bank.accountName || '';
     if (numberInput) numberInput.value = bank.accountNumber || '';
+    if (logoInput) logoInput.value = bank.logoUrl || '';
 
     this.openModal('editBankModal');
   }
