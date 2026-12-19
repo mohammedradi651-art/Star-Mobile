@@ -153,13 +153,13 @@ function extractMatchingCatalogItems(appRaw, queryText) {
   const results = [];
 
   const serviceKeywords = [
-    ['yemen_mobile', ['موبايل', 'يمن موبايل', 'مزايا', 'ثري جي', 'فورجي', '4g']],
+    ['yemen_4g', ['يمن فورجي', '4g', 'فورجي', 'فور جي']],
+    ['yemen_mobile', ['يمن موبايل', 'موبايل', 'مزايا', 'ثري جي']],
     ['you', ['يو', 'you', 'ام تي ان']],
     ['sabafon', ['سبأفون', 'سبافون', 'sabafon']],
     ['why', ['واي', 'why']],
     ['aden_net', ['عدن نت', 'aden']],
-    ['yemen_4g', ['يمن فورجي', '4g', 'فورجي']],
-    ['adsl', ['انترنت', 'إنترنت', 'ارضي', 'أرضي', 'adsl', 'ثابت']],
+    ['internet', ['انترنت', 'إنترنت', 'ارضي', 'أرضي', 'adsl', 'ثابت', 'هاتف']],
     ['games', ['العاب', 'ألعاب', 'ببجي', 'فري فاير', 'شدات', 'جواهر', 'pubg']],
   ];
 
@@ -168,19 +168,42 @@ function extractMatchingCatalogItems(appRaw, queryText) {
     if (kws.some((k) => q.includes(k))) matchedKeys.add(key);
   }
 
+  function pushItem(sectionLabel, item) {
+    if (!item || typeof item !== 'object' || item.enabled === false) return;
+    const name = String(item.offerName || item.name || item.category || item.title || '').trim();
+    const price = item.price ?? item.amount ?? item.cost;
+    if (!name || price === undefined || price === null) return;
+    const extra = [item.data, item.validity].filter((x) => x && x !== '-').join(' / ');
+    if (matchedKeys.size > 0 || name.toLowerCase().includes(q) || q.includes(name.toLowerCase())) {
+      results.push({
+        section: sectionLabel,
+        name: extra ? `${name} (${extra})` : name,
+        price,
+      });
+    }
+  }
+
   for (const [sectionKey, sectionVal] of Object.entries(catalog)) {
     if (matchedKeys.size > 0 && !matchedKeys.has(sectionKey)) continue;
     if (!sectionVal || typeof sectionVal !== 'object') continue;
     for (const [subKey, items] of Object.entries(sectionVal)) {
       if (!Array.isArray(items)) continue;
-      for (const item of items) {
-        if (!item || item.enabled === false) continue;
-        const name = String(item.name || item.title || '').trim();
-        const price = item.price ?? item.amount ?? item.cost;
-        if (!name) continue;
-        if (matchedKeys.size > 0 || name.toLowerCase().includes(q) || q.includes(name.toLowerCase())) {
-          results.push({ section: `${sectionKey}/${subKey}`, name, price });
-          if (results.length >= 25) return results;
+      for (const entry of items) {
+        if (results.length >= 30) return results;
+        if (entry && typeof entry === 'object' && Array.isArray(entry.offers)) {
+          const catTitle = String(entry.title || subKey).trim();
+          for (const offer of entry.offers) {
+            pushItem(`${sectionKey}/${catTitle}`, offer);
+            if (results.length >= 30) return results;
+          }
+        } else if (entry && typeof entry === 'object' && Array.isArray(entry.items)) {
+          const catTitle = String(entry.title || subKey).trim();
+          for (const offer of entry.items) {
+            pushItem(`${sectionKey}/${catTitle}`, offer);
+            if (results.length >= 30) return results;
+          }
+        } else {
+          pushItem(`${sectionKey}/${subKey}`, entry);
         }
       }
     }
@@ -247,8 +270,8 @@ async function generateGeminiReply({ apiKey, customerName, message, history, sma
     `قواعد الرد الصارمة:`,
     `1. نادِ العميل باسمه الأول فقط (${firstName}) بأسلوب لطيف ومختصر.`,
     `2. اجعل الرد قصيراً ومباشراً (1 إلى 3 أسطر واضحة ومرتبة، بدون مقدمات طويلة).`,
-    `3. استخدم 1 إلى 2 إيموجي مناسبة فقط.`,
-    `4. إذا سأل عن رقم حسابه، رصيده، بنوك الإيداع، أو أسعار/نسب باقة موجودة في البيانات أعلاه، أجب بالأرقام والأسماء الحقيقية بدقة.`,
+    `3. استخدم إيموجي واحد (1) فقط في كل رسالة لا غير.`,
+    `4. اعتمد فقط على الأسعار والباقات والنسب الموجودة في البيانات أعلاه؛ إذا لم تجد الباقة في البيانات، لا تخمّن أي سعر أبداً واطلب من العميل مراجعة قسم الباقات في التطبيق.`,
     `5. أجب فقط عن خدمات "${APP_NAME}"، واعتذر باختصار عن أي سؤال خارج التطبيق.`,
   ].join('\n');
 
