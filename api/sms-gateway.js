@@ -177,7 +177,22 @@ function normalizeYemenPhone(raw) {
 
 function formatTemplateText(templateText, vars = {}) {
   let out = String(templateText || '');
-  for (const [k, v] of Object.entries(vars)) {
+  const nextVars = { ...vars };
+  if (nextVars.card !== undefined && nextVars.card !== null) {
+    const cards = String(nextVars.card)
+      .split(/[,،\n]+|\s+-\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (cards.length >= 2) {
+      const multiBlock = cards.map((c) => `الكرت : ${c}`).join('\n');
+      if (/رقم\s*الكرت\s*:\s*\{card\}/.test(out)) {
+        out = out.replace(/رقم\s*الكرت\s*:\s*\{card\}\s*[،,]?\s*/g, `\n${multiBlock}\n`);
+      } else {
+        nextVars.card = `\n${multiBlock}`;
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(nextVars)) {
     const replacement = v === undefined || v === null ? '' : String(v);
     out = out.replaceAll(`{${k}}`, replacement);
   }
