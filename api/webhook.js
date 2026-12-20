@@ -298,6 +298,36 @@ async function sendFcmPushToAllUsers({ title, body }) {
   }
 }
 
+async function sendSilentConfigRefreshPush() {
+  try {
+    const accessToken = await getFcmAccessToken();
+    const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
+    await fetch(sendUrl, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: {
+          topic: 'all_users',
+          data: {
+            type: 'refresh_config',
+            ts: String(Date.now())
+          },
+          android: {
+            priority: 'HIGH'
+          }
+        }
+      })
+    });
+    return true;
+  } catch (e) {
+    console.warn('[Silent Config Push Exception]:', e);
+    return false;
+  }
+}
+
 function toFirestoreValue(val) {
   if (val === null || val === undefined) return { nullValue: null };
   if (typeof val === 'boolean') return { booleanValue: val };
@@ -1124,6 +1154,15 @@ export default async function handler(req, res) {
       const bBody = String(payload.body || query.body || '').trim();
       await sendFcmPushToAllUsers({ title: bTitle, body: bBody });
       return res.status(200).json({ success: true, message: 'Broadcast push sent' });
+    }
+
+    if (action === 'refresh_config_push') {
+      const adminOk = isAdminAuthorized(req) || Boolean(await verifyAdminFirebaseIdToken(req));
+      if (!adminOk) {
+        return res.status(401).json({ success: false, message: 'Unauthorized' });
+      }
+      await sendSilentConfigRefreshPush();
+      return res.status(200).json({ success: true, message: 'Silent config refresh sent' });
     }
 
     if (action === 'send_user_push') {

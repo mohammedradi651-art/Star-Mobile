@@ -2844,6 +2844,7 @@ class FirebaseService {
         const text = await res.text();
         throw new Error(`فشل الحفظ في فايربيس (${res.status}): ${text}`);
       }
+      this._triggerSilentConfigRefresh();
       return true;
     } catch (e) {
       console.error('Error saving app_config to Firebase:', e);
@@ -2872,11 +2873,25 @@ class FirebaseService {
         const text = await res.text();
         throw new Error(`فشل الحفظ في فايربيس (${res.status}): ${text}`);
       }
+      this._triggerSilentConfigRefresh();
       return true;
     } catch (e) {
       console.error('Error patching app_config fields in Firebase:', e);
       throw e;
     }
+  }
+
+  _triggerSilentConfigRefresh() {
+    try {
+      fetch('/api/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': window.authManager?.getSessionToken?.() || ''
+        },
+        body: JSON.stringify({ action: 'refresh_config_push' })
+      }).catch(() => {});
+    } catch (_) {}
   }
 
   async sendRatesChangeNotifications({ generalChanges = [], directChanges = [], vipPhones = [] }) {
