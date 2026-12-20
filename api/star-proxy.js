@@ -2,7 +2,7 @@ import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
 import { handleRefund, markTransactionCompleted } from './wallet.js';
-import { recordPendingTransaction } from './_pending.js';
+import { recordPendingTransaction, markPendingTransactionFailed } from './_pending.js';
 import {
   getMessagesConfig,
   applyProviderErrorRules,
@@ -64,6 +64,17 @@ async function finalizeProviderResult(
             transId: txId,
             reason: reasonText,
             useItemAmount: true,
+          }).catch(() => null),
+          markPendingTransactionFailed([txId], reasonText, {
+            id: txId,
+            transid: txId,
+            uid,
+            t: serviceName || serviceKey,
+            op: serviceName || serviceKey,
+            p: mobile || '',
+            a: Number(amount || data.price || 0) || 0,
+            source: 'auto',
+            serviceKey,
           }).catch(() => null)
         );
       } else {
@@ -471,7 +482,7 @@ export default async function handler(req, res) {
         }
       }
       const result = await finalizeProviderResult(
-        await handleYrbsoTelecom(upstreamBody),
+        await handleYrbsoTelecom({ ...upstreamBody, uid: user?.uid || '' }),
         {
           uid: user?.uid || '',
           serviceKey: mapStarServiceKey(upstreamBody.service),
@@ -551,6 +562,17 @@ export default async function handler(req, res) {
       txId &&
       ((reqTarget === 'telecom' && !isQuery) || reqPath === '/api/external/v1/games')
     ) {
+      await recordPendingTransaction({
+        id: txId,
+        transid: txId,
+        uid: authUid,
+        t: String(reqUpstreamBody?.serviceName || reqUpstreamBody?.service || 'عملية سداد'),
+        op: String(reqUpstreamBody?.serviceName || reqUpstreamBody?.service || 'عملية سداد'),
+        p: String(reqUpstreamBody?.mobile || ''),
+        a: Number(reqUpstreamBody?.amount || reqUpstreamBody?.packageAmount || 0) || 0,
+        source: 'auto',
+        serviceKey: mapStarServiceKey(reqUpstreamBody?.service),
+      }).catch(() => null);
       // عدم إرجاع المبلغ تلقائياً عند خطأ اتصال/مهلة بعد محاولة المزود — يُترك قيد الانتظار للمراجعة أو الـ Webhook
       return res.status(200).json({
         resultCode: '1',

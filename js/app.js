@@ -7723,7 +7723,7 @@ class AppController {
         <div class="page-title-box">
           <h1 style="display:flex; align-items:center; gap:10px;">
             <i class="fa-solid fa-clock-rotate-left" style="color:#d97706;"></i>
-            العمليات المعلقة
+            العمليات المعلقة والفاشلة
           </h1>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -7735,9 +7735,11 @@ class AppController {
 
       <div class="content-box">
         <div class="box-title-row" style="margin-bottom:14px;">
-          <h3><i class="fa-solid fa-clock-rotate-left" style="color:#d97706; margin-left:8px;"></i> سجل العمليات المعلقة</h3>
+          <h3><i class="fa-solid fa-clock-rotate-left" style="color:#d97706; margin-left:8px;"></i> سجل العمليات المعلقة والفاشلة</h3>
           <div style="display:flex; flex-wrap:wrap; gap:8px;" id="pendingFilterGroup">
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'all' ? 'active' : ''}" onclick="app.setPendingFilter('all', this)">الكل</button>
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'pending' ? 'active' : ''}" onclick="app.setPendingFilter('pending', this)">قيد الانتظار</button>
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'failed' ? 'active' : ''}" onclick="app.setPendingFilter('failed', this)">الفاشلة</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'auto' ? 'active' : ''}" onclick="app.setPendingFilter('auto', this)">المزود الآلي</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'manual' ? 'active' : ''}" onclick="app.setPendingFilter('manual', this)">الخدمات اليدوية</button>
           </div>
@@ -7782,6 +7784,9 @@ class AppController {
     const raw = Array.isArray(this._pendingTransactionsCache) ? this._pendingTransactionsCache : [];
     const list = raw.filter(item => {
       if (filter === 'all') return true;
+      const isFailedItem = String(item.s || '').toLowerCase() === 'failed' || String(item.r || '') === 'فاشلة';
+      if (filter === 'failed') return isFailedItem;
+      if (filter === 'pending') return !isFailedItem;
       const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
       return filter === 'manual' ? isMan : !isMan;
     });
@@ -7790,7 +7795,7 @@ class AppController {
       wrap.innerHTML = `
         <div style="text-align:center; padding:40px; color:#059669; font-weight:700;">
           <i class="fa-solid fa-circle-check" style="font-size:28px; display:block; margin-bottom:8px;"></i>
-          لا توجد عمليات معلقة حالياً
+          لا توجد عمليات معلقة أو فاشلة حالياً
         </div>
       `;
       return;
@@ -7800,10 +7805,15 @@ class AppController {
       const tid = String(item.transid || item.id || '').trim();
       const uid = String(item.uid || item.customerId || '').trim();
       const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
+      const isFailedItem = String(item.s || '').toLowerCase() === 'failed' || String(item.r || '') === 'فاشلة';
       const dt = item.d ? new Date(item.d).toLocaleString('ar-YE') : '-';
       const safeTid = this.escapeHtml(tid);
       const safeUid = this.escapeHtml(uid);
       const amt = Math.abs(Number(item.a || 0));
+      const reasonText = String(item.reason || '').trim();
+      const statusBadge = isFailedItem
+        ? `<span style="display:inline-block; background:rgba(239,68,68,0.12); color:#dc2626; padding:3px 9px; border-radius:8px; font-size:11.5px; font-weight:800;">فاشلة</span>${reasonText ? `<div style="font-size:10.5px; color:#b91c1c; margin-top:3px; max-width:190px; white-space:normal;">${this.escapeHtml(reasonText)}</div>` : ''}`
+        : `<span style="display:inline-block; background:rgba(245,158,11,0.14); color:#b45309; padding:3px 9px; border-radius:8px; font-size:11.5px; font-weight:800;">قيد الانتظار</span>`;
       return `
         <tr>
           <td style="font-size:11.5px; white-space:nowrap; color:var(--text-muted);">${this.escapeHtml(dt)}</td>
@@ -7812,8 +7822,9 @@ class AppController {
             <span style="background:rgba(2,132,199,0.1); padding:3px 8px; border-radius:8px; font-size:11.5px;">${this.escapeHtml(item.t || item.op || '-')}</span>
           </td>
           <td dir="ltr" style="font-family:monospace; font-size:11.5px; color:var(--text-main); white-space:nowrap;">${this.escapeHtml(item.p || '—')}</td>
-          <td style="font-weight:800; white-space:nowrap; color:#d97706;">${amt.toLocaleString()} ريال</td>
+          <td style="font-weight:800; white-space:nowrap; color:${isFailedItem ? '#dc2626' : '#d97706'};">${amt.toLocaleString()} ريال</td>
           <td dir="ltr" style="font-family:monospace; font-size:11.5px; color:var(--text-muted); white-space:nowrap;">${safeTid}</td>
+          <td style="white-space:nowrap;">${statusBadge}</td>
           <td style="white-space:nowrap;">
             <span style="display:inline-block; background:${isMan ? 'rgba(245,158,11,0.14)' : 'rgba(2,132,199,0.12)'}; color:${isMan ? '#b45309' : '#0369a1'}; padding:3px 10px; border-radius:8px; font-size:11.5px; font-weight:700;">
               ${isMan ? 'يدوية' : 'آلية'}
@@ -7821,9 +7832,11 @@ class AppController {
           </td>
           <td style="white-space:nowrap;">
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-              ${!isMan ? `<button type="button" class="btn-bank-action" style="color:#0284c7; border-color:rgba(2,132,199,0.4); background:rgba(2,132,199,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
-              <button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">ناجحة</button>
-              <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة</button>
+              ${isFailedItem
+                ? `<button type="button" class="btn-bank-action" style="color:#dc2626; border-color:rgba(220,38,38,0.4); background:rgba(220,38,38,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.removePendingTxFromAdmin('${safeTid}',this)"><i class="fa-solid fa-trash-can"></i> إزالة</button>`
+                : `${!isMan ? `<button type="button" class="btn-bank-action" style="color:#0284c7; border-color:rgba(2,132,199,0.4); background:rgba(2,132,199,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
+                   <button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">ناجحة</button>
+                   <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة</button>`}
             </div>
           </td>
         </tr>
@@ -7841,6 +7854,7 @@ class AppController {
               <th>الرقم</th>
               <th>المبلغ</th>
               <th>رقم العملية</th>
+              <th>الحالة</th>
               <th>النوع</th>
               <th>الإجراء</th>
             </tr>
@@ -7849,6 +7863,19 @@ class AppController {
         </table>
       </div>
     `;
+  }
+
+  async removePendingTxFromAdmin(transid, btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      await this._callPendingWalletApi({ action: 'remove_pending_admin', transid });
+      window.showToast('تمت إزالة العملية من القائمة', 'success');
+      await this.loadPendingTransactions();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر إزالة العملية', 'error');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
   }
 
   async checkPendingTxFromAdmin(transid, uid, btnEl) {

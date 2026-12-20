@@ -8,6 +8,7 @@ import { updateDirectoryBalance, pushRecentTransaction, updateRecentTransactionS
 import {
   recordPendingTransaction,
   removePendingTransaction,
+  markPendingTransactionFailed,
   listPendingTransactions,
   checkAndResolvePending,
 } from './_pending.js';
@@ -768,12 +769,25 @@ export async function handleRefund(uid, body) {
   }
   if (!txResult?.alreadyRefunded && refundItemForDir) {
     await pushRecentTransaction({ ...refundItemForDir, customerId: uid, customerName: refundCustName }).catch(() => null);
-    await removePendingTransaction([
-      refundItemForDir.id,
-      refundItemForDir.transid,
-      transId,
-      opId,
-    ]).catch(() => null);
+    await markPendingTransactionFailed(
+      [
+        refundItemForDir.id,
+        refundItemForDir.transid,
+        transId,
+        opId,
+      ],
+      reason,
+      {
+        id: refundItemForDir.id || transId,
+        transid: refundItemForDir.transid || transId,
+        uid,
+        t: refundItemForDir.t || 'عملية سداد',
+        op: refundItemForDir.op || refundItemForDir.t || 'عملية سداد',
+        p: refundItemForDir.ph || '',
+        a: Number(refundItemForDir.a || txResult.refundedAmount || 0) || 0,
+        source: 'auto',
+      }
+    ).catch(() => null);
     await sendCustomerPushAndRecord({
       uid,
       fcmToken: txResult.fcmToken || '',
@@ -1804,6 +1818,14 @@ export default async function handler(req, res) {
       return res.status(200).json(result);
     }
 
+    if (action === 'remove_pending_admin') {
+      if (!isAdmin) {
+        return res.status(403).json({ ok: false, error: 'صلاحية الإدارة مطلوبة.' });
+      }
+      await removePendingTransaction([body.transid, body.transId, body.opId, body.id]).catch(() => null);
+      return res.status(200).json({ ok: true });
+    }
+
     if (action === 'resolve_pending_admin') {
       if (!isAdmin) {
         return res.status(403).json({ ok: false, error: 'صلاحية الإدارة مطلوبة.' });
@@ -1899,7 +1921,9 @@ export default async function handler(req, res) {
         st,
         body.newBalance ?? null
       ).catch(() => null);
-      if (st === 'completed' || st === 'جاهز' || st === 'failed' || st === 'فاشلة' || st === 'غير جاهز') {
+      if (st === 'failed' || st === 'فاشلة' || st === 'غير جاهز') {
+        await markPendingTransactionFailed([body.opId, body.transId], body.reason || 'فشلت العملية').catch(() => null);
+      } else if (st === 'completed' || st === 'جاهز') {
         await removePendingTransaction([body.opId, body.transId]).catch(() => null);
       }
       if (st === 'completed' || st === 'جاهز') {

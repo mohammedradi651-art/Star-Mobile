@@ -9,7 +9,7 @@ import {
 import { verifyBackpass, yrbsoRequest, normalizeYrbsoResponse } from './_yrbso.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { updateDirectoryBalance, updateRecentTransactionStatus } from './_customers-directory.js';
-import { removePendingTransaction } from './_pending.js';
+import { removePendingTransaction, markPendingTransactionFailed } from './_pending.js';
 import { handleAiSupport } from './_ai-support.js';
 import {
   getMessagesConfig,
@@ -1458,7 +1458,20 @@ export default async function handler(req, res) {
       }
       await Promise.all([
         updateRecentTransactionStatus(finalTransid, 'failed', refundedNewBalance),
-        removePendingTransaction([finalTransid, resolvedItem?.id]),
+        markPendingTransactionFailed(
+          [finalTransid, resolvedItem?.id],
+          translatedReason,
+          resolvedItem || prevHistoryItem || {
+            id: finalTransid,
+            transid: finalTransid,
+            uid: targetUid,
+            t: serviceName,
+            op: serviceName,
+            p: mobile,
+            a: amount,
+            source: 'auto',
+          }
+        ),
       ]).catch(() => null);
 
       if (!alreadyRefundedBefore) {

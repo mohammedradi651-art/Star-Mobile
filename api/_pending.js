@@ -119,8 +119,9 @@ export async function recordPendingTransaction(entry, tokenOverride = null) {
       d: String(entry.d || entry.createdAt || new Date().toISOString()),
       source: String(entry.source || 'auto'),
       serviceKey: String(entry.serviceKey || ''),
-      s: 'pending',
-      r: 'قيد الانتظار',
+      s: String(entry.s || 'pending'),
+      r: String(entry.r || (entry.s === 'failed' ? 'فاشلة' : 'قيد الانتظار')),
+      reason: String(entry.reason || ''),
     };
 
     const filtered = list.filter((x) => !collectCandidateIds(x).includes(tid));
@@ -169,6 +170,111 @@ export async function removePendingTransaction(opIds, tokenOverride = null) {
       body: JSON.stringify({
         fields: {
           list: toFsVal(updated),
+          updatedAt: toFsVal(new Date().toISOString()),
+        },
+      }),
+    });
+  } catch (_) {}
+}
+
+export async function markPendingTransactionFailed(
+  opIds,
+  reason = '',
+  entryFallback = null,
+  tokenOverride = null
+) {
+  const ids = (Array.isArray(opIds) ? opIds : [opIds])
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+  if (ids.length === 0) return;
+  const idSet = new Set(ids);
+  try {
+    const { baseUrl } = getFirebaseConfig();
+    const token = tokenOverride || (await getDirectoryAccessToken());
+    const url = `${baseUrl}/Lineage/pending_transactions`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    let list = [];
+    if (res.ok) {
+      const doc = await res.json();
+      const parsed = fromFsVal(doc.fields?.list);
+      if (Array.isArray(parsed)) list = parsed;
+    }
+
+    let found = false;
+    const cleanReason = String(reason || '').trim();
+    const updated = list.map((item) => {
+      if (collectCandidateIds(item).some((c) => idSet.has(c))) {
+        found = true;
+        return {
+          ...item,
+          s: 'failed',
+          r: 'فاشلة',
+          reason: cleanReason || String(item.reason || ''),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return item;
+    });
+
+    let finalList = updated;
+    if (!found && entryFallback && typeof entryFallback === 'object') {
+      const tid = String(
+        entryFallback.transid || entryFallback.trxId || entryFallback.id || ids[0]
+      ).trim();
+      const uid = String(entryFallback.uid || entryFallback.customerId || '').trim();
+      let customerName = String(entryFallback.customerName || '').trim();
+      if (uid && (!customerName || customerName === uid)) {
+        try {
+          const uRes = await fetch(`${baseUrl}/users/${encodeURIComponent(uid)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (uRes.ok) {
+            const uDoc = await uRes.json();
+            const uf = uDoc.fields || {};
+            const nm =
+              fromFsVal(uf.fullName) ||
+              fromFsVal(uf.name) ||
+              fromFsVal(uf.displayName) ||
+              '';
+            if (nm) customerName = String(nm).trim();
+          }
+        } catch (_) {}
+      }
+      finalList = [
+        {
+          id: String(entryFallback.id || tid),
+          transid: tid,
+          trxId: String(entryFallback.trxId || tid),
+          uid,
+          customerId: uid,
+          customerName: customerName || uid || 'عميل',
+          t: String(entryFallback.t || entryFallback.op || 'عملية سداد'),
+          op: String(entryFallback.op || entryFallback.t || 'عملية سداد'),
+          p: String(entryFallback.p || entryFallback.ph || entryFallback.mobile || ''),
+          a: Number(entryFallback.a ?? entryFallback.amount ?? 0) || 0,
+          d: String(entryFallback.d || entryFallback.createdAt || new Date().toISOString()),
+          source: String(entryFallback.source || 'auto'),
+          serviceKey: String(entryFallback.serviceKey || ''),
+          s: 'failed',
+          r: 'فاشلة',
+          reason: cleanReason,
+          updatedAt: new Date().toISOString(),
+        },
+        ...updated,
+      ];
+    } else if (!found) {
+      return;
+    }
+
+    await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: {
+          list: toFsVal(finalList.slice(0, 200)),
           updatedAt: toFsVal(new Date().toISOString()),
         },
       }),

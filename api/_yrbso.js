@@ -124,17 +124,6 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
   const descLower = rawDesc.toLowerCase();
 
   if (action === 'status') {
-    if (/not\s*exists|not\s*found|غير\s*موجود|لا\s*يوجد/i.test(rawDesc)) {
-      return {
-        ...raw,
-        resultCode: '1',
-        status: 'pending',
-        statusUnknown: true,
-        readiness: 'قيد الانتظار',
-        resultDesc: 'قيد المراجعة لدى المزود',
-        transid: raw.transid || transid,
-      };
-    }
     if (rawCode === '0') {
       const isDone = String(raw.isDone ?? '') === '1';
       const isBan = String(raw.isBan ?? '') === '1';
@@ -149,17 +138,32 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
         };
       }
       if (isBan) {
+        const cleanReason =
+          raw.reason ||
+          (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc)) ||
+          'تم إلغاء أو فشل العملية من المزود';
         return {
           ...raw,
           resultCode: '-1',
           status: 'failed',
           readiness: 'فاشلة',
-          resultDesc: String(
-            raw.reason || raw.resultDesc || raw.desc || rawDesc || 'تم إلغاء العملية من المزود'
-          ),
+          resultDesc: String(cleanReason),
           transid: raw.transid || transid,
         };
       }
+    }
+    if (/not\s*exists|not\s*found|غير\s*موجود|لا\s*يوجد/i.test(rawDesc)) {
+      return {
+        ...raw,
+        resultCode: '1',
+        status: 'pending',
+        statusUnknown: true,
+        readiness: 'قيد الانتظار',
+        resultDesc: 'قيد المراجعة لدى المزود',
+        transid: raw.transid || transid,
+      };
+    }
+    if (rawCode === '0') {
       return {
         ...raw,
         resultCode: '1',
@@ -254,7 +258,8 @@ export async function handleYrbsoTelecom(body = {}) {
   const mobile = String(body.mobile || '').trim();
   const transid = String(body.transid || Date.now().toString().slice(-8)).trim();
   const backpass = signBackpass(transid);
-  const backurl = WEBHOOK_BACKURL;
+  const backUid = String(body.uid || '').trim();
+  const backurl = backUid ? `${WEBHOOK_BACKURL}?uid=${encodeURIComponent(backUid)}` : WEBHOOK_BACKURL;
 
   if (action === 'balance') {
     const cfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
