@@ -72,7 +72,7 @@ export async function yrbsoRequest(endpointPath, paramsObj = {}, cfg = getYrbsoC
     actionName === 'status' ||
     actionName === 'offers' ||
     actionName === 'balance';
-  const timeoutMs = isReadOnly ? 9000 : 15000;
+  const timeoutMs = isReadOnly ? 9000 : 30000;
 
   try {
     const res = await fetchWithTimeout(fullUrl, timeoutMs);
@@ -138,10 +138,15 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
         };
       }
       if (isBan) {
+        const noteStr = String(raw.note || '').trim();
+        const rdMatch = noteStr.match(/"RD"\s*:\s*"([^"]+)"/) || noteStr.match(/Error desc:\s*([^\{]+)/i);
+        const extractedNote = rdMatch ? rdMatch[1].trim() : '';
+        const rawReason = String(raw.reason || '').trim();
         const cleanReason =
-          raw.reason ||
+          extractedNote ||
+          (rawReason && !/^\d+$/.test(rawReason) ? rawReason : '') ||
           (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc)) ||
-          'تم إلغاء أو فشل العملية من المزود';
+          (rawReason ? `فشلت العملية (كود ${rawReason})` : 'تم إلغاء أو فشل العملية من المزود');
         return {
           ...raw,
           resultCode: '-1',
