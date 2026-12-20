@@ -1942,7 +1942,14 @@ class AppController {
     if (balanceDisplay) balanceDisplay.textContent = `${Number(customer.balance || 0).toLocaleString()} ريال`;
     if (amountInput) {
       amountInput.value = '';
-      amountInput.max = customer.balance || 0;
+      amountInput.removeAttribute('max');
+    }
+    if (window.firebaseService && typeof window.firebaseService._getLiveCustomerBalance === 'function') {
+      const liveUid = customer.uid || customer.id;
+      window.firebaseService._getLiveCustomerBalance(liveUid).then(liveBal => {
+        customer.balance = liveBal;
+        if (balanceDisplay) balanceDisplay.textContent = `${Number(liveBal).toLocaleString()} ريال`;
+      }).catch(() => {});
     }
     if (notesInput) notesInput.value = '';
 

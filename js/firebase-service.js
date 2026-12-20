@@ -1918,6 +1918,50 @@ class FirebaseService {
     };
   }
 
+  async _getLiveCustomerBalance(uid) {
+    const userRes = await this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`);
+    if (!userRes.ok) {
+      throw new Error(`تعذر قراءة رصيد العميل من فايربيس (${userRes.status})`);
+    }
+    const userDoc = await userRes.json();
+    const rawBal = this._fromFirestoreValue(userDoc?.fields?.balance);
+    return Number(rawBal) || 0;
+  }
+
+  async _applyAtomicCustomerBalanceDelta(uid, delta, requireSufficient = false) {
+    const currentBalance = await this._getLiveCustomerBalance(uid);
+    if (requireSufficient && currentBalance < Math.abs(delta)) {
+      throw new Error(`رصيد العميل الحالي (${currentBalance.toLocaleString()} ريال) لا يكفي لسحب مبلغ (${Math.abs(delta).toLocaleString()} ريال).`);
+    }
+
+    const commitRes = await this._authFetch(`${this.baseUrl}:commit?key=${this.apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        writes: [{
+          transform: {
+            document: `projects/${this.projectId}/databases/(default)/documents/users/${uid}`,
+            fieldTransforms: [{
+              fieldPath: 'balance',
+              increment: { doubleValue: Number(delta) }
+            }]
+          }
+        }]
+      })
+    });
+
+    if (!commitRes.ok) {
+      const errData = await commitRes.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${commitRes.status})`);
+    }
+
+    const commitData = await commitRes.json().catch(() => ({}));
+    const transformedVal = commitData?.writeResults?.[0]?.transformResults?.[0];
+    const parsedNew = transformedVal ? Number(this._fromFirestoreValue(transformedVal)) : NaN;
+    const newBalance = Number.isFinite(parsedNew) ? parsedNew : (currentBalance + Number(delta));
+    return { currentBalance, newBalance };
+  }
+
   async depositCustomerBalance({ customerId, amount, notes = '', paymentMethod = 'cash', bankId = null, receiptNumber = '', executor = 'المدير العام' }) {
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
@@ -1930,25 +1974,8 @@ class FirebaseService {
       throw new Error('العميل غير موجود في النظام.');
     }
 
-    const currentBalance = Number(customer.balance) || 0;
-    const newBalance = currentBalance + numAmount;
     const uid = customer.uid || customer.id || customerId;
-    const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
-
-    const patchRes = await this._authFetch(patchUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          balance: { doubleValue: newBalance }
-        }
-      })
-    });
-
-    if (!patchRes.ok) {
-      const errData = await patchRes.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
-    }
+    const { currentBalance, newBalance } = await this._applyAtomicCustomerBalanceDelta(uid, numAmount, false);
 
     let sourceName = 'الكاش';
     let matchedBank = null;
@@ -2030,20 +2057,12 @@ class FirebaseService {
     this.engine.saveState(state);
 
     try {
-      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
-      if (cached) {
-        const list = JSON.parse(cached);
-        const idx = list.findIndex(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
-        if (idx !== -1) {
-          list[idx].balance = newBalance;
-          list[idx].totalDeposits = (Number(list[idx].totalDeposits) || 0) + numAmount;
-          localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
-        }
-      }
+      localStorage.removeItem('alqahoum_cached_customers_v2');
+      localStorage.removeItem('alqahoum_cached_customers_v4');
     } catch (_) {}
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after deposit:', e));
-    this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
+    await this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
     this._pushRecentTx({ id: trxId, trxId, customerId: uid, customerName: '', t: 'إيداع رصيد', op: paymentMethod === 'bank' ? 'إيداع بنكي' : 'إيداع نقدي', a: numAmount, nb: newBalance, dir: 'credit', s: 'completed', r: 'جاهز', d: new Date().toISOString(), note: notes || 'إيداع من الإدارة' }).catch(() => null);
 
     this._resolvePanelNotification(
@@ -2090,29 +2109,8 @@ class FirebaseService {
       throw new Error('العميل غير موجود في النظام.');
     }
 
-    const currentBalance = Number(customer.balance) || 0;
-    if (currentBalance < numAmount) {
-      throw new Error(`رصيد العميل الحالي (${currentBalance.toLocaleString()} ريال) لا يكفي لسحب مبلغ (${numAmount.toLocaleString()} ريال).`);
-    }
-
-    const newBalance = currentBalance - numAmount;
     const uid = customer.uid || customer.id || customerId;
-    const patchUrl = `${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`;
-
-    const patchRes = await this._authFetch(patchUrl, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          balance: { doubleValue: newBalance }
-        }
-      })
-    });
-
-    if (!patchRes.ok) {
-      const errData = await patchRes.json().catch(() => ({}));
-      throw new Error(errData.error?.message || `فشل تحديث الرصيد في فايربيس (${patchRes.status})`);
-    }
+    const { currentBalance, newBalance } = await this._applyAtomicCustomerBalanceDelta(uid, -numAmount, true);
 
     let destName = 'الكاش';
     let matchedBank = null;
@@ -2192,19 +2190,12 @@ class FirebaseService {
     this.engine.saveState(state);
 
     try {
-      const cached = localStorage.getItem('alqahoum_cached_customers_v2');
-      if (cached) {
-        const list = JSON.parse(cached);
-        const idx = list.findIndex(c => String(c.id) === String(uid) || String(c.uid) === String(uid));
-        if (idx !== -1) {
-          list[idx].balance = newBalance;
-          localStorage.setItem('alqahoum_cached_customers_v2', JSON.stringify(list));
-        }
-      }
+      localStorage.removeItem('alqahoum_cached_customers_v2');
+      localStorage.removeItem('alqahoum_cached_customers_v4');
     } catch (_) {}
 
     this.saveFinanceSummary().catch(e => console.warn('Could not update finance_summary after withdraw:', e));
-    this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
+    await this._syncDirectoryFields(uid, { balance: newBalance }).catch(() => null);
     this._pushRecentTx({ id: trxId, trxId, customerId: uid, customerName: '', t: 'سحب رصيد', op: 'سحب من الإدارة', a: numAmount, nb: newBalance, dir: 'debit', s: 'completed', r: 'جاهز', d: new Date().toISOString(), note: reason || 'سحب من الإدارة' }).catch(() => null);
 
     this._resolvePanelNotification(
