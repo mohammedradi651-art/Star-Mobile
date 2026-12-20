@@ -105,6 +105,30 @@ export async function recordPendingTransaction(entry, tokenOverride = null) {
       if (Array.isArray(parsed)) list = parsed;
     }
 
+    let amtVal = Number(entry.a ?? entry.amount ?? 0) || 0;
+    let svcType = String(entry.t || entry.service || entry.op || 'عملية سداد');
+    let svcOp = String(entry.op || entry.t || entry.service || 'عملية سداد');
+    if (amtVal <= 0 || svcType === 'yemen' || svcType === 'yemen_north') {
+      try {
+        const recRes = await fetch(`${baseUrl}/Lineage/recent_transactions`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (recRes.ok) {
+          const recDoc = await recRes.json();
+          const recList = fromFsVal(recDoc.fields?.list);
+          if (Array.isArray(recList)) {
+            const matchRec = recList.find((r) => collectCandidateIds(r).includes(tid));
+            if (matchRec) {
+              if (amtVal <= 0 && Number(matchRec.a || 0) > 0) amtVal = Number(matchRec.a);
+              if (matchRec.t && (svcType === 'yemen' || svcType === 'yemen_north' || svcType === 'عملية سداد')) svcType = String(matchRec.t);
+              if (matchRec.op && (svcOp === 'yemen' || svcOp === 'yemen_north' || svcOp === 'عملية سداد')) svcOp = String(matchRec.op);
+              if ((!customerName || customerName === uid) && matchRec.customerName) customerName = String(matchRec.customerName);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     const cleanEntry = {
       id: String(entry.id || tid),
       transid: tid,
@@ -112,16 +136,16 @@ export async function recordPendingTransaction(entry, tokenOverride = null) {
       uid,
       customerId: uid,
       customerName: customerName || uid || 'عميل',
-      t: String(entry.t || entry.service || entry.op || 'عملية سداد'),
-      op: String(entry.op || entry.t || entry.service || 'عملية سداد'),
+      t: svcType,
+      op: svcOp,
       p: String(entry.p || entry.mobile || entry.phone || ''),
-      a: Number(entry.a ?? entry.amount ?? 0) || 0,
+      a: amtVal,
       d: String(entry.d || entry.createdAt || new Date().toISOString()),
       source: String(entry.source || 'auto'),
       serviceKey: String(entry.serviceKey || ''),
       s: String(entry.s || 'pending'),
       r: String(entry.r || (entry.s === 'failed' ? 'فاشلة' : 'قيد الانتظار')),
-      reason: String(entry.reason || ''),
+      reason: String(entry.reason || '').replace(/\{[\s\S]*$/, '').trim(),
     };
 
     const filtered = list.filter((x) => !collectCandidateIds(x).includes(tid));

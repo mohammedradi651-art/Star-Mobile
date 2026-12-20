@@ -139,13 +139,14 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
       }
       if (isBan) {
         const noteStr = String(raw.note || '').trim();
-        const rdMatch = noteStr.match(/"RD"\s*:\s*"([^"]+)"/) || noteStr.match(/Error desc:\s*([^\{]+)/i);
-        const extractedNote = rdMatch ? rdMatch[1].trim() : '';
+        const rdMatch = noteStr.match(/"RD"\s*:\s*"([^"]+)"/) || noteStr.match(/Error desc:\s*([^\{\r\n]+)/i);
+        const extractedNote = (rdMatch ? rdMatch[1] : '').replace(/\{[\s\S]*$/, '').trim();
         const rawReason = String(raw.reason || '').trim();
+        const cleanRawDesc = (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc || '')).replace(/\{[\s\S]*$/, '').trim();
         const cleanReason =
           extractedNote ||
-          (rawReason && !/^\d+$/.test(rawReason) ? rawReason : '') ||
-          (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc)) ||
+          (rawReason && !/^\d+$/.test(rawReason) ? rawReason.replace(/\{[\s\S]*$/, '').trim() : '') ||
+          cleanRawDesc ||
           (rawReason ? `فشلت العملية (كود ${rawReason})` : 'تم إلغاء أو فشل العملية من المزود');
         return {
           ...raw,
