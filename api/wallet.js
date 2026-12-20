@@ -1386,6 +1386,9 @@ async function handlePurchaseLocalNetworkCard(buyerUid, body) {
   }
 
   const isSelf = cleanId === buyerUid;
+  if (isSelf) {
+    throw new HttpError(400, 'لا يمكنك شراء كرت من شبكتك الخاصة.');
+  }
   const nowDate = new Date().toISOString();
   const opKey = `purchase_local_${opId}`;
 
