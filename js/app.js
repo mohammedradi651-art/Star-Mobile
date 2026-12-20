@@ -2010,9 +2010,9 @@ class AppController {
     }
     if (notesInput) notesInput.value = '';
 
-    const cashRadio = document.querySelector('input[name="withdrawDest"][value="cash"]');
-    if (cashRadio) cashRadio.checked = true;
-    if (typeof toggleWithdrawBankSelect === 'function') toggleWithdrawBankSelect('cash');
+    const noneRadio = document.querySelector('input[name="withdrawDest"][value="none"]');
+    if (noneRadio) noneRadio.checked = true;
+    if (typeof toggleWithdrawBankSelect === 'function') toggleWithdrawBankSelect('none');
 
     this.openModal('withdrawModal');
   }
@@ -2031,9 +2031,9 @@ class AppController {
     }
     const amtInput = document.getElementById('rechargeAmount');
     if (amtInput) amtInput.value = '';
-    const cashRadio = document.querySelector('input[name="rechargePayMethod"][value="cash"]');
-    if (cashRadio) cashRadio.checked = true;
-    if (typeof toggleRechargeBankSelect === 'function') toggleRechargeBankSelect('cash');
+    const noneRadio = document.querySelector('input[name="rechargePayMethod"][value="none"]');
+    if (noneRadio) noneRadio.checked = true;
+    if (typeof toggleRechargeBankSelect === 'function') toggleRechargeBankSelect('none');
 
     this.openModal('rechargeModal');
   }

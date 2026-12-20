@@ -370,8 +370,14 @@
           <div class="login-field" style="margin-bottom:0;">
             <label>طريقة الدفع (مصدر استلام النقد)</label>
             <div class="radio-cards-group" style="margin-bottom:0;">
-              <label class="radio-card-label selected" id="rechargePayCashLabel">
-                <input type="radio" name="rechargePayMethod" value="cash" checked
+              <label class="radio-card-label selected" id="rechargePayNoneLabel">
+                <input type="radio" name="rechargePayMethod" value="none" checked
+                  onchange="toggleRechargeBankSelect(this.value)" />
+                <span class="radio-card-content"><i class="fa-solid fa-ban"></i> لا شيء</span>
+                <span class="radio-card-check"></span>
+              </label>
+              <label class="radio-card-label" id="rechargePayCashLabel">
+                <input type="radio" name="rechargePayMethod" value="cash"
                   onchange="toggleRechargeBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-money-bill-wave"></i> دفع نقداً (كاش)</span>
                 <span class="radio-card-check"></span>
@@ -436,8 +442,14 @@
           <div class="login-field">
             <label>أين تود إيداع المبلغ المسحوب؟ (وجهة النقد)</label>
             <div class="radio-cards-group">
-              <label class="radio-card-label selected" id="withdrawDestCashLabel">
-                <input type="radio" name="withdrawDest" value="cash" checked
+              <label class="radio-card-label selected" id="withdrawDestNoneLabel">
+                <input type="radio" name="withdrawDest" value="none" checked
+                  onchange="toggleWithdrawBankSelect(this.value)" />
+                <span class="radio-card-content"><i class="fa-solid fa-ban"></i> لا شيء</span>
+                <span class="radio-card-check"></span>
+              </label>
+              <label class="radio-card-label" id="withdrawDestCashLabel">
+                <input type="radio" name="withdrawDest" value="cash"
                   onchange="toggleWithdrawBankSelect(this.value)" />
                 <span class="radio-card-content"><i class="fa-solid fa-money-bill-wave"></i> صندوق الكاش</span>
                 <span class="radio-card-check"></span>
@@ -833,9 +845,11 @@
     function toggleWithdrawBankSelect(val) {
       const bg = document.getElementById('withdrawBankSelectGroup');
       if (bg) bg.style.display = val === 'bank' ? 'block' : 'none';
+      const nLabel = document.getElementById('withdrawDestNoneLabel');
       const cLabel = document.getElementById('withdrawDestCashLabel');
       const bLabel = document.getElementById('withdrawDestBankLabel');
       const dLabel = document.getElementById('withdrawDestDirectLabel');
+      if (nLabel) nLabel.classList.toggle('selected', val === 'none');
       if (cLabel) cLabel.classList.toggle('selected', val === 'cash');
       if (bLabel) bLabel.classList.toggle('selected', val === 'bank');
       if (dLabel) dLabel.classList.toggle('selected', val === 'direct');
@@ -845,7 +859,7 @@
       e.preventDefault();
       const customerId = document.getElementById('withdrawCustomerIdHidden').value;
       const amount = Number(document.getElementById('withdrawAmount').value);
-      const destination = document.querySelector('input[name="withdrawDest"]:checked')?.value || 'cash';
+      const destination = document.querySelector('input[name="withdrawDest"]:checked')?.value || 'none';
       const bankId = destination === 'bank' ? document.getElementById('withdrawBankSelect').value : null;
       const notes = document.getElementById('withdrawNotes').value.trim();
 
@@ -866,6 +880,7 @@
         alert(`تم سحب مبلغ ${amount.toLocaleString()} ريال بنجاح!\nالرصيد المتبقي للعميل في فايربيس: ${Number(res.newBalance).toLocaleString()} ريال\nرقم العملية: ${res.trxId}`);
         window.app.closeModal('withdrawModal');
         document.getElementById('withdrawForm').reset();
+        toggleWithdrawBankSelect('none');
         window.app.navigate('customers');
       } catch (err) {
         alert(`فشل سحب الرصيد:\n${err.message}`);
@@ -885,9 +900,11 @@
       const isBank = val === 'bank';
       if (bankGroup) bankGroup.style.display = isBank ? 'block' : 'none';
       if (bankSelect) bankSelect.required = isBank;
+      const noneLabel = document.getElementById('rechargePayNoneLabel');
       const cashLabel = document.getElementById('rechargePayCashLabel');
       const bankLabel = document.getElementById('rechargePayBankLabel');
-      if (cashLabel) cashLabel.classList.toggle('selected', !isBank);
+      if (noneLabel) noneLabel.classList.toggle('selected', val === 'none');
+      if (cashLabel) cashLabel.classList.toggle('selected', val === 'cash');
       if (bankLabel) bankLabel.classList.toggle('selected', isBank);
     }
 
@@ -899,7 +916,7 @@
     async function handleRechargeSubmit(e) {
       e.preventDefault();
       const customerId = document.getElementById('rechargeCustomerSelect').value;
-      const paymentMethod = document.querySelector('input[name="rechargePayMethod"]:checked')?.value || 'cash';
+      const paymentMethod = document.querySelector('input[name="rechargePayMethod"]:checked')?.value || 'none';
       const bankId = paymentMethod === 'bank' ? document.getElementById('rechargeBankSelect').value : null;
       const amount = Number(document.getElementById('rechargeAmount').value);
       const receiptNumber = '';
@@ -936,7 +953,7 @@
         alert(`تمت عملية شحن الرصيد بنجاح ومباشرة في فايربيس!\nرقم العملية: ${res.trxId}\nالرصيد الجديد: ${Number(res.newBalance).toLocaleString()} ريال`);
         window.app.closeModal('rechargeModal');
         document.getElementById('rechargeForm').reset();
-        toggleRechargeBankSelect('cash');
+        toggleRechargeBankSelect('none');
         populateModalSelects();
         window.app.navigate(window.app.currentView);
       } catch (err) {

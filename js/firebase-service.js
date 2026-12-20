@@ -1962,7 +1962,7 @@ class FirebaseService {
     return { currentBalance, newBalance };
   }
 
-  async depositCustomerBalance({ customerId, amount, notes = '', paymentMethod = 'cash', bankId = null, receiptNumber = '', executor = 'المدير العام' }) {
+  async depositCustomerBalance({ customerId, amount, notes = '', paymentMethod = 'none', bankId = null, receiptNumber = '', executor = 'المدير العام' }) {
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
       throw new Error('يرجى إدخال مبلغ شحن صالح وأكبر من صفر.');
@@ -1977,7 +1977,7 @@ class FirebaseService {
     const uid = customer.uid || customer.id || customerId;
     const { currentBalance, newBalance } = await this._applyAtomicCustomerBalanceDelta(uid, numAmount, false);
 
-    let sourceName = 'الكاش';
+    let sourceName = paymentMethod === 'none' ? 'تعديل رصيد (الإدارة)' : 'الكاش';
     let matchedBank = null;
     if (paymentMethod === 'bank' && bankId) {
       matchedBank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
@@ -1986,10 +1986,13 @@ class FirebaseService {
       }
     }
     const cleanNote = (notes || '').trim();
-    const isCashDeposit = paymentMethod !== 'bank';
-    const formattedNote = isCashDeposit
-      ? (cleanNote ? `مبلغ تأمين بسداد نقداً - ${cleanNote}` : 'مبلغ تأمين بسداد نقداً')
-      : (cleanNote ? `إيداع عبر ${sourceName} - ${cleanNote}` : `إيداع عبر ${sourceName}`);
+    const isNoneDeposit = paymentMethod === 'none';
+    const isCashDeposit = paymentMethod === 'cash';
+    const formattedNote = isNoneDeposit
+      ? (cleanNote ? `شحن رصيد من الإدارة - ${cleanNote}` : 'شحن رصيد من الإدارة')
+      : isCashDeposit
+        ? (cleanNote ? `مبلغ تأمين بسداد نقداً - ${cleanNote}` : 'مبلغ تأمين بسداد نقداً')
+        : (cleanNote ? `إيداع عبر ${sourceName} - ${cleanNote}` : `إيداع عبر ${sourceName}`);
 
     const trxId = this._generateRandomOpId();
     const nowYemenIso = this._yemenIso();
@@ -1999,7 +2002,7 @@ class FirebaseService {
       id: trxId,
       transactionType: 'تغذية رصيد (شحن)',
       operationType: 'شحن رصيد عميل',
-      network: paymentMethod === 'bank' ? sourceName : 'مبلغ تأمين بسداد نقداً',
+      network: paymentMethod === 'bank' ? sourceName : (isCashDeposit ? 'مبلغ تأمين بسداد نقداً' : 'شحن رصيد من الإدارة'),
       category: 'شحن',
       cardNumber: '',
       targetPhone: customer.phone || '',
@@ -2097,7 +2100,7 @@ class FirebaseService {
     };
   }
 
-  async withdrawCustomerBalance({ customerId, amount, reason, destination = 'cash', bankId = null, executor = 'المدير العام' }) {
+  async withdrawCustomerBalance({ customerId, amount, reason, destination = 'none', bankId = null, executor = 'المدير العام' }) {
     const numAmount = Number(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
       throw new Error('يرجى إدخال مبلغ سحب صالح وأكبر من صفر.');
@@ -2112,18 +2115,20 @@ class FirebaseService {
     const uid = customer.uid || customer.id || customerId;
     const { currentBalance, newBalance } = await this._applyAtomicCustomerBalanceDelta(uid, -numAmount, true);
 
-    let destName = 'الكاش';
+    let destName = destination === 'none' ? 'تعديل خصم (الإدارة)' : 'الكاش';
     let matchedBank = null;
     if (destination === 'bank' && bankId) {
       matchedBank = (state.accounts.bankAccounts || []).find(b => b.id === bankId);
       if (matchedBank) {
         destName = matchedBank.bankName;
       }
-    } else if (destination !== 'cash') {
+    } else if (destination === 'direct') {
       destName = 'تسليم نقدي للعميل';
     }
     const cleanReason = (reason || '').trim();
-    const formattedReason = cleanReason ? `سحب عبر ${destName} - ${cleanReason}` : `سحب عبر ${destName}`;
+    const formattedReason = destination === 'none'
+      ? (cleanReason ? `سحب رصيد من الإدارة - ${cleanReason}` : 'سحب رصيد من الإدارة')
+      : (cleanReason ? `سحب عبر ${destName} - ${cleanReason}` : `سحب عبر ${destName}`);
 
     const trxId = this._generateRandomOpId();
     const nowYemenIso = this._yemenIso();
@@ -2133,7 +2138,7 @@ class FirebaseService {
       id: trxId,
       transactionType: 'سحب نقدي',
       operationType: 'سحب نقدي',
-      network: destination === 'bank' ? destName : 'سحب عبر الكاش',
+      network: destination === 'bank' ? destName : (destination === 'cash' ? 'سحب عبر الكاش' : 'سحب رصيد من الإدارة'),
       category: 'سحب',
       cardNumber: '',
       targetPhone: customer.phone || '',
