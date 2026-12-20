@@ -1282,10 +1282,10 @@ export default async function handler(req, res) {
         if (!amount && norm.price) amount = Number(norm.price);
         if (!message && !norm.statusUnknown) {
           const providerMsg = String(
-            statusRes.data?.reason ||
+            norm.resultDesc ||
+              statusRes.data?.reason ||
               statusRes.data?.resultDesc ||
               statusRes.data?.desc ||
-              norm.resultDesc ||
               ''
           ).trim();
           if (providerMsg && providerMsg !== 'success' && providerMsg !== 'فشلت العملية') {
