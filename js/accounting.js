@@ -85,10 +85,11 @@ class AccountingEngine {
     const cash = Number(state.accounts.cashBalance) || 0;
     const provider = Number(state.accounts.providerBalance) || 0;
     const bankList = state.accounts.bankAccounts || [];
+    const debtsTotal = (state.accounts.debts || []).reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
     const banks = state.accounts.useRemoteSummaryBanks
       ? (Number(state.accounts.cachedBanksTotal) || 0)
-      : (bankList.length > 0
-          ? bankList.reduce((sum, b) => sum + (Number(b.balance) || 0), 0)
+      : (bankList.length > 0 || (state.accounts.debts || []).length > 0
+          ? bankList.reduce((sum, b) => sum + (Number(b.balance) || 0), 0) + debtsTotal
           : (Number(state.accounts.cachedBanksTotal) || 0));
 
     const totalGeneral = state.accounts.useRemoteTotalGeneral

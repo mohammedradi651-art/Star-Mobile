@@ -3820,10 +3820,21 @@ class FirebaseService {
       const totalGeneral = Number(this._fromFirestoreValue(f.totalGeneral) ?? 0) || 0;
       const providerBalance = Number(this._fromFirestoreValue(f.providerBalance) ?? 0) || 0;
       const banksTotal = Number(this._fromFirestoreValue(f.banksTotal) ?? 0) || 0;
+      const rawDebts = this._fromFirestoreValue(f.debts);
+      const debts = Array.isArray(rawDebts)
+        ? rawDebts.filter(d => d && typeof d === 'object').map(d => ({
+            id: String(d.id || `debt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+            name: String(d.name || '').trim(),
+            amount: Number(d.amount) || 0,
+            note: String(d.note || '').trim(),
+            createdAt: String(d.createdAt || '')
+          }))
+        : [];
       const updatedAt = this._fromFirestoreValue(f.updatedAt) || '';
 
       const state = this.engine.getState();
       state.accounts.cashBalance = cashBalance;
+      state.accounts.debts = debts;
       if (!this._liveCustomersFetched) {
         state.accounts.cachedCustomersTotal = customersTotal;
         state.accounts.useRemoteSummaryCustomers = true;
@@ -3860,16 +3871,21 @@ class FirebaseService {
   async saveFinanceSummary(overrides = {}) {
     try {
       const state = this.engine.getState();
+      if (Array.isArray(overrides.debts)) {
+        state.accounts.debts = overrides.debts;
+      }
       const summary = this.engine.getGeneralBalancesSummary();
 
       const cashBalance = overrides.cashBalance !== undefined ? Number(overrides.cashBalance) || 0 : summary.cash;
       const customersTotal = overrides.customersTotal !== undefined ? Number(overrides.customersTotal) || 0 : summary.customersTotal;
       const providerBalance = overrides.providerBalance !== undefined ? Number(overrides.providerBalance) || 0 : summary.provider;
+      const debts = Array.isArray(state.accounts.debts) ? state.accounts.debts : [];
       const banksTotal = overrides.banksTotal !== undefined ? Number(overrides.banksTotal) || 0 : summary.banks;
       const totalGeneral = cashBalance + providerBalance + banksTotal;
       const updatedAt = new Date().toISOString();
 
       state.accounts.cashBalance = cashBalance;
+      state.accounts.debts = debts;
       state.accounts.cachedCustomersTotal = customersTotal;
       state.accounts.cachedBanksTotal = banksTotal;
       state.accounts.cachedTotalGeneral = totalGeneral;
@@ -3886,6 +3902,7 @@ class FirebaseService {
           totalGeneral: this._toFirestoreValue(totalGeneral),
           providerBalance: this._toFirestoreValue(providerBalance),
           banksTotal: this._toFirestoreValue(banksTotal),
+          debts: this._toFirestoreValue(debts),
           updatedAt: this._toFirestoreValue(updatedAt)
         }
       };
@@ -4088,7 +4105,8 @@ class FirebaseService {
       state.accounts.cashBalance = (Number(state.accounts.cashBalance) || 0) + amount;
     }
 
-    const banksTotal = (state.accounts.bankAccounts || []).reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const debtsTotal = (state.accounts.debts || []).reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+    const banksTotal = (state.accounts.bankAccounts || []).reduce((sum, b) => sum + (Number(b.balance) || 0), 0) + debtsTotal;
     state.accounts.cachedBanksTotal = banksTotal;
     state.accounts.useRemoteSummaryCustomers = false;
     state.accounts.useRemoteSummaryBanks = false;

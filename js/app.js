@@ -587,6 +587,10 @@ class AppController {
                   <strong>${Number(b.balance).toLocaleString()} ريال</strong>
                 </div>
               `).join('')}
+              <div class="bank-mini-row" style="border-top:1px dashed #e2e8f0; padding-top:6px; margin-top:4px;">
+                <span style="color:#d97706; font-weight:700;">الديون (${(state.accounts.debts || []).length})</span>
+                <strong style="color:#d97706;">${((state.accounts.debts || []).reduce((s, d) => s + (Number(d.amount) || 0), 0)).toLocaleString()} ريال</strong>
+              </div>
             </div>
           </div>
         </div>
@@ -2044,7 +2048,10 @@ class AppController {
   renderBanksView() {
     const state = this.engine.getState();
     const banks = state.accounts.bankAccounts || [];
-    const totalBanksBalance = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const debts = state.accounts.debts || [];
+    const debtsTotal = debts.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+    const realBanksBalance = banks.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    const totalBanksBalance = realBanksBalance + debtsTotal;
     const cashBalance = Number(state.accounts.cashBalance) || 0;
     const totalLiquidity = totalBanksBalance + cashBalance;
 
@@ -2052,7 +2059,7 @@ class AppController {
       <div class="page-header">
         <div class="page-title-box">
           <h1>الحسابات البنكية</h1>
-          <span style="font-size:12px; color:var(--text-muted);">مربوطة مباشرة ومزامنة بقاعدة بيانات فايربيس (شاملة الكاش والتحويل بين الحسابات)</span>
+          <span style="font-size:12px; color:var(--text-muted);">مربوطة مباشرة ومزامنة بقاعدة بيانات فايربيس (شاملة الكاش والديون والتحويل بين الحسابات)</span>
         </div>
         <div class="page-actions-group">
           <button class="btn-primary-action" onclick="app.openModal('addBankModal')">
@@ -2063,13 +2070,15 @@ class AppController {
 
       <div class="finance-card" style="margin-bottom:20px; border-top-color:var(--color-banks);">
         <div class="card-header">
-          <span>إجمالي السيولة في الحسابات البنكية</span>
+          <span>إجمالي رصيد الحسابات (البنوك + الديون)</span>
           <i class="fa-solid fa-building-columns" style="color:var(--color-banks);"></i>
         </div>
         <div class="card-value" style="color:var(--color-banks);">${totalBanksBalance.toLocaleString()} <span class="currency">ريال يمني</span></div>
         <div style="display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--text-muted);">
+          <span><i class="fa-solid fa-landmark" style="color:var(--color-banks); margin-left:4px;"></i> البنوك فقط: <strong style="color:var(--text-main);">${realBanksBalance.toLocaleString()} ريال</strong></span>
+          <span><i class="fa-solid fa-file-invoice-dollar" style="color:#d97706; margin-left:4px;"></i> الديون: <strong style="color:#d97706;">${debtsTotal.toLocaleString()} ريال</strong></span>
           <span><i class="fa-solid fa-sack-dollar" style="color:var(--success-text, #10b981); margin-left:4px;"></i> رصيد الكاش: <strong style="color:var(--success-text, #10b981);">${cashBalance.toLocaleString()} ريال</strong></span>
-          <span><i class="fa-solid fa-coins" style="color:var(--primary); margin-left:4px;"></i> الإجمالي (البنوك + الكاش): <strong style="color:var(--text-main);">${totalLiquidity.toLocaleString()} ريال</strong></span>
+          <span><i class="fa-solid fa-coins" style="color:var(--primary); margin-left:4px;"></i> الإجمالي (الحسابات + الكاش): <strong style="color:var(--text-main);">${totalLiquidity.toLocaleString()} ريال</strong></span>
         </div>
       </div>
 
@@ -2103,6 +2112,36 @@ class AppController {
             </button>
             <button class="btn-bank-action" onclick="app.openAccountTransferModal('cash')">
               <i class="fa-solid fa-right-left" style="color:var(--primary, #0F4CAF);"></i> تحويل
+            </button>
+          </div>
+        </div>
+
+        <div class="bank-account-card" style="border-top:3px solid #d97706;">
+          <div class="bank-card-top">
+            <div class="bank-logo-badge" style="background:rgba(217,119,6,0.12); color:#d97706;">
+              <i class="fa-solid fa-file-invoice-dollar"></i>
+            </div>
+            <div class="bank-card-details">
+              <h4>الديون</h4>
+              <div style="font-size:12px; color:var(--text-dark, #0f172a); font-weight:700; margin:2px 0;">
+                <i class="fa-solid fa-users" style="font-size:11px; color:#d97706; margin-left:4px;"></i>
+                : <span style="color:#0f172a;">${debts.length} أشخاص مسجلين</span>
+              </div>
+              <span style="font-size:12px; color:var(--text-muted);">تُحتسب ضمن رصيد الحسابات (0 قراءات إضافية)</span>
+            </div>
+          </div>
+
+          <div class="bank-balance-row">
+            <span>إجمالي الديون</span>
+            <strong style="color:#d97706; font-size:18px;">${debtsTotal.toLocaleString()} ريال</strong>
+          </div>
+
+          <div class="bank-actions-row">
+            <button class="btn-bank-action" style="color:#d97706; border-color:rgba(217,119,6,0.28);" onclick="app.openDebtsModal(true)">
+              <i class="fa-solid fa-plus"></i> إضافة دين
+            </button>
+            <button class="btn-bank-action" onclick="app.openDebtsModal(false)">
+              <i class="fa-solid fa-list-check" style="color:var(--primary, #0F4CAF);"></i> إدارة الديون (${debts.length})
             </button>
           </div>
         </div>
@@ -2770,6 +2809,149 @@ class AppController {
       bankName: bank.bankName,
       balance: Number(bank.balance) || 0
     };
+  }
+
+  openDebtsModal(focusAdd = false) {
+    let overlay = document.getElementById('debtsModal');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'debtsModal';
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-dialog" style="max-width:560px; width:94%;">
+          <div class="modal-header">
+            <h3><i class="fa-solid fa-file-invoice-dollar" style="color:#d97706; margin-left:8px;"></i> إدارة الديون</h3>
+            <button type="button" class="modal-close-btn" onclick="app.closeModal('debtsModal')">&times;</button>
+          </div>
+          <div class="modal-body" id="debtsModalBody"></div>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+    this._renderDebtsModalBody();
+    this.openModal('debtsModal');
+    if (focusAdd) {
+      setTimeout(() => document.getElementById('debtNameInput')?.focus(), 80);
+    }
+  }
+
+  _renderDebtsModalBody() {
+    const body = document.getElementById('debtsModalBody');
+    if (!body) return;
+    const state = this.engine.getState();
+    const debts = Array.isArray(state.accounts.debts) ? state.accounts.debts : [];
+    const total = debts.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+
+    body.innerHTML = `
+      <form onsubmit="app.handleAddDebtSubmit(event)" style="background:var(--bg-scaffold); padding:12px; border-radius:10px; border:1px solid var(--border-light); margin-bottom:14px;">
+        <div style="display:grid; grid-template-columns:1fr 130px; gap:8px; margin-bottom:8px;">
+          <input type="text" id="debtNameInput" class="form-control" placeholder="اسم الشخص" required />
+          <input type="number" id="debtAmountInput" class="form-control" placeholder="المبلغ" min="1" step="any" required />
+        </div>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="debtNoteInput" class="form-control" placeholder="ملاحظة (اختياري)" />
+          <button type="submit" id="debtAddBtn" class="btn-primary-action" style="white-space:nowrap; background:#d97706;">
+            <i class="fa-solid fa-plus"></i> إضافة
+          </button>
+        </div>
+      </form>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:13px;">
+        <span style="color:var(--text-muted);">عدد الديون: <strong>${debts.length}</strong></span>
+        <span style="color:#d97706; font-weight:800;">الإجمالي: ${total.toLocaleString()} ريال</span>
+      </div>
+
+      <div style="max-height:300px; overflow-y:auto; display:flex; flex-direction:column; gap:8px;">
+        ${debts.length === 0 ? '<div style="text-align:center; padding:24px; color:var(--text-muted);">لا توجد ديون مسجلة حالياً</div>' : debts.map(d => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; background:#fff; border:1px solid var(--border-light); border-radius:10px;">
+            <div style="min-width:0;">
+              <div style="font-weight:800; color:var(--text-main);">${this.escapeHtml(d.name)}</div>
+              ${d.note ? `<div style="font-size:11.5px; color:var(--text-muted);">${this.escapeHtml(d.note)}</div>` : ''}
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+              <strong style="color:#d97706; font-size:14px; margin-left:6px;">${Number(d.amount || 0).toLocaleString()} ريال</strong>
+              <button type="button" class="btn-bank-action" style="padding:5px 8px;" onclick="app.editDebtAmount('${d.id}')" title="تعديل المبلغ">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" class="btn-bank-action" style="padding:5px 8px; color:var(--danger-text);" onclick="app.deleteDebtItem('${d.id}')" title="حذف">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  async _persistDebts(nextDebts) {
+    const state = this.engine.getState();
+    state.accounts.debts = nextDebts;
+    state.accounts.useRemoteSummaryBanks = false;
+    state.accounts.useRemoteTotalGeneral = false;
+    this.engine.saveState(state);
+    if (this.firebase) {
+      await this.firebase.saveFinanceSummary({ debts: nextDebts });
+    }
+    this._renderDebtsModalBody();
+    this.navigate(this.currentView);
+  }
+
+  async handleAddDebtSubmit(e) {
+    e.preventDefault();
+    const name = (document.getElementById('debtNameInput')?.value || '').trim();
+    const amount = Number(document.getElementById('debtAmountInput')?.value);
+    const note = (document.getElementById('debtNoteInput')?.value || '').trim();
+    if (!name || !Number.isFinite(amount) || amount <= 0) return;
+
+    const btn = document.getElementById('debtAddBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const state = this.engine.getState();
+      const current = Array.isArray(state.accounts.debts) ? state.accounts.debts : [];
+      const next = [{
+        id: `debt_${Date.now()}`,
+        name,
+        amount,
+        note,
+        createdAt: new Date().toISOString()
+      }, ...current];
+      await this._persistDebts(next);
+      window.showToast?.('تمت إضافة الدين بنجاح', 'success');
+    } catch (err) {
+      alert(err.message || 'تعذر حفظ الدين');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async editDebtAmount(id) {
+    const state = this.engine.getState();
+    const current = Array.isArray(state.accounts.debts) ? state.accounts.debts : [];
+    const target = current.find(d => String(d.id) === String(id));
+    if (!target) return;
+    const input = prompt(`تعديل مبلغ الدين لـ "${target.name}" (ريال):`, String(target.amount || 0));
+    if (input === null) return;
+    const nextAmount = Number(input);
+    if (!Number.isFinite(nextAmount) || nextAmount < 0) {
+      alert('يرجى إدخال مبلغ صحيح');
+      return;
+    }
+    const next = nextAmount === 0
+      ? current.filter(d => String(d.id) !== String(id))
+      : current.map(d => String(d.id) === String(id) ? { ...d, amount: nextAmount } : d);
+    await this._persistDebts(next);
+    window.showToast?.('تم تحديث الدين بنجاح', 'success');
+  }
+
+  async deleteDebtItem(id) {
+    const state = this.engine.getState();
+    const current = Array.isArray(state.accounts.debts) ? state.accounts.debts : [];
+    const target = current.find(d => String(d.id) === String(id));
+    if (!target) return;
+    if (!confirm(`هل تريد حذف دين "${target.name}" (${Number(target.amount || 0).toLocaleString()} ريال)؟`)) return;
+    const next = current.filter(d => String(d.id) !== String(id));
+    await this._persistDebts(next);
+    window.showToast?.('تم حذف الدين بنجاح', 'success');
   }
 
   _populateBankOrCashOperationModal(accountId, mode) {
