@@ -3676,14 +3676,18 @@ class FirebaseService {
   }
 
   async deleteCustomerTransaction(uid, opId) {
+    return this.deleteCustomerTransactions(uid, [opId]);
+  }
+
+  async deleteCustomerTransactions(uid, opIds) {
     const cleanUid = String(uid || '').trim();
-    const cleanId = String(opId || '').trim();
-    if (!cleanUid || !cleanId) throw new Error('معرّف العميل أو العملية غير صالح.');
+    const idSet = new Set((Array.isArray(opIds) ? opIds : [opIds]).map(v => String(v || '').trim()).filter(Boolean));
+    if (!cleanUid || idSet.size === 0) throw new Error('معرّف العميل أو العمليات غير صالح.');
     const matchesOp = (it) => {
       if (!it || typeof it !== 'object') return false;
       return [it.id, it.trxId, it.transid, it.operationId, it.rcpt]
         .map(v => String(v || '').trim())
-        .includes(cleanId);
+        .some(v => idSet.has(v));
     };
     const hUrl = `${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/history?key=${this.apiKey}`;
     const hRes = await this._authFetch(hUrl);
@@ -3703,11 +3707,15 @@ class FirebaseService {
               }
             })
           });
-          if (!patchRes.ok) throw new Error('فشل حذف العملية من سجل العميل.');
+          if (!patchRes.ok) throw new Error('فشل حذف العمليات من سجل العميل.');
         }
       }
     }
-    await this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/${encodeURIComponent(cleanId)}?key=${this.apiKey}`, { method: 'DELETE' }).catch(() => {});
+    await Promise.all(
+      Array.from(idSet).map(cleanId =>
+        this._authFetch(`${this.baseUrl}/users/${encodeURIComponent(cleanUid)}/transactions/${encodeURIComponent(cleanId)}?key=${this.apiKey}`, { method: 'DELETE' }).catch(() => {})
+      )
+    );
     try {
       const recRes = await this._authFetch(`${this.baseUrl}/Lineage/recent_transactions?key=${this.apiKey}`);
       if (recRes.ok) {
@@ -3730,7 +3738,7 @@ class FirebaseService {
         }
       }
     } catch (_) {}
-    return { ok: true };
+    return { ok: true, count: idSet.size };
   }
 
   async deleteCommissionServiceItem(uid, { mode = 'daily', dayKey = '', month = '', service = '', rate = 0 } = {}) {

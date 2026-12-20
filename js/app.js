@@ -660,7 +660,7 @@ class AppController {
   }
 
   renderStatementTableRows(ops = [], { showCustomer = false, customerUid = '', emptyText = 'لا توجد أي حركات مسجلة' } = {}) {
-    const colCount = showCustomer ? 11 : 10;
+    const colCount = 11;
     if (!ops || ops.length === 0) {
       return `<tr><td colspan="${colCount}" style="text-align:center; color:var(--text-muted); padding:28px;">${this.escapeHtml(emptyText)}</td></tr>`;
     }
@@ -740,6 +740,7 @@ class AppController {
 
       return `
         <tr>
+          ${!showCustomer ? `<td style="text-align:center; width:34px;"><input type="checkbox" class="stmt-op-cb" value="${this.escapeHtml(opId)}" onchange="app.updateStatementBulkDeleteBtn()" ${opId ? '' : 'disabled'} style="cursor:pointer; width:15px; height:15px;" /></td>` : ''}
           <td style="font-size:11px; white-space:nowrap;">${this.escapeHtml(op.date || '—')}</td>
           ${showCustomer ? `<td style="white-space:nowrap; font-weight:700; color:var(--text-main);">${this.escapeHtml(cleanCustName)}</td>` : ''}
           <td style="white-space:normal; font-weight:700; color:var(--text-main);">${this.escapeHtml(op.typeName || '—')}</td>
@@ -1792,6 +1793,9 @@ class AppController {
           <button class="btn-bank-action" style="color:#0f766e;" onclick="app.openCustomerDevicesModal('${targetUid}', '${this.escapeHtml(customer.name || '')}')">
             <i class="fa-solid fa-mobile-screen-button"></i> تأكيد الأجهزة
           </button>
+          <button id="stmtBulkDeleteBtn" class="btn-bank-action" style="display:none; color:#dc2626; border-color:rgba(220,38,38,0.45); background:rgba(220,38,38,0.1); font-weight:800;" onclick="app.deleteSelectedCustomerTransactionsFromStatement('${targetUid}')">
+            <i class="fa-solid fa-trash-can"></i> حذف المحدد (0)
+          </button>
         </div>
       </div>
 
@@ -1799,6 +1803,7 @@ class AppController {
         <table class="finance-table" style="margin:0; font-size:12.5px; width:100%;">
           <thead style="position:sticky; top:0; background:var(--bg-card); z-index:2;">
             <tr>
+              <th style="width:34px; text-align:center;"><input type="checkbox" id="stmtSelectAllCb" onchange="app.toggleAllStatementSelect(this.checked)" title="تحديد الكل" style="cursor:pointer; width:15px; height:15px;" /></th>
               <th>التاريخ والوقت</th>
               <th>نوع العملية</th>
               <th>الخدمة</th>
@@ -1819,6 +1824,54 @@ class AppController {
     `;
 
     document.getElementById('customerDetailModalBody').innerHTML = modalContent;
+  }
+
+  toggleAllStatementSelect(checked) {
+    document.querySelectorAll('#customerDetailModalBody .stmt-op-cb:not(:disabled)').forEach(cb => {
+      cb.checked = !!checked;
+    });
+    this.updateStatementBulkDeleteBtn();
+  }
+
+  updateStatementBulkDeleteBtn() {
+    const all = Array.from(document.querySelectorAll('#customerDetailModalBody .stmt-op-cb:not(:disabled)'));
+    const checked = all.filter(cb => cb.checked);
+    const btn = document.getElementById('stmtBulkDeleteBtn');
+    const selectAll = document.getElementById('stmtSelectAllCb');
+    if (selectAll) {
+      selectAll.checked = all.length > 0 && checked.length === all.length;
+    }
+    if (btn) {
+      if (checked.length > 0) {
+        btn.style.display = 'inline-flex';
+        btn.innerHTML = `<i class="fa-solid fa-trash-can"></i> حذف المحدد (${checked.length})`;
+      } else {
+        btn.style.display = 'none';
+      }
+    }
+  }
+
+  async deleteSelectedCustomerTransactionsFromStatement(uid) {
+    const ids = Array.from(document.querySelectorAll('#customerDetailModalBody .stmt-op-cb:checked'))
+      .map(cb => String(cb.value || '').trim())
+      .filter(Boolean);
+    if (ids.length === 0) return;
+    const ok = await window.showAppConfirm(`هل تريد حذف ${ids.length} عملية محددة نهائياً من كشف حساب العميل ومن آخر العمليات (الموحد)؟`, 'حذف العمليات المحددة', 'danger');
+    if (!ok) return;
+    try {
+      await this.firebase.deleteCustomerTransactions(uid, ids);
+      this.liveRecentTransactions = [];
+      this._recentTrxLoadedOnce = false;
+      window.showToast(`تم حذف ${ids.length} عملية من كشف العميل والموحد بنجاح.`, 'success');
+      if (document.getElementById('customerDetailModal')?.classList.contains('active')) {
+        await this.showCustomerDetails(uid);
+      }
+      if (this.currentView === 'dashboard') {
+        this.navigate('dashboard');
+      }
+    } catch (err) {
+      window.showToast(err.message || 'تعذر حذف العمليات المحددة', 'error');
+    }
   }
 
   async deleteCustomerTransactionFromStatement(uid, opId) {
