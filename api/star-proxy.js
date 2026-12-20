@@ -64,6 +64,7 @@ async function finalizeProviderResult(
             transId: txId,
             reason: reasonText,
             useItemAmount: true,
+            skipNotification: true,
           }).catch(() => null),
           markPendingTransactionFailed([txId], reasonText, {
             id: txId,
@@ -95,21 +96,23 @@ async function finalizeProviderResult(
     }
     const trigger =
       code === '0' ? 'on_success' : code === '1' ? 'on_pending' : 'on_failed';
-    tasks.push(
-      dispatchMatchingServiceNotifications({
-        uid,
-        serviceKey,
-        trigger,
-        transid: txId,
-        vars: {
-          serviceName: serviceName || serviceKey,
-          amount: amount || data.price || '',
-          mobile: mobile || '',
+    if (trigger !== 'on_failed') {
+      tasks.push(
+        dispatchMatchingServiceNotifications({
+          uid,
+          serviceKey,
+          trigger,
           transid: txId,
-          reason: data.resultDesc || '',
-        },
-      }).catch(() => null)
-    );
+          vars: {
+            serviceName: serviceName || serviceKey,
+            amount: amount || data.price || '',
+            mobile: mobile || '',
+            transid: txId,
+            reason: data.resultDesc || '',
+          },
+        }).catch(() => null)
+      );
+    }
     await Promise.all(tasks);
   }
   return result;

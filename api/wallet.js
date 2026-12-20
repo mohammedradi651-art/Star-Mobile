@@ -788,15 +788,17 @@ export async function handleRefund(uid, body) {
         source: 'auto',
       }
     ).catch(() => null);
-    await sendCustomerPushAndRecord({
-      uid,
-      fcmToken: txResult.fcmToken || '',
-      title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
-      body: `تعذر تنفيذ عمليتك رقم ${txResult.operationId} (${txResult.serviceName}). تم استرجاع مبلغ ${txResult.refundedAmount} ريال إلى رصيدك.`,
-      type: 'operation_failed',
-      transid: txResult.operationId,
-      storeInApp: true,
-    }).catch(() => null);
+    if (!body?.skipNotification) {
+      await sendCustomerPushAndRecord({
+        uid,
+        fcmToken: txResult.fcmToken || '',
+        title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
+        body: `تعذر تنفيذ عمليتك رقم ${txResult.operationId} (${txResult.serviceName}). تم استرجاع مبلغ ${txResult.refundedAmount} ريال إلى رصيدك.`,
+        type: 'operation_failed',
+        transid: txResult.operationId,
+        storeInApp: true,
+      }).catch(() => null);
+    }
   }
   if (Array.isArray(txResult?._syncTargets)) {
     delete txResult._syncTargets;
