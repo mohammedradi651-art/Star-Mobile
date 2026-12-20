@@ -7232,7 +7232,28 @@ class AppController {
 
     const cards = st.cards || [];
     const availCards = cards.filter(c => c.u !== true && c.isUsed !== true);
-    const soldCards = cards.filter(c => c.u === true || c.isUsed === true);
+    const soldCards = cards
+      .filter(c => c.u === true || c.isUsed === true)
+      .sort((a, b) => {
+        const ta = Date.parse(a.soldAt || '') || 0;
+        const tb = Date.parse(b.soldAt || '') || 0;
+        return tb - ta;
+      });
+    const formatSoldAt = (raw) => {
+      if (!raw) return '—';
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return String(raw);
+      const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+      const dayName = days[d.getDay()];
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      let h = d.getHours();
+      const ampm = h >= 12 ? 'م' : 'ص';
+      h = h % 12 || 12;
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${dayName} ${dd}/${mm}/${yyyy} - ${h}:${min} ${ampm}`;
+    };
     const totalSales = soldCards.reduce((s, c) => s + (Number(c.p ?? c.price ?? 0) || 0), 0);
     const ownerShare = Math.round(soldCards.reduce((s, c) => {
       if (c.net !== undefined && c.net !== null && !isNaN(Number(c.net))) return s + Number(c.net);
@@ -7282,7 +7303,7 @@ class AppController {
                   <td>${this._escapeHtml(catName)}</td>
                   <td>${Number(c.p ?? c.price ?? 0).toLocaleString()} ر.ي</td>
                   <td>${used ? '<span class="tag-pill">مباع</span>' : '<span class="status-pill active">متاح</span>'}</td>
-                  <td style="font-size:11.5px;color:var(--text-muted);">${this._escapeHtml(c.soldAt || '—')}</td>
+                  <td style="font-size:11.5px;color:var(--text-muted);">${this._escapeHtml(formatSoldAt(c.soldAt))}</td>
                 </tr>`;
               }).join('')}
             </tbody></table>
@@ -7301,7 +7322,7 @@ class AppController {
               <td style="font-family:monospace;">${this._escapeHtml(c.c || c.cardNo || '')}</td>
               <td>${this._escapeHtml(c.categoryName || catMap[String(c.cat ?? c.categoryId ?? '')] || 'فئة')}</td>
               <td>${Number(c.p ?? c.price ?? 0).toLocaleString()} ر.ي</td>
-              <td style="font-size:11.5px;">${this._escapeHtml(c.soldAt || '—')}</td>
+              <td style="font-size:11.5px;font-weight:600;">${this._escapeHtml(formatSoldAt(c.soldAt))}</td>
             </tr>`).join('')}
           </tbody></table>
         </div>`;
