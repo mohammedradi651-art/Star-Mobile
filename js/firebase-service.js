@@ -214,6 +214,69 @@ class FirebaseService {
     }
   }
 
+  async reconcileCustomersDirectoryBalances(dirCustomers) {
+    if (!Array.isArray(dirCustomers) || dirCustomers.length === 0) return null;
+    try {
+      const users = [];
+      let pageToken = '';
+      do {
+        const url = `${this.baseUrl}/users?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}&key=${this.apiKey}`;
+        const res = await this._authFetch(url);
+        if (!res.ok) return null;
+        const data = await res.json();
+        for (const doc of (data.documents || [])) {
+          users.push(this._mapUserDoc(doc));
+        }
+        pageToken = data.nextPageToken || '';
+      } while (pageToken);
+
+      const dirByUid = new Map(dirCustomers.map(c => [String(c.uid || c.id), c]));
+      const patchItems = {};
+      const patchMasks = [];
+      const nowIso = new Date().toISOString();
+
+      for (const u of users) {
+        const uid = String(u.uid || u.id || '');
+        if (!uid) continue;
+        const trueBal = Number(u.balance || 0);
+        const dirEntry = dirByUid.get(uid);
+        if (dirEntry && Math.abs(Number(dirEntry.balance || 0) - trueBal) > 0.001) {
+          dirEntry.balance = trueBal;
+          patchItems[uid] = {
+            mapValue: {
+              fields: {
+                balance: this._toFirestoreValue(trueBal),
+                updatedAt: { stringValue: nowIso },
+              }
+            }
+          };
+          patchMasks.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\`.balance`)}`);
+          patchMasks.push(`updateMask.fieldPaths=${encodeURIComponent(`items.\`${uid}\`.updatedAt`)}`);
+        }
+      }
+
+      if (patchMasks.length > 0 && patchMasks.length <= 80) {
+        patchMasks.push('updateMask.fieldPaths=updatedAt');
+        await this._authFetch(`${this.baseUrl}/Lineage/customers_directory?${patchMasks.join('&')}&key=${this.apiKey}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              items: { mapValue: { fields: patchItems } },
+              updatedAt: { stringValue: nowIso },
+            }
+          })
+        }).catch(() => null);
+      }
+
+      const newTotal = dirCustomers.reduce((s, c) => s + (Number(c.balance) || 0), 0);
+      this._customersMeta = { ...(this._customersMeta || {}), totalBalance: newTotal };
+      return newTotal;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async fetchCustomers(forceRefresh = false) {
     const CACHE_KEY = 'alqahoum_cached_customers_v4';
     const CACHE_TIME_KEY = 'alqahoum_cached_customers_time_v4';

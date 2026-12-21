@@ -43,6 +43,7 @@ class AppController {
 
           if (custSummary && custSummary.totalBalance !== null && custSummary.totalBalance !== undefined) {
             const liveCustTotal = Number(custSummary.totalBalance) || 0;
+            this._liveAggCustomersTotal = liveCustTotal;
             st.accounts.cachedCustomersTotal = liveCustTotal;
             st.accounts.useRemoteSummaryCustomers = false;
             this.firebase._customersMeta = {
@@ -873,8 +874,19 @@ class AppController {
         if (!Array.isArray(customers)) return null;
         const st = this.engine.getState();
         st.customers = customers;
-        const metaTotal = this.firebase._customersMeta?.totalBalance;
+        let metaTotal = this.firebase._customersMeta?.totalBalance;
         if (metaTotal !== null && metaTotal !== undefined) {
+          if (
+            this._liveAggCustomersTotal !== undefined &&
+            Math.abs(this._liveAggCustomersTotal - Number(metaTotal)) > 0.01 &&
+            !this._reconciledDirectoryInSession
+          ) {
+            this._reconciledDirectoryInSession = true;
+            const healedTotal = await this.firebase.reconcileCustomersDirectoryBalances(customers).catch(() => null);
+            if (healedTotal !== null && healedTotal !== undefined) {
+              metaTotal = healedTotal;
+            }
+          }
           const prevTotal = Number(st.accounts.cachedCustomersTotal || 0);
           const newTotal = Number(metaTotal) || 0;
           st.accounts.cachedCustomersTotal = newTotal;
