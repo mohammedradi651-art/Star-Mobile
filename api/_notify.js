@@ -1,3 +1,53 @@
+import crypto from 'crypto';
+import { getFirebaseConfig, getFcmConfig } from './_env.js';
+
+let _cachedNotifyToken = null;
+let _cachedNotifyTokenExp = 0;
+
+async function getDefaultNotifyContext() {
+  const fb = getFirebaseConfig();
+  const now = Math.floor(Date.now() / 1000);
+  if (_cachedNotifyToken && now < _cachedNotifyTokenExp - 300) {
+    return {
+      accessToken: _cachedNotifyToken,
+      projectId: fb.projectId,
+      firestoreBase: fb.baseUrl,
+    };
+  }
+  const fcm = getFcmConfig();
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const claim = {
+    iss: fcm.clientEmail,
+    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600,
+    iat: now,
+  };
+  const b64url = (obj) =>
+    Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj)).toString('base64url');
+  const data = `${b64url(header)}.${b64url(claim)}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(data);
+  const jwt = `${data}.${signer.sign(fcm.privateKey, 'base64url')}`;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }),
+  });
+  if (!res.ok) return {};
+  const tok = await res.json();
+  _cachedNotifyToken = tok.access_token || null;
+  _cachedNotifyTokenExp = now + (tok.expires_in || 3600);
+  return {
+    accessToken: _cachedNotifyToken,
+    projectId: fb.projectId,
+    firestoreBase: fb.baseUrl,
+  };
+}
+
 function toFsVal(val) {
   if (val === null || val === undefined) return { nullValue: null };
   if (typeof val === 'boolean') return { booleanValue: val };
@@ -57,6 +107,15 @@ export async function sendUserDeviceNotification({
   type = 'device_approved',
   data = {},
 }) {
+  if (!uid) return;
+  if (!accessToken || !projectId || !firestoreBase) {
+    try {
+      const ctx = await getDefaultNotifyContext();
+      accessToken = accessToken || ctx.accessToken;
+      projectId = projectId || ctx.projectId;
+      firestoreBase = firestoreBase || ctx.firestoreBase;
+    } catch (_) {}
+  }
   if (!uid || !accessToken || !firestoreBase) return;
 
   let fcmToken = '';
