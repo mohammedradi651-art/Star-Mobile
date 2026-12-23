@@ -484,8 +484,27 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, message: txCheck.error });
         }
       }
+      let rawResult = await handleYrbsoTelecom({ ...upstreamBody, uid: user?.uid || '' });
+      const pendingTxId = String(rawResult?.data?.transid || upstreamBody.transid || '').trim();
+      if (!isQuery && String(rawResult?.data?.resultCode ?? '') === '1' && pendingTxId) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await new Promise((r) => setTimeout(r, 3500));
+          const checkRes = await handleYrbsoTelecom({
+            action: 'status',
+            transid: pendingTxId,
+            service: upstreamBody.service,
+            mobile: upstreamBody.mobile,
+            uid: user?.uid || '',
+          }).catch(() => null);
+          const checkCode = String(checkRes?.data?.resultCode ?? '').trim();
+          if (checkRes && (checkCode === '0' || checkCode === '-1')) {
+            rawResult = checkRes;
+            break;
+          }
+        }
+      }
       const result = await finalizeProviderResult(
-        await handleYrbsoTelecom({ ...upstreamBody, uid: user?.uid || '' }),
+        rawResult,
         {
           uid: user?.uid || '',
           serviceKey: mapStarServiceKey(upstreamBody.service),
