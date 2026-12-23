@@ -143,10 +143,12 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
         const extractedNote = (rdMatch ? rdMatch[1] : '').replace(/\{[\s\S]*$/, '').trim();
         const rawReason = String(raw.reason || '').trim();
         const cleanRawDesc = (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc || '')).replace(/\{[\s\S]*$/, '').trim();
+        const cleanNoteStr = noteStr.replace(/\{[\s\S]*$/, '').trim();
         const cleanReason =
           extractedNote ||
           (rawReason && !/^\d+$/.test(rawReason) ? rawReason.replace(/\{[\s\S]*$/, '').trim() : '') ||
           cleanRawDesc ||
+          cleanNoteStr ||
           (rawReason ? `فشلت العملية (كود ${rawReason})` : 'تم إلغاء أو فشل العملية من المزود');
         return {
           ...raw,
