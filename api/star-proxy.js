@@ -1,6 +1,7 @@
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
+import { lookupAlwaadiCard, renewAlwaadiCard } from './_alwaadi.js';
 import { handleRefund, markTransactionCompleted } from './wallet.js';
 import { recordPendingTransaction, markPendingTransactionFailed } from './_pending.js';
 import {
@@ -515,6 +516,44 @@ export default async function handler(req, res) {
         }
       );
       return res.status(result.httpStatus).json(result.data);
+    }
+
+    if (path === '/api/external/v1/alwadi' || path === '/api/alwadi/lookup') {
+      const action = String(upstreamBody.action || 'lookup').trim().toLowerCase();
+      const cardNumber = String(upstreamBody.number || upstreamBody.cardNumber || '').trim();
+      if (action === 'lookup') {
+        const lookupRes = await lookupAlwaadiCard(cardNumber);
+        return res.status(200).json(lookupRes);
+      }
+      if (action === 'renew') {
+        if (!user) {
+          return res.status(401).json({ success: false, message: 'يجب تسجيل الدخول لتنفيذ العملية.' });
+        }
+        try {
+          const renewRes = await renewAlwaadiCard({
+            cardNumber,
+            categoryId: upstreamBody.categoryId,
+            mobile: upstreamBody.mobile || '',
+          });
+          const opId = String(upstreamBody.operationId || '').trim();
+          if (opId) {
+            await markTransactionCompleted(user.uid, {
+              transId: opId,
+              notes: `تم التجديد آلياً - رقم العملية: ${renewRes.processNumber} - الانتهاء: ${renewRes.expiryDate}`,
+            }).catch(() => null);
+          }
+          return res.status(200).json({ success: true, ...renewRes });
+        } catch (err) {
+          if (err?.notFound) {
+            return res.status(400).json({ success: false, notFound: true, message: err.message });
+          }
+          return res.status(200).json({
+            success: false,
+            fallbackManual: true,
+            message: err?.message || 'تعذر التجديد الآلي، سيتم تحويله للمعالجة اليدوية.',
+          });
+        }
+      }
     }
 
     if (path === '/api/water/lookup') {
