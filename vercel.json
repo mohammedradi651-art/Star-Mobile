@@ -1,6 +1,7 @@
 
 {
   "version": 2,
+  "regions": ["fra1"],
   "cleanUrls": true,
   "crons": [
     {

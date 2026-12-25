@@ -7799,7 +7799,7 @@ class AppController {
       const isFailedItem = String(item.s || '').toLowerCase() === 'failed' || String(item.r || '') === 'فاشلة';
       if (filter === 'failed') return isFailedItem;
       if (filter === 'pending') return !isFailedItem;
-      const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
+      const isMan = item.source === 'manual' || /كهرباء|ماء|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
       return filter === 'manual' ? isMan : !isMan;
     });
 
@@ -7816,7 +7816,7 @@ class AppController {
     const rowsHtml = list.map(item => {
       const tid = String(item.transid || item.id || '').trim();
       const uid = String(item.uid || item.customerId || '').trim();
-      const isMan = item.source === 'manual' || /كهرباء|ماء|الوادي|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
+      const isMan = item.source === 'manual' || /كهرباء|ماء|تغذية|تحويل/.test(`${item.t || ''} ${item.op || ''}`);
       const isFailedItem = String(item.s || '').toLowerCase() === 'failed' || String(item.r || '') === 'فاشلة';
       const dt = item.d ? new Date(item.d).toLocaleString('ar-YE') : '-';
       const safeTid = this.escapeHtml(tid);

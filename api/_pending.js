@@ -324,7 +324,6 @@ function isManualOnlyService(item) {
     txt.includes('كهرباء') ||
     txt.includes('الماء') ||
     txt.includes('ماء') ||
-    txt.includes('الوادي') ||
     txt.includes('تغذية') ||
     txt.includes('إيداع') ||
     txt.includes('تحويل') ||
