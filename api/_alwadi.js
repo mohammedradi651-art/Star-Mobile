@@ -129,6 +129,8 @@ export async function handleAlwadiRequest(req, res) {
       cardNumber,
       categoryId,
       requestId,
+      ...(Number(body.subscriberId || 0) > 0 ? { subscriberId: Number(body.subscriberId) } : {}),
+      ...(String(body.subscriberName || '').trim() ? { subscriberName: String(body.subscriberName).trim() } : {}),
       ...(String(body.mobile || '').trim() ? { mobile: String(body.mobile).trim() } : {}),
     };
     try {

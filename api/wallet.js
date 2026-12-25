@@ -788,7 +788,9 @@ export async function handleRefund(uid, body) {
         source: 'auto',
       }
     ).catch(() => null);
-    if (!body?.skipNotification) {
+    const itemCreatedMs = refundItemForDir?.d ? new Date(refundItemForDir.d).getTime() : 0;
+    const isImmediateForegroundFail = Number.isFinite(itemCreatedMs) && itemCreatedMs > 0 && (Date.now() - itemCreatedMs) <= 45000;
+    if (!body?.skipNotification && !isImmediateForegroundFail) {
       await sendCustomerPushAndRecord({
         uid,
         fcmToken: txResult.fcmToken || '',
