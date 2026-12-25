@@ -4,6 +4,7 @@ import {
   verifyAdminSessionToken,
 } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
+import { handleAlwadiRequest } from './_alwadi.js';
 
 const DEFAULT_BASE_URL = 'https://apis.baitynet.net/api';
 
@@ -241,6 +242,10 @@ export default async function handler(req, res) {
         ok: false,
         message: 'غير مصرح. يرجى تسجيل الدخول أولاً.',
       });
+    }
+
+    if (String(req.url || '').includes('__alwadi=1') || String(req.url || '').includes('/api/alwadi')) {
+      return handleAlwadiRequest(req, res);
     }
 
     if (action === 'balance') {

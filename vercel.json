@@ -3,6 +3,9 @@
   "version": 2,
   "regions": ["fra1"],
   "cleanUrls": true,
+  "rewrites": [
+    { "source": "/api/alwadi", "destination": "/api/baitynet?__alwadi=1" }
+  ],
   "crons": [
     {
       "path": "/api/daily-commission-push",

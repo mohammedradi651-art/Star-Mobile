@@ -1,13 +1,4 @@
 import crypto from 'node:crypto';
-import {
-  verifyFirebaseIdToken,
-  verifyAdminFirebaseIdToken,
-  verifyAdminSessionToken,
-} from './_auth.js';
-
-export const config = {
-  regions: ['fra1'],
-};
 
 function getProviderConfig() {
   return {
@@ -19,22 +10,6 @@ function getProviderConfig() {
     partnerUser: String(process.env.ALWAADI_PARTNER_USER || '').trim(),
     partnerPass: String(process.env.ALWAADI_PARTNER_PASS || '').trim(),
   };
-}
-
-async function authorizeUser(req) {
-  const adminSession = String(req.headers?.['x-admin-session'] || '').trim();
-  if (adminSession && verifyAdminSessionToken(adminSession)) {
-    return { uid: 'admin', isAdmin: true };
-  }
-  const adminUser = await verifyAdminFirebaseIdToken(req);
-  if (adminUser) {
-    return { uid: adminUser.uid, isAdmin: true };
-  }
-  const user = await verifyFirebaseIdToken(req);
-  if (user) {
-    return { uid: user.uid, isAdmin: false };
-  }
-  return null;
 }
 
 async function callAlwaadiProvider(path, payload, idempotencyKey) {
@@ -78,20 +53,13 @@ async function callAlwaadiProvider(path, payload, idempotencyKey) {
   return { configured: true, status: resp.status, json };
 }
 
-export default async function handler(req, res) {
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-  if (req.method !== 'POST') {
-    return res.status(405).json({ ok: false, message: 'Method not allowed' });
-  }
-
-  const authUser = await authorizeUser(req);
-  if (!authUser) {
-    return res.status(401).json({ ok: false, message: 'يجب تسجيل الدخول أولاً.' });
-  }
-
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
+export async function handleAlwadiRequest(req, res) {
+  const body =
+    req.body && typeof req.body === 'object'
+      ? req.body
+      : typeof req.body === 'string'
+        ? JSON.parse(req.body || '{}')
+        : {};
   const action = String(body.action || 'lookup').trim().toLowerCase();
   const cardNumber = String(body.number || body.cardNumber || '').trim();
 
