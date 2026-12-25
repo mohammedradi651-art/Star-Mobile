@@ -1445,7 +1445,7 @@ async function handleCreditNetworkOwner(buyerUid, body) {
             cardNumber,
             buyerName,
             buyerAccount,
-            note: `إيداع مبيعات كرت ${className} (${networkName})`,
+            note: `لكم قيمة ${cardCount} كرت مبلغ ${amt} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerLabel} رقم الكرت ${cardNumber || opId}`,
           },
         })
       );
@@ -1719,7 +1719,7 @@ async function handlePurchaseLocalNetworkCard(buyerUid, body) {
         cardNumber: joinedCards,
         buyerName,
         buyerAccount,
-        note: `إيداع مبيعات ${qty} كرت ${className} (${networkName})`,
+        note: `لكم قيمة ${qty} كرت مبلغ ${totalNetOwner} للشبكة الخاصة بك : ${networkName} مخصوم منها نسبة الإدارة مبلغ ${adminFee} نقطة البيع : ${buyerName || buyerAccount || 'عميل'} رقم الكرت ${joinedCards || opId}`,
       },
     });
 
