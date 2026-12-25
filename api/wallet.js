@@ -806,6 +806,137 @@ export async function handleRefund(uid, body) {
   return txResult;
 }
 
+export async function handlePartialRefund(uid, body) {
+  const transId = String(body.transId || '').trim();
+  const opId = String(body.operationId || transId).trim();
+  const reason = String(body.reason || 'استرجاع فرق كمية لم تصدر').trim();
+  const requestedRefund = Number(body.refundAmount ?? body.amount ?? 0);
+
+  if (!opId && !transId) {
+    throw new HttpError(400, 'معرّف العملية مطلوب للاسترجاع الجزئي.');
+  }
+  if (!Number.isFinite(requestedRefund) || requestedRefund <= 0) {
+    throw new HttpError(400, 'مبلغ الاسترجاع الجزئي غير صالح.');
+  }
+
+  const txResult = await runFirestoreTransaction(async (accessToken, tx) => {
+    const userPath = `users/${uid}`;
+    const userData = await getDocInTx(accessToken, userPath, tx);
+    if (!userData) {
+      throw new HttpError(404, 'بيانات الحساب غير موجودة.');
+    }
+
+    const found = await findTransactionShardInTx(accessToken, uid, tx, (item) => {
+      const id = String(item.id || '');
+      const rcpt = String(item.rcpt || '');
+      const tid = String(item.transid || '');
+      return (
+        id === opId ||
+        id === transId ||
+        rcpt === opId ||
+        rcpt === transId ||
+        (tid && tid === transId)
+      );
+    });
+
+    if (!found) {
+      throw new HttpError(404, 'لم يتم العثور على العملية المطلوبة للاسترجاع الجزئي.');
+    }
+    const { historyPath, list, foundIdx } = found;
+    const item = { ...list[foundIdx] };
+    const currentBalance = Number(userData.balance || 0);
+
+    if (item.partialRefunded === true || item.refunded === true) {
+      return {
+        writes: [],
+        response: {
+          ok: true,
+          alreadyRefunded: true,
+          newBalance: currentBalance,
+        },
+      };
+    }
+
+    if (String(item.s || '') !== 'pending') {
+      throw new HttpError(403, 'لا يمكن تعديل رصيد عملية غير معلقة.');
+    }
+
+    const rawAmt = Number(item.a || 0);
+    const absAmt = Math.abs(rawAmt);
+    const refundAmt = Math.min(roundMoney(requestedRefund), absAmt);
+    if (!Number.isFinite(refundAmt) || refundAmt <= 0) {
+      return {
+        writes: [],
+        response: {
+          ok: true,
+          alreadyRefunded: true,
+          newBalance: currentBalance,
+        },
+      };
+    }
+
+    const issuedAmt = roundMoney(absAmt - refundAmt);
+    const newBalance = roundMoney(currentBalance + refundAmt);
+    item.a = rawAmt < 0 ? -issuedAmt : issuedAmt;
+    item.partialRefunded = true;
+    item.refundedAmount = refundAmt;
+    item.nb = newBalance;
+    const oldNote = String(item.note || '');
+    item.note = oldNote ? `${oldNote} - ${reason}` : reason;
+    list[foundIdx] = item;
+
+    const writes = [
+      {
+        update: {
+          name: docName(userPath),
+          fields: {
+            balance: toFirestoreValue(newBalance),
+          },
+        },
+        updateMask: { fieldPaths: ['balance'] },
+        currentDocument: { exists: true },
+      },
+      {
+        update: {
+          name: docName(historyPath),
+          fields: {
+            lastUpdated: toFirestoreValue(new Date()),
+            list: toFirestoreValue(list),
+          },
+        },
+        updateMask: { fieldPaths: ['lastUpdated', 'list'] },
+        currentDocument: { exists: true },
+      },
+    ];
+
+    return {
+      writes,
+      response: {
+        ok: true,
+        alreadyRefunded: false,
+        refundedAmount: refundAmt,
+        issuedAmount: issuedAmt,
+        newBalance,
+        _refundItem: item,
+        _custName: String(userData.fullName || userData.name || ''),
+      },
+    };
+  });
+
+  const refundItemForDir = txResult?._refundItem;
+  if (refundItemForDir) delete txResult._refundItem;
+  const refundCustName = txResult?._custName || '';
+  if (txResult?._custName !== undefined) delete txResult._custName;
+
+  if (!txResult?.alreadyRefunded && Number.isFinite(Number(txResult?.newBalance))) {
+    await updateDirectoryBalance(uid, txResult.newBalance).catch(() => null);
+  }
+  if (!txResult?.alreadyRefunded && refundItemForDir) {
+    await pushRecentTransaction({ ...refundItemForDir, customerId: uid, customerName: refundCustName }).catch(() => null);
+  }
+  return txResult;
+}
+
 export async function markTransactionCompleted(uid, { transId, notes = 'تم تسديد عملية الرصيد بنجاح !' } = {}) {
   const tid = String(transId || '').trim();
   if (!uid || !tid) return { ok: false };
@@ -1902,6 +2033,10 @@ export default async function handler(req, res) {
     }
     if (action === 'refund') {
       const result = await handleRefund(authUser.uid, body);
+      return res.status(200).json(result);
+    }
+    if (action === 'partial_refund') {
+      const result = await handlePartialRefund(authUser.uid, body);
       return res.status(200).json(result);
     }
     if (action === 'transfer') {
