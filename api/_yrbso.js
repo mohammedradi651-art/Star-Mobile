@@ -139,17 +139,21 @@ export function normalizeYrbsoResponse(raw, action = '', transid = '') {
       }
       if (isBan) {
         const noteStr = String(raw.note || '').trim();
-        const rdMatch = noteStr.match(/"RD"\s*:\s*"([^"]+)"/) || noteStr.match(/Error desc:\s*([^\{\r\n]+)/i);
+        const rdMatch =
+          noteStr.match(/"RD"\s*:\s*"([^"]+)"/) ||
+          noteStr.match(/"(?:msg|message|desc|reason|error)"\s*:\s*"([^"]+)"/i) ||
+          noteStr.match(/Error desc:\s*([^\{\r\n]+)/i);
         const extractedNote = (rdMatch ? rdMatch[1] : '').replace(/\{[\s\S]*$/, '').trim();
         const rawReason = String(raw.reason || '').trim();
-        const cleanRawDesc = (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || raw.desc || '')).replace(/\{[\s\S]*$/, '').trim();
-        const cleanNoteStr = noteStr.replace(/\{[\s\S]*$/, '').trim();
+        const rawAlt = String(raw.desc || raw.msg || raw.statusDesc || raw.errorDesc || '').trim();
+        const cleanRawDesc = (/not\s*exists|not\s*found/i.test(rawDesc) ? '' : (rawDesc || rawAlt)).replace(/\{[\s\S]*$/, '').trim();
+        const cleanNoteStr = noteStr.replace(/\{[\s\S]*$/, '').trim() || noteStr;
         const cleanReason =
           extractedNote ||
           (rawReason && !/^\d+$/.test(rawReason) ? rawReason.replace(/\{[\s\S]*$/, '').trim() : '') ||
           cleanRawDesc ||
           cleanNoteStr ||
-          (rawReason ? `فشلت العملية (كود ${rawReason})` : 'تم إلغاء أو فشل العملية من المزود');
+          (rawReason ? `فشلت العملية من المزود (كود ${rawReason})` : 'تم إلغاء أو فشل العملية من المزود');
         return {
           ...raw,
           resultCode: '-1',
