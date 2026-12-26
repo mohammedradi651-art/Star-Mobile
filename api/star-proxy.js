@@ -487,8 +487,9 @@ export default async function handler(req, res) {
       let rawResult = await handleYrbsoTelecom({ ...upstreamBody, uid: user?.uid || '' });
       const pendingTxId = String(rawResult?.data?.transid || upstreamBody.transid || '').trim();
       if (!isQuery && String(rawResult?.data?.resultCode ?? '') === '1' && pendingTxId) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          await new Promise((r) => setTimeout(r, 3500));
+        const pollStart = Date.now();
+        while (Date.now() - pollStart < 25000) {
+          await new Promise((r) => setTimeout(r, 1000));
           const checkRes = await handleYrbsoTelecom({
             action: 'status',
             transid: pendingTxId,
