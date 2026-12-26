@@ -182,6 +182,31 @@ export function matchRate(tx, rates) {
     if (netMatch) return netMatch;
   }
 
+  const isGameTx =
+    rateServiceKey === 'games' ||
+    rateServiceKey.startsWith('games_') ||
+    Boolean(tx.gameId) ||
+    Boolean(tx.gameType) ||
+    Boolean(tx.uniqcode);
+
+  if (isGameTx) {
+    const gameNameLower = String(tx.gameName || tx.networkName || '').trim().toLowerCase();
+    if (gameNameLower) {
+      const exactGameRate = rates.find(
+        (r) => String(r.service || '').trim().toLowerCase() === gameNameLower
+      );
+      if (exactGameRate) return exactGameRate;
+    }
+    for (const r of rates) {
+      const svc = String(r.service || '').trim().toLowerCase();
+      if (!svc || svc === 'الألعاب' || svc === 'العاب') continue;
+      if (gameNameLower ? gameNameLower.includes(svc) : text.includes(svc)) {
+        return r;
+      }
+    }
+    return null;
+  }
+
   for (const r of rates) {
     const svc = String(r.service || '').trim().toLowerCase();
     if (svc && text.includes(svc)) return r;
@@ -190,30 +215,6 @@ export function matchRate(tx, rates) {
   if (rateServiceKey === 'baity_networks' || text.includes('بيتي') || text.includes('baity')) {
     const baityMatch = findByKeywords(['شبكات بيتي']) || findByKeywords(['بيتي']);
     if (baityMatch) return baityMatch;
-  }
-
-  if (
-    rateServiceKey === 'games' ||
-    Boolean(tx.gameId) ||
-    Boolean(tx.gameType) ||
-    Boolean(tx.uniqcode) ||
-    text.includes('ببجي') ||
-    text.includes('pubg') ||
-    text.includes('فري فاير') ||
-    text.includes('freefire') ||
-    text.includes('free fire') ||
-    text.includes('ألعاب') ||
-    text.includes('العاب') ||
-    text.includes('جواهر') ||
-    text.includes('شدات') ||
-    text.includes('تيك توك') ||
-    text.includes('لودو')
-  ) {
-    return (
-      rates.find((r) => String(r.service || '').trim() === 'الألعاب') ||
-      findByKeywords(['الألعاب']) ||
-      findByKeywords(['العاب'])
-    );
   }
 
   const hasCard =

@@ -3512,12 +3512,42 @@ class AppController {
       { key: 'baity_networks', label: 'شبكات بيتي', sub: 'كروت واشتراكات شبكات بيتي (BaityNet)', image: 'assets/images/service_shbkat.png', category: 'utilities', unit: '%' },
       { key: 'electricity', label: 'فواتير الكهرباء', sub: 'سداد فواتير الكهرباء العامة', image: 'assets/images/khrba.jpg', category: 'utilities', unit: 'ريال' },
       { key: 'water', label: 'فواتير المياه', sub: 'سداد فواتير المؤسسة العامة للمياه', image: 'assets/images/maa.jpg', category: 'utilities', unit: 'ريال' },
-      { key: 'games', label: 'الألعاب', sub: 'نسبة موحدة تطبق على جميع الألعاب', image: 'assets/images/logo.jpg', category: 'games', unit: '%' },
     ];
+    const catalogGames = this.appConfigData?.telecom_catalog?.games?.games;
+    if (Array.isArray(catalogGames)) {
+      for (const game of catalogGames) {
+        if (!game || typeof game !== 'object') continue;
+        const gameId = String(game.id || game.type || '').trim();
+        if (!gameId) continue;
+        const gameName = String(game.name || game.title || game.type || gameId).trim();
+        services.push({
+          key: `games_${gameId}`,
+          label: gameName,
+          sub: `نسبة مخصصة للعبة ${gameName}`,
+          image: String(game.imageUrl || 'assets/images/logo.jpg').trim() || 'assets/images/logo.jpg',
+          category: 'games',
+          unit: '%'
+        });
+      }
+    }
     return services;
   }
 
   getCommissionServiceMapping(key) {
+    if (key && key.startsWith('games_')) {
+      const gameId = key.slice(6).trim();
+      const catalogGames = this.appConfigData?.telecom_catalog?.games?.games;
+      if (Array.isArray(catalogGames)) {
+        const matchedGame = catalogGames.find(
+          g => g && typeof g === 'object' && String(g.id || g.type || '').trim() === gameId
+        );
+        if (matchedGame) {
+          const gameName = String(matchedGame.name || matchedGame.title || matchedGame.type || gameId).trim();
+          if (gameName) return [gameName];
+        }
+      }
+      return gameId ? [gameId] : [];
+    }
     const map = {
       yemen_mobile: ['يمن موبايل - رصيد', 'يمن موبايل - فوري', 'يمن موبايل - باقات'],
       yemen_mobile_north: ['يمن موبايل - بوابة الشمال'],
@@ -3535,8 +3565,7 @@ class AppController {
       wifi: ['الشبكات'],
       baity_networks: ['شبكات بيتي'],
       electricity: ['الكهرباء'],
-      water: ['الماء'],
-      games: ['الألعاب']
+      water: ['الماء']
     };
     return map[key] || [];
   }
@@ -3546,11 +3575,11 @@ class AppController {
     if (isNaN(p) || p <= 0) return null;
     const gRaw = parseFloat(generalRate);
     const gEff = (isNaN(gRaw) || gRaw <= 0) ? 1 : gRaw;
-    if (key === 'sabafon_units' && gEff > 1) {
-      const diff = Math.max(0, gEff - p);
+    const diff = Math.max(0, gEff - p);
+    if (gEff > 1) {
       return Math.round((diff / gEff) * 100000) / 100000;
     }
-    return Math.max(0, Math.round((gEff - p) * 100000) / 100000);
+    return Math.round(diff * 100000) / 100000;
   }
 
   formatCommissionPreview(key, generalRate, providerRate, fallbackCommRate = 0) {
@@ -3558,15 +3587,7 @@ class AppController {
     if (autoRate === null) {
       return `<span style="color:#64748b;">أدخل نسبة المزود لحساب العمولة تلقائياً (الحالية بالنظام: <b>${fallbackCommRate || 0}</b>)</span>`;
     }
-    const gRaw = parseFloat(generalRate);
-    const gEff = (isNaN(gRaw) || gRaw <= 0) ? 1 : gRaw;
-    const div = (key !== 'sabafon_units' && gEff > 1) ? gEff : 1;
-    const per1000 = Math.round(((1000 / div) * autoRate) * 100) / 100;
-    if (div > 1) {
-      const paidFor100 = Math.round(100 * div * 100) / 100;
-      const per100Base = Math.round(100 * autoRate * 100) / 100;
-      return `نسبة العمولة التلقائية: <b>${autoRate}</b> | لكل 100 (${paidFor100} ر.ي): <b>${per100Base}</b> ر.ي | من كل 1000 ر.ي: <b>${per1000}</b> ر.ي`;
-    }
+    const per1000 = Math.round((1000 * autoRate) * 100) / 100;
     const pct = Math.round(autoRate * 10000) / 100;
     return `نسبة العمولة التلقائية: <b>${autoRate}</b> (${pct}%) | الربح من كل 1000 ر.ي: <b>${per1000}</b> ر.ي`;
   }
@@ -3703,8 +3724,13 @@ class AppController {
               if (name) commRateMap[name] = Number(item.rate || 0);
             });
             return services.map(svc => {
-              const generalVal = svc.key === 'games' ? legacyGameRate(rates) : (rates[svc.key] !== undefined ? rates[svc.key] : 0);
-              const vipVal = svc.key === 'games' ? legacyGameRate(vipRates) : (vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0);
+              const rawGameId = svc.key.startsWith('games_') ? svc.key.slice(6) : '';
+              const generalVal = svc.key.startsWith('games_')
+                ? (rates[svc.key] !== undefined ? rates[svc.key] : (rates[rawGameId] !== undefined ? rates[rawGameId] : 0))
+                : (rates[svc.key] !== undefined ? rates[svc.key] : 0);
+              const vipVal = svc.key.startsWith('games_')
+                ? (vipRates[svc.key] !== undefined ? vipRates[svc.key] : (vipRates[rawGameId] !== undefined ? vipRates[rawGameId] : 0))
+                : (vipRates[svc.key] !== undefined ? vipRates[svc.key] : 0);
               const mappedCommNames = this.getCommissionServiceMapping(svc.key);
               const hasComm = mappedCommNames.length > 0;
               let commVal = 0;
@@ -4574,6 +4600,8 @@ class AppController {
       }
     }
 
+    delete rates.games;
+    delete vipRates.games;
     this.appConfigData.rates = rates;
     this.appConfigData.vip_rates = vipRates;
 
@@ -4700,6 +4728,7 @@ class AppController {
     const commUpdates = {};
     if (providerInputs.length > 0) {
       const providerRates = { ...(this.appConfigData.provider_rates || {}) };
+      delete providerRates.games;
       providerInputs.forEach(inp => {
         const key = inp.dataset.key;
         const raw = String(inp.value || '').trim();
@@ -4727,7 +4756,7 @@ class AppController {
         const mergedAdvRates = (baseAdvRates || [])
           .filter(item => {
             const n = String(item?.service || '').trim();
-            return n !== 'ببجي موبايل' && n !== 'فري فاير';
+            return n !== 'الألعاب' && n !== 'العاب';
           })
           .map(item => {
             const svcName = String(item?.service || '').trim();
