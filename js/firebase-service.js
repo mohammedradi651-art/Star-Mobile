@@ -4234,6 +4234,211 @@ class FirebaseService {
     };
   }
 
+  async fetchAgentsForDeposit() {
+    const byId = new Map();
+    const stateCusts = this.engine?.getState?.()?.customers || [];
+    for (const c of stateCusts) {
+      if (c && (c.agentEnabled === true || c.isAgent === true)) {
+        const uid = String(c.uid || c.id || '').trim();
+        if (uid) {
+          byId.set(uid, {
+            uid,
+            name: String(c.name || c.fullName || 'وكيل').trim(),
+            phone: String(c.phone || c.phoneNumber || '').trim(),
+            balance: Number(c.balance || 0)
+          });
+        }
+      }
+    }
+    try {
+      const qUrl = `${this.baseUrl}:runQuery?key=${this.apiKey}`;
+      for (const field of ['agentEnabled', 'isAgent']) {
+        const res = await this._authFetch(qUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'users' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: field },
+                  op: 'EQUAL',
+                  value: { booleanValue: true }
+                }
+              },
+              limit: 200
+            }
+          })
+        });
+        if (res.ok) {
+          const rows = await res.json();
+          for (const row of rows) {
+            if (!row.document) continue;
+            const uid = row.document.name.split('/').pop();
+            const f = row.document.fields || {};
+            const name = String(f.displayName?.stringValue || f.fullName?.stringValue || f.name?.stringValue || 'وكيل').trim();
+            const phone = String(f.phoneNumber?.stringValue || f.phone?.stringValue || '').trim();
+            const balance = Number(f.balance?.doubleValue ?? f.balance?.integerValue ?? f.balance?.stringValue ?? 0);
+            byId.set(uid, { uid, name, phone, balance });
+          }
+        }
+      }
+    } catch (_) {}
+    return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }
+
+  async approvePendingDepositViaAgent(uid, opId, agentUid, agentName, agentPhone = '') {
+    if (!uid || !opId || !agentUid) throw new Error('بيانات الاعتماد غير مكتملة.');
+
+    const [userRes, agentRes, hRes] = await Promise.all([
+      this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),
+      this._authFetch(`${this.baseUrl}/users/${agentUid}?key=${this.apiKey}`),
+      this._authFetch(`${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`)
+    ]);
+
+    if (!userRes.ok) throw new Error(`تعذر جلب بيانات العميل (${userRes.status})`);
+    if (!agentRes.ok) throw new Error(`تعذر جلب بيانات الوكيل (${agentRes.status})`);
+    if (!hRes.ok) throw new Error(`تعذر جلب سجل العمليات (${hRes.status})`);
+
+    const uf = (await userRes.json()).fields || {};
+    const af = (await agentRes.json()).fields || {};
+    const hJson = await hRes.json();
+
+    const currentBalance = Number(uf.balance?.doubleValue ?? uf.balance?.integerValue ?? uf.balance?.stringValue ?? 0);
+    const customerName = String(uf.displayName?.stringValue || uf.fullName?.stringValue || uf.name?.stringValue || 'عميل').trim();
+    const customerPhone = String(uf.phoneNumber?.stringValue || uf.phone?.stringValue || '').trim();
+    const agentPrevBalance = Number(af.balance?.doubleValue ?? af.balance?.integerValue ?? af.balance?.stringValue ?? 0);
+
+    const rawValues = hJson.fields?.list?.arrayValue?.values || [];
+    const list = rawValues.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+    const idx = list.findIndex(item => String(item.id || item.transactionId || item.transid || item.operationId) === String(opId));
+    if (idx === -1) throw new Error('طلب التغذية غير موجود في السجل.');
+
+    const target = list[idx];
+    if (this._normalizeTxStatus(target.s || target.status, target.r || target.readiness) !== 'pending') {
+      throw new Error('تمت معالجة هذا الطلب مسبقاً.');
+    }
+
+    const amount = Math.abs(Number(target.a !== undefined ? target.a : (target.amount || 0)));
+    if (isNaN(amount) || amount <= 0) throw new Error('مبلغ الطلب غير صالح.');
+    if (agentPrevBalance < amount) {
+      throw new Error(`رصيد الوكيل (${agentName}) غير كافٍ. المتاح: ${agentPrevBalance.toLocaleString()} ريال`);
+    }
+
+    const newCustomerBalance = currentBalance + amount;
+    const newAgentBalance = agentPrevBalance - amount;
+    const nowIso = new Date().toISOString();
+
+    const [patchUserRes, patchAgentRes] = await Promise.all([
+      this._authFetch(`${this.baseUrl}/users/${uid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { balance: { doubleValue: newCustomerBalance } } })
+      }),
+      this._authFetch(`${this.baseUrl}/users/${agentUid}?updateMask.fieldPaths=balance&key=${this.apiKey}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { balance: { doubleValue: newAgentBalance } } })
+      })
+    ]);
+    if (!patchUserRes.ok) throw new Error(`فشل تحديث رصيد العميل (${patchUserRes.status})`);
+    if (!patchAgentRes.ok) throw new Error(`فشل خصم الرصيد من الوكيل (${patchAgentRes.status})`);
+
+    list[idx] = {
+      ...target,
+      t: `تحويل من وكيل (${agentName})`,
+      s: 'completed',
+      r: 'موافق عليه',
+      readiness: 'تمت الموافقة',
+      net: 'تحويل لمشترك',
+      cat: 'تحويل لمشترك',
+      type: 'transfer',
+      pb: currentBalance,
+      nb: newCustomerBalance,
+      d: nowIso,
+      note: `تمت تغذية الحساب عبر الوكيل ${agentName} بمبلغ ${amount} ريال`,
+      notes: `تمت تغذية الحساب عبر الوكيل ${agentName} بمبلغ ${amount} ريال`
+    };
+
+    const patchCustHistRes = await this._authFetch(`${this.baseUrl}/users/${uid}/transactions/history?key=${this.apiKey}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          totalCount: { integerValue: String(list.length) },
+          lastUpdated: { timestampValue: nowIso },
+          schema: { stringValue: 'compact_v1' },
+          list: this._toFirestoreValue(list)
+        }
+      })
+    });
+    if (!patchCustHistRes.ok) throw new Error(`فشل تحديث سجل العميل (${patchCustHistRes.status})`);
+
+    try {
+      const agHistUrl = `${this.baseUrl}/users/${agentUid}/transactions/history?key=${this.apiKey}`;
+      const agHRes = await this._authFetch(agHistUrl);
+      let agList = [];
+      if (agHRes.ok) {
+        const agHJson = await agHRes.json();
+        const agRaw = agHJson.fields?.list?.arrayValue?.values || [];
+        agList = agRaw.map(v => this._fromFirestoreValue(v)).filter(Boolean);
+      }
+      agList.unshift({
+        id: `${opId}_ag`,
+        t: `تحويل لمشترك (${customerName})`,
+        a: amount,
+        d: nowIso,
+        s: 'completed',
+        r: 'جاهز',
+        readiness: 'جاهز',
+        dir: 'debit',
+        net: 'تحويل لمشترك',
+        cat: 'تحويل لمشترك',
+        type: 'transfer',
+        pb: agentPrevBalance,
+        nb: newAgentBalance,
+        ...(customerPhone ? { ph: customerPhone } : {}),
+        note: `تحويل لمشترك إلى ${customerName} بمبلغ ${amount} ريال`,
+        notes: `تحويل لمشترك إلى ${customerName} بمبلغ ${amount} ريال`
+      });
+      await this._authFetch(agHistUrl, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            totalCount: { integerValue: String(agList.length) },
+            lastUpdated: { timestampValue: nowIso },
+            schema: { stringValue: 'compact_v1' },
+            list: this._toFirestoreValue(agList)
+          }
+        })
+      });
+    } catch (_) {}
+
+    await this._syncDepositRequestDoc(uid, opId, 'approved');
+    this._syncDirectoryFields(uid, { balance: newCustomerBalance }).catch(() => null);
+    this._syncDirectoryFields(agentUid, { balance: newAgentBalance }).catch(() => null);
+
+    await Promise.all([
+      this.sendPersonalNotification(uid, {
+        title: 'تمت تغذية حسابك عبر الوكيل',
+        body: `تم إضافة مبلغ ${amount.toLocaleString()} ريال إلى رصيدك عبر الوكيل ${agentName}.`,
+        type: 'transfer_received',
+        data: { amount, opId },
+        fcmToken: (uf.fcmToken?.stringValue || '').trim()
+      }),
+      this.sendPersonalNotification(agentUid, {
+        title: 'تحويل لمشترك',
+        body: `تم خصم مبلغ ${amount.toLocaleString()} ريال وتحويله إلى حساب المشترك ${customerName} بنجاح.`,
+        type: 'transfer_sent',
+        data: { amount, opId },
+        fcmToken: (af.fcmToken?.stringValue || '').trim()
+      })
+    ]);
+
+    return { newBalance: newCustomerBalance, amount, agentName };
+  }
+
   async rejectPendingDeposit(uid, opId, reason = 'تم إلغاء الطلب من الإدارة') {
     if (!uid || !opId) throw new Error('بيانات الطلب غير مكتملة.');
 

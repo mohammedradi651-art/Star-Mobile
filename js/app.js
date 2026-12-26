@@ -1906,25 +1906,112 @@ class AppController {
   }
 
   async approvePendingDeposit(uid, opId) {
-    const ok = await window.showAppConfirm('هل تريد الموافقة على طلب التغذية وإضافة المبلغ إلى رصيد العميل ورصيد البنك؟', 'تأكيد الموافقة');
-    if (!ok) return;
-    try {
-      const res = await this.firebase.approvePendingDeposit(uid, opId);
+    const oldModal = document.getElementById('depositApprovalModeModal');
+    if (oldModal) oldModal.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'depositApprovalModeModal';
+    modal.className = 'modal-overlay active';
+    modal.style.zIndex = '10050';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:460px; width:92%; border-radius:18px; padding:22px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
+          <h3 style="margin:0; font-size:16px; font-weight:800; color:var(--text-main);">
+            <i class="fa-solid fa-money-bill-transfer" style="color:#10b981; margin-left:6px;"></i>
+            اعتماد طلب الإيداع (${this.escapeHtml(opId)})
+          </h3>
+          <button type="button" onclick="document.getElementById('depositApprovalModeModal')?.remove()" style="background:none; border:none; font-size:18px; cursor:pointer; color:var(--text-muted);">&times;</button>
+        </div>
+        <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">اختر طريقة اعتماد التغذية:</p>
+
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <button type="button" id="depModeBankBtn" class="btn-primary" style="background:#059669; border-color:#059669; justify-content:center; padding:12px; border-radius:12px; font-weight:800;">
+            <i class="fa-solid fa-building-columns" style="margin-left:8px;"></i> تغذية وإضافة للحساب البنكي
+          </button>
+          <button type="button" id="depModeAgentToggleBtn" class="btn-primary" style="background:#7c1d3d; border-color:#7c1d3d; justify-content:center; padding:12px; border-radius:12px; font-weight:800;">
+            <i class="fa-solid fa-user-tie" style="margin-left:8px;"></i> خصم من حساب وكيل (تحويل لمشترك)
+          </button>
+        </div>
+
+        <div id="depAgentPickerBox" style="display:none; margin-top:16px; border-top:1px solid var(--border-light); padding-top:14px;">
+          <input type="text" id="depAgentSearchInp" class="form-control" placeholder="ابحث باسم الوكيل أو رقمه..." style="margin-bottom:10px;" />
+          <div id="depAgentListWrap" style="max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
+            <div style="text-align:center; padding:16px; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> جاري جلب الوكلاء...</div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const finishRefresh = async () => {
       this.liveRecentTransactions = [];
       this._recentTrxLoadedOnce = false;
-      const bankNote = res.bankName ? ` وإضافته لرصيد ${res.bankName}` : '';
-      window.showToast(`تمت الموافقة وإضافة ${Number(res.amount).toLocaleString()} ريال لرصيد العميل${bankNote}.`, 'success');
       if (typeof populateModalSelects === 'function') populateModalSelects();
       const modalOpen = document.getElementById('customerDetailModal')?.classList.contains('active');
-      if (modalOpen) {
-        await this.showCustomerDetails(uid);
-      }
-      if (this.currentView === 'customers' || this.currentView === 'dashboard' || this.currentView === 'banks') {
+      if (modalOpen) await this.showCustomerDetails(uid);
+      if (this.currentView === 'pending-transactions') {
+        await this.loadPendingTransactions();
+      } else if (this.currentView === 'customers' || this.currentView === 'dashboard' || this.currentView === 'banks') {
         this.navigate(this.currentView);
       }
-    } catch (err) {
-      window.showToast(err.message || 'تعذر تنفيذ الموافقة', 'error');
-    }
+    };
+
+    document.getElementById('depModeBankBtn').onclick = async () => {
+      modal.remove();
+      try {
+        const res = await this.firebase.approvePendingDeposit(uid, opId);
+        const bankNote = res.bankName ? ` وإضافته لرصيد ${res.bankName}` : '';
+        window.showToast(`تمت الموافقة وإضافة ${Number(res.amount).toLocaleString()} ريال لرصيد العميل${bankNote}.`, 'success');
+        await finishRefresh();
+      } catch (err) {
+        window.showToast(err.message || 'تعذر تنفيذ الموافقة', 'error');
+      }
+    };
+
+    document.getElementById('depModeAgentToggleBtn').onclick = async () => {
+      const box = document.getElementById('depAgentPickerBox');
+      const wrap = document.getElementById('depAgentListWrap');
+      box.style.display = 'block';
+      try {
+        const agents = await this.firebase.fetchAgentsForDeposit();
+        const renderAgents = (q = '') => {
+          const filtered = agents.filter(a => !q || a.name.toLowerCase().includes(q) || a.phone.toLowerCase().includes(q));
+          if (filtered.length === 0) {
+            wrap.innerHTML = '<div style="text-align:center; padding:16px; color:var(--text-muted);">لا يوجد وكلاء مطابقون</div>';
+            return;
+          }
+          wrap.innerHTML = filtered.map(a => `
+            <button type="button" class="dep-agent-pick-btn" data-uid="${this.escapeHtml(a.uid)}" data-name="${this.escapeHtml(a.name)}" data-phone="${this.escapeHtml(a.phone)}"
+              style="display:flex; justify-content:space-between; align-items:center; width:100%; padding:10px 12px; border-radius:10px; border:1px solid #e2e8f0; background:#f8fafc; cursor:pointer; text-align:right;">
+              <div>
+                <div style="font-weight:800; font-size:13px; color:#0f172a;">${this.escapeHtml(a.name)}</div>
+                <div style="font-size:11.5px; color:#64748b;" dir="ltr">${this.escapeHtml(a.phone)}</div>
+              </div>
+              <span style="font-weight:800; font-size:12.5px; color:#059669;">${Number(a.balance || 0).toLocaleString()} ر.ي</span>
+            </button>
+          `).join('');
+          wrap.querySelectorAll('.dep-agent-pick-btn').forEach(btn => {
+            btn.onclick = async () => {
+              const agUid = btn.dataset.uid;
+              const agName = btn.dataset.name;
+              const agPhone = btn.dataset.phone;
+              modal.remove();
+              try {
+                const res = await this.firebase.approvePendingDepositViaAgent(uid, opId, agUid, agName, agPhone);
+                window.showToast(`تم خصم ${Number(res.amount).toLocaleString()} ريال من الوكيل ${agName} وتحويلها للعميل بنجاح.`, 'success');
+                await finishRefresh();
+              } catch (err) {
+                window.showToast(err.message || 'تعذر تنفيذ التحويل من الوكيل', 'error');
+              }
+            };
+          });
+        };
+        renderAgents();
+        document.getElementById('depAgentSearchInp').oninput = (e) => renderAgents((e.target.value || '').trim().toLowerCase());
+      } catch (err) {
+        wrap.innerHTML = `<div style="text-align:center; padding:16px; color:#dc2626;">${this.escapeHtml(err.message || 'تعذر جلب الوكلاء')}</div>`;
+      }
+    };
   }
 
   async rejectPendingDeposit(uid, opId) {
@@ -4980,11 +5067,47 @@ class AppController {
           </span>
         </td>
         <td style="padding:11px 10px; font-size:12px; color:var(--text-muted);">${esc(x.createdAt || '')}</td>
-        <td style="padding:11px 10px; text-align:center;">
-          <button type="button" class="btn-secondary" style="padding:5px 12px; font-size:12px; border-radius:8px;" onclick="app.openBankMonitorDetail(${idx})">عرض</button>
+        <td style="padding:11px 10px; text-align:center; white-space:nowrap;">
+          <div style="display:inline-flex; align-items:center; gap:6px;">
+            <button type="button" class="btn-secondary" style="padding:5px 12px; font-size:12px; border-radius:8px;" onclick="app.openBankMonitorDetail(${idx})">عرض</button>
+            <button type="button" class="btn-bank-action" style="color:#dc2626; border-color:rgba(220,38,38,0.4); background:rgba(220,38,38,0.08); padding:5px 10px; font-size:12px; border-radius:8px;" title="حذف الإيداع" onclick="app.deleteBankIncomingDeposit(${idx})"><i class="fa-solid fa-trash-can"></i> حذف</button>
+          </div>
         </td>
       </tr>
     `).join('');
+  }
+
+  async deleteBankIncomingDeposit(idx) {
+    const item = (this._bankMonitorFiltered || [])[idx];
+    if (!item) return;
+    const key = String(item.uniqueKey || item.k || item.id || '').trim();
+    if (!key) return window.showToast('معرّف الإيداع غير متوفر', 'error');
+    const ok = await window.showAppConfirm(
+      `هل تريد حذف إيداع ${item.bankName || item.bank} بمبلغ ${Number(item.amount || 0).toLocaleString()} ر.ي (مرجع: ${item.referenceNumber || '-'}) نهائياً؟`,
+      'حذف الإيداع التلقائي',
+      'danger'
+    );
+    if (!ok) return;
+    try {
+      const sessionToken = this.auth?.getSessionToken?.() || '';
+      const res = await fetch('/api/bank-deposit-webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-session': sessionToken,
+        },
+        body: JSON.stringify({
+          action: 'delete_incoming_deposit',
+          uniqueKey: key,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'تعذر حذف الإيداع');
+      window.showToast('تم حذف الإيداع التلقائي بنجاح.', 'success');
+      await this.loadBankMonitorData();
+    } catch (e) {
+      window.showToast(e.message || 'فشل حذف الإيداع', 'error');
+    }
   }
 
   openBankMonitorDetail(idx) {
@@ -7780,10 +7903,17 @@ class AppController {
           <div style="display:flex; flex-wrap:wrap; gap:8px;" id="pendingFilterGroup">
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'all' ? 'active' : ''}" onclick="app.setPendingFilter('all', this)">الكل</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'pending' ? 'active' : ''}" onclick="app.setPendingFilter('pending', this)">قيد الانتظار</button>
+            <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'deposits' ? 'active' : ''}" onclick="app.setPendingFilter('deposits', this)"><i class="fa-solid fa-building-columns" style="margin-left:4px;"></i> الإيداعات</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'failed' ? 'active' : ''}" onclick="app.setPendingFilter('failed', this)">الفاشلة</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'auto' ? 'active' : ''}" onclick="app.setPendingFilter('auto', this)">المزود الآلي</button>
             <button type="button" class="rates-tab-btn ${this._pendingFilterSource === 'manual' ? 'active' : ''}" onclick="app.setPendingFilter('manual', this)">الخدمات اليدوية</button>
           </div>
+        </div>
+        <div id="pendingDepositBankFilterRow" style="display:${this._pendingFilterSource === 'deposits' ? 'flex' : 'none'}; flex-wrap:wrap; gap:8px; margin-bottom:14px; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; align-items:center;">
+          <span style="font-size:12px; font-weight:800; color:var(--text-muted); margin-left:6px;">البنك / الصرافة:</span>
+          <button type="button" class="rates-tab-btn ${(!this._pendingDepositBankFilter || this._pendingDepositBankFilter === 'all') ? 'active' : ''}" onclick="app.setPendingDepositBankFilter('all', this)">الكل</button>
+          <button type="button" class="rates-tab-btn ${this._pendingDepositBankFilter === 'mashqas' ? 'active' : ''}" onclick="app.setPendingDepositBankFilter('mashqas', this)">العمقي / المشقاص</button>
+          <button type="button" class="rates-tab-btn ${this._pendingDepositBankFilter === 'kuraimi' ? 'active' : ''}" onclick="app.setPendingDepositBankFilter('kuraimi', this)">الكريمي</button>
         </div>
         <div id="pendingTransactionsTableWrap">
           <div style="text-align:center; padding:32px; color:var(--text-muted);">
@@ -7798,6 +7928,15 @@ class AppController {
   setPendingFilter(filter, btnEl) {
     this._pendingFilterSource = filter || 'all';
     document.querySelectorAll('#pendingFilterGroup .rates-tab-btn').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    const bankRow = document.getElementById('pendingDepositBankFilterRow');
+    if (bankRow) bankRow.style.display = this._pendingFilterSource === 'deposits' ? 'flex' : 'none';
+    this.renderPendingTableOnly();
+  }
+
+  setPendingDepositBankFilter(bankFilter, btnEl) {
+    this._pendingDepositBankFilter = bankFilter || 'all';
+    document.querySelectorAll('#pendingDepositBankFilterRow .rates-tab-btn').forEach(b => b.classList.remove('active'));
     if (btnEl) btnEl.classList.add('active');
     this.renderPendingTableOnly();
   }
@@ -7822,9 +7961,19 @@ class AppController {
     const wrap = document.getElementById('pendingTransactionsTableWrap');
     if (!wrap) return;
     const filter = this._pendingFilterSource || 'all';
+    const bankFilter = this._pendingDepositBankFilter || 'all';
     const raw = Array.isArray(this._pendingTransactionsCache) ? this._pendingTransactionsCache : [];
     const list = raw.filter(item => {
       if (filter === 'all') return true;
+      const isDepositItem = item.type === 'deposit' || item.cat === 'إيداع' || /تغذية|إيداع/.test(`${item.t || ''} ${item.op || ''}`);
+      if (filter === 'deposits') {
+        if (!isDepositItem) return false;
+        if (bankFilter === 'all') return true;
+        const bankText = `${item.net || ''} ${item.bankName || ''} ${item.t || ''} ${item.note || ''}`.toLowerCase();
+        if (bankFilter === 'mashqas') return /مشقاص|عمقي|omqy|mashqas/.test(bankText);
+        if (bankFilter === 'kuraimi') return /كريمي|kuraimi|mfloos/.test(bankText);
+        return true;
+      }
       const isFailedItem = String(item.s || '').toLowerCase() === 'failed' || String(item.r || '') === 'فاشلة';
       if (filter === 'failed') return isFailedItem;
       if (filter === 'pending') return !isFailedItem;
@@ -7875,9 +8024,12 @@ class AppController {
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               ${isFailedItem
                 ? `<button type="button" class="btn-bank-action" style="color:#dc2626; border-color:rgba(220,38,38,0.4); background:rgba(220,38,38,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.removePendingTxFromAdmin('${safeTid}',this)"><i class="fa-solid fa-trash-can"></i> إزالة</button>`
-                : `${!isMan ? `<button type="button" class="btn-bank-action" style="color:#0284c7; border-color:rgba(2,132,199,0.4); background:rgba(2,132,199,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
-                   <button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">ناجحة</button>
-                   <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة</button>`}
+                : (item.type === 'deposit' || item.cat === 'إيداع' || /تغذية|إيداع/.test(`${item.t || ''} ${item.op || ''}`))
+                  ? `<button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.approvePendingDeposit('${safeUid}','${safeTid}')">اعتماد (بنك / وكيل)</button>
+                     <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.rejectPendingDeposit('${safeUid}','${safeTid}')">إلغاء</button>`
+                  : `${!isMan ? `<button type="button" class="btn-bank-action" style="color:#0284c7; border-color:rgba(2,132,199,0.4); background:rgba(2,132,199,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.checkPendingTxFromAdmin('${safeTid}','${safeUid}',this)"><i class="fa-solid fa-magnifying-glass"></i> فحص</button>` : ''}
+                     <button type="button" class="btn-bank-action" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','completed',this)">ناجحة</button>
+                     <button type="button" class="btn-bank-action" style="color:#ef4444; border-color:rgba(239,68,68,0.4); background:rgba(239,68,68,0.08); padding:4px 9px; font-size:11.5px;" onclick="app.resolvePendingTxFromAdmin('${safeTid}','${safeUid}','failed',this)">فاشلة</button>`}
             </div>
           </td>
         </tr>

@@ -477,6 +477,44 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, ...result });
     }
 
+    if (action === 'delete_incoming_deposit') {
+      if (!await isAuthorizedAdmin(req)) {
+        return res.status(401).json({ success: false, error: 'Unauthorized' });
+      }
+      const targetKey = String(body.uniqueKey || body.k || body.id || '').trim();
+      if (!targetKey) {
+        return res.status(400).json({ success: false, error: 'Missing uniqueKey' });
+      }
+      const normalizedTarget = compactKey(targetKey);
+      const delRes = await runFirestoreTransaction(token, async (transaction) => {
+        const compactDoc = await fsGetDocInTransaction(
+          COMPACT_LOG_DOC,
+          token,
+          transaction
+        );
+        const items = Array.isArray(compactDoc?.items)
+          ? [...compactDoc.items]
+          : [];
+        const filtered = items.filter(
+          (it) => it && String(it.k || '') !== targetKey && String(it.k || '') !== normalizedTarget
+        );
+        if (filtered.length === items.length) {
+          return { writes: [], value: { deleted: false } };
+        }
+        return {
+          writes: [
+            firestoreUpdateWrite(
+              COMPACT_LOG_DOC,
+              { items: filtered },
+              compactDoc !== null
+            ),
+          ],
+          value: { deleted: true, key: normalizedTarget },
+        };
+      });
+      return res.status(200).json({ success: true, ...delRes });
+    }
+
     if (action === 'verify_and_match_deposit') {
       const authUser = await verifyFirebaseIdToken(req);
       if (!authUser?.uid) {
@@ -594,15 +632,18 @@ export default async function handler(req, res) {
         const compactItems = Array.isArray(compactDoc?.items)
           ? [...compactDoc.items]
           : [];
+        const normRef = reference.replace(/\s+/g, '');
         let matchedIdx = -1;
         if (listenerOnline && (bankKind === 'mashqas' || bankKind === 'kuraimi')) {
           matchedIdx = compactItems.findIndex((item) => {
             if (!item || item.st !== 0 || Math.abs(Number(item.a || 0) - amount) >= 0.01) {
               return false;
             }
-            return bankKind === 'kuraimi'
-              ? item.k === `k_${reference}`
-              : item.b === 'm' && String(item.ac || '') === reference;
+            if (bankKind === 'kuraimi') {
+              const itemRef = String(item.r || '').replace(/\s+/g, '');
+              return item.k === `k_${normRef}` || (itemRef.length > 0 && itemRef === normRef);
+            }
+            return item.b === 'm' && String(item.ac || '').replace(/\s+/g, '') === normRef;
           });
         }
 
@@ -700,19 +741,44 @@ export default async function handler(req, res) {
         ];
 
         let updatedBanksTotal = null;
-        if (Array.isArray(banksDoc?.banks)) {
-          const banks = [...banksDoc.banks];
+        const banksFieldKey = Array.isArray(banksDoc?.banksList)
+          ? 'banksList'
+          : Array.isArray(banksDoc?.banks)
+          ? 'banks'
+          : null;
+        if (banksFieldKey) {
+          const banks = [...banksDoc[banksFieldKey]];
+          const normBank = (s) =>
+            String(s || '')
+              .replace(/[أإآ]/g, 'ا')
+              .replace(/ة/g, 'ه')
+              .replace(/ى/g, 'ي')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
           let bankIndex = banks.findIndex(
             (bank) => String(bank?.id || '') === bankId
           );
+          if (bankIndex === -1 && depositRequest.bankAccountNumber) {
+            const reqAcc = String(depositRequest.bankAccountNumber).trim();
+            if (reqAcc) {
+              bankIndex = banks.findIndex(
+                (bank) => String(bank?.accountNumber || '').trim() === reqAcc
+              );
+            }
+          }
           if (bankIndex === -1) {
-            const targetBank = bankName.toLowerCase();
-            bankIndex = banks.findIndex((bank) =>
-              String(bank?.bankName || bank?.name || '')
-                .trim()
-                .toLowerCase()
-                .includes(targetBank)
-            );
+            const targetBank = normBank(bankName);
+            bankIndex = banks.findIndex((bank) => {
+              const bName = normBank(bank?.bankName || bank?.name || '');
+              return (
+                bName === targetBank ||
+                bName.includes(targetBank) ||
+                targetBank.includes(bName) ||
+                (bankKind === 'mashqas' && (bName.includes('مشقاص') || bName.includes('عمقي'))) ||
+                (bankKind === 'kuraimi' && bName.includes('كريمي'))
+              );
+            });
           }
           if (bankIndex !== -1) {
             banks[bankIndex] = {
@@ -724,7 +790,10 @@ export default async function handler(req, res) {
               0
             );
             writes.push(
-              firestoreUpdateWrite('banks/all_banks', { banks })
+              firestoreUpdateWrite('banks/all_banks', {
+                [banksFieldKey]: banks,
+                updatedAt: nowIso,
+              })
             );
           }
         }
