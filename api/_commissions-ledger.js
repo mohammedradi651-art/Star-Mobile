@@ -192,6 +192,30 @@ export function matchRate(tx, rates) {
     if (baityMatch) return baityMatch;
   }
 
+  if (
+    rateServiceKey === 'games' ||
+    Boolean(tx.gameId) ||
+    Boolean(tx.gameType) ||
+    Boolean(tx.uniqcode) ||
+    text.includes('ببجي') ||
+    text.includes('pubg') ||
+    text.includes('فري فاير') ||
+    text.includes('freefire') ||
+    text.includes('free fire') ||
+    text.includes('ألعاب') ||
+    text.includes('العاب') ||
+    text.includes('جواهر') ||
+    text.includes('شدات') ||
+    text.includes('تيك توك') ||
+    text.includes('لودو')
+  ) {
+    return (
+      rates.find((r) => String(r.service || '').trim() === 'الألعاب') ||
+      findByKeywords(['الألعاب']) ||
+      findByKeywords(['العاب'])
+    );
+  }
+
   const hasCard =
     String(tx.card || tx.cardNumber || '').trim().length > 0 ||
     String(tx.networkName || '').trim().length > 0;
@@ -263,27 +287,6 @@ export function matchRate(tx, rates) {
   }
   if (text.includes('مياه') || text.includes('ماء')) {
     return findByKeywords(['ماء']) || findByKeywords(['مياه']);
-  }
-  if (
-    rateServiceKey === 'games' ||
-    text.includes('ببجي') ||
-    text.includes('pubg') ||
-    text.includes('فري فاير') ||
-    text.includes('freefire') ||
-    text.includes('free fire') ||
-    text.includes('لعب') ||
-    text.includes('ألعاب') ||
-    text.includes('العاب') ||
-    text.includes('جواهر') ||
-    text.includes('شدات') ||
-    text.includes('تيك توك') ||
-    text.includes('لودو')
-  ) {
-    return (
-      rates.find((r) => String(r.service || '').trim() === 'الألعاب') ||
-      findByKeywords(['الألعاب']) ||
-      findByKeywords(['العاب'])
-    );
   }
   if (rateServiceKey.startsWith('sabafon') || text.includes('سبأفون') || text.includes('سبافون') || text.includes('sabafon')) {
     if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
