@@ -5614,7 +5614,7 @@ class AppController {
     if (!tbody) return;
     const rates = (this._advRatesCache || []).filter(r => {
       const n = String(r?.service || '').trim();
-      return n && n !== 'ببجي موبايل' && n !== 'فري فاير';
+      return n && n !== 'الألعاب' && n !== 'العاب';
     });
     if (rates.length === 0) {
       tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:20px; color:var(--text-muted);">لا توجد نسب مسجلة بعد. أدخل نسبة المزود من صفحة «تعديل النسب والتحديث» واضغط حفظ.</td></tr>';
