@@ -3024,8 +3024,7 @@ class FirebaseService {
       { service: 'الإنترنت الأرضي', rate: 0 },
       { service: 'منظومة الوادي', rate: 0 },
       { service: 'الكهرباء', rate: 0 },
-      { service: 'الماء', rate: 0 },
-      { service: 'الألعاب', rate: 0 }
+      { service: 'الماء', rate: 0 }
     ];
     try {
       const url = `${this.baseUrl}/settings/advanced_commissions?key=${this.apiKey}`;
@@ -3041,7 +3040,7 @@ class FirebaseService {
         const existingMap = new Map();
         raw.forEach(r => {
           const svc = String(r.service || '').trim();
-          if (svc) existingMap.set(svc, { service: svc, rate: Number(r.rate || 0), ...(Array.isArray(r.history) ? { history: r.history } : {}) });
+          if (svc && svc !== 'الألعاب' && svc !== 'العاب') existingMap.set(svc, { service: svc, rate: Number(r.rate || 0), ...(Array.isArray(r.history) ? { history: r.history } : {}) });
         });
         const merged = [];
         const seen = new Set();
@@ -3158,6 +3157,27 @@ class FirebaseService {
       if (unified) return unified;
     }
 
+    const isGameTx =
+      rateServiceKey === 'games' ||
+      rateServiceKey.startsWith('games_') ||
+      Boolean(tx.gameId) ||
+      Boolean(tx.gameType) ||
+      Boolean(tx.uniqcode);
+
+    if (isGameTx) {
+      const gameNameLower = String(tx.gameName || tx.networkName || '').trim().toLowerCase();
+      if (gameNameLower) {
+        const exactGameRate = rates.find(r => String(r.service || '').trim().toLowerCase() === gameNameLower);
+        if (exactGameRate) return exactGameRate;
+      }
+      for (const item of rates) {
+        const svc = String(item.service || '').trim().toLowerCase();
+        if (!svc || svc === 'الألعاب' || svc === 'العاب') continue;
+        if (gameNameLower ? gameNameLower.includes(svc) : text.includes(svc)) return item;
+      }
+      return null;
+    }
+
     for (const item of rates) {
       const svc = String(item.service || '').trim().toLowerCase();
       if (svc && text.includes(svc)) return item;
@@ -3204,24 +3224,6 @@ class FirebaseService {
     }
     if (text.includes('مياه') || text.includes('ماء')) {
       return findByKeywords(['ماء']) || findByKeywords(['مياه']);
-    }
-    if (text.includes('ببجي') || text.includes('pubg')) {
-      return findByKeywords(['ببجي']);
-    }
-    if (text.includes('فري فاير') || text.includes('freefire') || text.includes('free fire')) {
-      return findByKeywords(['فري فاير']);
-    }
-    if (
-      rateServiceKey === 'games' ||
-      text.includes('لعب') ||
-      text.includes('ألعاب') ||
-      text.includes('العاب') ||
-      text.includes('جواهر') ||
-      text.includes('شدات') ||
-      text.includes('تيك توك') ||
-      text.includes('لودو')
-    ) {
-      return rates.find(r => String(r.service || '').trim() === 'الألعاب') || findByKeywords(['الألعاب']) || findByKeywords(['العاب']);
     }
     if (rateServiceKey.startsWith('sabafon') || text.includes('سبأفون') || text.includes('سبافون') || text.includes('sabafon')) {
       if (rateServiceKey === 'sabafon_units' || text.includes('وحدات')) {
