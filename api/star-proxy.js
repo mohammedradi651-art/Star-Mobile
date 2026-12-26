@@ -231,7 +231,8 @@ async function findTransactionInHistoryShards(baseUrl, uid, idToken, predicate) 
   const baseHistory = decodeFirestoreFields(baseDoc.fields || {});
   const activePart = Math.max(0, Number(baseHistory.activePart || 0));
 
-  for (let part = activePart; part >= 0; part--) {
+  const minPart = Math.max(0, activePart - 1);
+  for (let part = activePart; part >= minPart; part--) {
     let hist = baseHistory;
     if (part > 0) {
       const partRes = await fetch(`${basePath}${part}`, {
@@ -463,6 +464,8 @@ export default async function handler(req, res) {
       const actionName = String(upstreamBody.action || '').trim().toLowerCase();
       const isQuery = actionName === 'query' || actionName === 'queryoffer' || actionName === 'solfa' || actionName === 'status' || actionName === 'offers' || actionName === 'balance';
       const isPhoneBalanceActivation = upstreamBody.activationFromPhoneBalance === true;
+      const tTotalStart = Date.now();
+      let validateMs = 0;
       if (!isQuery && !adminOk && !isPhoneBalanceActivation) {
         if (!user) {
           return res.status(401).json({ success: false, message: 'يجب تسجيل الدخول لتنفيذ العملية.' });
@@ -471,6 +474,7 @@ export default async function handler(req, res) {
           .replace(/^Bearer\s+/i, '')
           .trim();
         let txCheck;
+        const tVal = Date.now();
         try {
           txCheck = await validateTelecomAgainstHistory(upstreamBody, idToken, user.uid);
         } catch (error) {
@@ -480,16 +484,22 @@ export default async function handler(req, res) {
             message: error.message || 'تعذر التحقق من خصم الرصيد.',
           });
         }
+        validateMs = Date.now() - tVal;
         if (txCheck.error) {
           return res.status(400).json({ success: false, message: txCheck.error });
         }
       }
+      const tProv = Date.now();
       let rawResult = await handleYrbsoTelecom({ ...upstreamBody, uid: user?.uid || '' });
+      const providerMs = Date.now() - tProv;
       const pendingTxId = String(rawResult?.data?.transid || upstreamBody.transid || '').trim();
+      let pollCount = 0;
+      let pollMs = 0;
       if (!isQuery && String(rawResult?.data?.resultCode ?? '') === '1' && pendingTxId) {
         const pollStart = Date.now();
         while (Date.now() - pollStart < 25000) {
           await new Promise((r) => setTimeout(r, 1000));
+          pollCount++;
           const checkRes = await handleYrbsoTelecom({
             action: 'status',
             transid: pendingTxId,
@@ -503,7 +513,9 @@ export default async function handler(req, res) {
             break;
           }
         }
+        pollMs = Date.now() - pollStart;
       }
+      const tFin = Date.now();
       const result = await finalizeProviderResult(
         rawResult,
         {
@@ -515,6 +527,24 @@ export default async function handler(req, res) {
           isQuery,
         }
       );
+      const finalizeMs = Date.now() - tFin;
+      const totalMs = Date.now() - tTotalStart;
+      if (!isQuery) {
+        console.log('[telecom-timing]', JSON.stringify({
+          service: upstreamBody.service,
+          action: actionName,
+          code: rawResult?.data?.resultCode,
+          validateMs,
+          providerMs,
+          pollCount,
+          pollMs,
+          finalizeMs,
+          totalMs,
+        }));
+        if (result?.data && typeof result.data === 'object') {
+          result.data._timing = { validateMs, providerMs, pollCount, pollMs, finalizeMs, totalMs };
+        }
+      }
       return res.status(result.httpStatus).json(result.data);
     }
 
