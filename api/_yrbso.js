@@ -288,7 +288,8 @@ export async function handleYrbsoTelecom(body = {}) {
   }
 
   if (action === 'status') {
-    const cfg = service === 'yemen_north' ? getYrbsoNorthConfig() : getYrbsoConfig();
+    const isNorthSvc = service === 'yemen_north' || service === 'yemen_mobile_north';
+    const cfg = isNorthSvc ? getYrbsoNorthConfig() : getYrbsoConfig();
     const { httpStatus, data } = await yrbsoRequest(
       '/info',
       {
@@ -300,7 +301,7 @@ export async function handleYrbsoTelecom(body = {}) {
     );
     const norm = normalizeYrbsoResponse(data, 'status', transid);
     if (
-      service !== 'yemen_north' &&
+      !service &&
       (norm.resultCode !== '0' || norm.statusUnknown) &&
       process.env.NORTH_PROVIDER_USERID
     ) {
