@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
@@ -516,17 +517,21 @@ export default async function handler(req, res) {
         pollMs = Date.now() - pollStart;
       }
       const tFin = Date.now();
-      const result = await finalizeProviderResult(
-        rawResult,
-        {
-          uid: user?.uid || '',
-          serviceKey: mapStarServiceKey(upstreamBody.service),
-          serviceName: String(upstreamBody.serviceName || upstreamBody.service || ''),
-          mobile: String(upstreamBody.mobile || ''),
-          amount: String(upstreamBody.amount || upstreamBody.packageAmount || ''),
-          isQuery,
-        }
-      );
+      const finalizeMeta = {
+        uid: user?.uid || '',
+        serviceKey: mapStarServiceKey(upstreamBody.service),
+        serviceName: String(upstreamBody.serviceName || upstreamBody.service || ''),
+        mobile: String(upstreamBody.mobile || ''),
+        amount: String(upstreamBody.amount || upstreamBody.packageAmount || ''),
+        isQuery,
+      };
+      const rawCodeStr = String(rawResult?.data?.resultCode ?? '').trim();
+      let result = rawResult;
+      if (!isQuery && user?.uid && (rawCodeStr === '0' || rawCodeStr === '1')) {
+        waitUntil(finalizeProviderResult(rawResult, finalizeMeta).catch(() => null));
+      } else {
+        result = await finalizeProviderResult(rawResult, finalizeMeta);
+      }
       const finalizeMs = Date.now() - tFin;
       const totalMs = Date.now() - tTotalStart;
       if (!isQuery) {

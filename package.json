@@ -12,6 +12,8 @@
     "starmobile"
   ],
   "author": "AlQahoum",
-  "license": "ISC"
+  "license": "ISC",
+  "dependencies": {
+    "@vercel/functions": "^4.0.8"
+  }
 }
-
