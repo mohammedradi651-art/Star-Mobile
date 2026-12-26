@@ -138,12 +138,16 @@ class ProviderService {
       const baityBalance = res.data.baityBalance !== undefined && res.data.baityBalance !== null
         ? Number(res.data.baityBalance)
         : null;
+      const alwadiBalance = res.data.alwadiBalance !== undefined && res.data.alwadiBalance !== null
+        ? Number(res.data.alwadiBalance)
+        : null;
       const disabledServices = Array.isArray(window.app?.appConfigData?.disabled_services)
         ? window.app.appConfigData.disabled_services
         : [];
       const baityEnabled = !disabledServices.includes('baity_networks');
-      const newBalance = (southBalance !== null || northBalance !== null || baityBalance !== null)
-        ? (southBalance || 0) + (northBalance || 0) + (baityEnabled ? (baityBalance || 0) : 0)
+      const alwadiEnabled = !disabledServices.includes('alwadi');
+      const newBalance = (southBalance !== null || northBalance !== null || baityBalance !== null || alwadiBalance !== null)
+        ? (southBalance || 0) + (northBalance || 0) + (baityEnabled ? (baityBalance || 0) : 0) + (alwadiEnabled ? (alwadiBalance || 0) : 0)
         : Number(res.data.balance);
       const currency = res.data.currency || 'YER';
       const user = res.data.user || '';
@@ -153,6 +157,7 @@ class ProviderService {
       if (southBalance !== null) state.accounts.providerSouthBalance = southBalance;
       if (northBalance !== null) state.accounts.providerNorthBalance = northBalance;
       if (baityBalance !== null) state.accounts.providerBaityBalance = baityBalance;
+      if (alwadiBalance !== null) state.accounts.providerAlwadiBalance = alwadiBalance;
       if (!state.accounts.providerConfig) {
         state.accounts.providerConfig = this.getConfig();
       }
@@ -171,6 +176,7 @@ class ProviderService {
         southBalance,
         northBalance,
         baityBalance: baityEnabled ? baityBalance : null,
+        alwadiBalance: alwadiEnabled ? alwadiBalance : null,
         currency,
         user,
         ping: res.ping

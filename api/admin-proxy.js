@@ -3,6 +3,7 @@ import { handleYrbsoTelecom } from './_yrbso.js';
 import { getYrbsoConfig, getYrbsoNorthConfig, getFirebaseConfig } from './_env.js';
 import { sendUserDeviceNotification } from './_notify.js';
 import { handleBackupAction } from './_backup.js';
+import { getAlwadiPartnerBalance } from './_alwadi.js';
 
 function getSessionSecret() {
   const secret = (process.env.ADMIN_WEBHOOK_SECRET || '').trim();
@@ -178,21 +179,24 @@ export default async function handler(req, res) {
               .catch(() => null)
           : Promise.resolve(null);
 
-        const [southRes, northRes, baityRes] = await Promise.all([
+        const [southRes, northRes, baityRes, alwadiRes] = await Promise.all([
           handleYrbsoTelecom({ action: 'balance', service: 'yemen' }).catch(() => null),
           handleYrbsoTelecom({ action: 'balance', service: 'yemen_north' }).catch(() => null),
           fetchBaityBalance,
+          getAlwadiPartnerBalance().catch(() => null),
         ]);
         const sd = southRes?.data || {};
         const nd = northRes?.data || {};
         const southOk = String(sd.resultCode ?? '') === '0';
         const northOk = String(nd.resultCode ?? '') === '0';
         const baityOk = baityRes && baityRes.status === 200 && baityRes.data && typeof baityRes.data.balance !== 'undefined';
+        const alwadiOk = alwadiRes !== null && alwadiRes !== undefined && Number.isFinite(Number(alwadiRes));
         const southBalance = southOk ? Number(sd.balance ?? 0) : null;
         const northBalance = northOk ? Number(nd.balance ?? 0) : null;
         const baityBalance = baityOk ? Number(baityRes.data.balance ?? 0) : null;
-        const ok = southOk || northOk || baityOk;
-        const totalBalance = (southBalance || 0) + (northBalance || 0) + (baityBalance || 0);
+        const alwadiBalance = alwadiOk ? Number(alwadiRes) : null;
+        const ok = southOk || northOk || baityOk || alwadiOk;
+        const totalBalance = (southBalance || 0) + (northBalance || 0) + (baityBalance || 0) + (alwadiBalance || 0);
         return res.status(ok ? 200 : 502).json({
           success: ok,
           data: ok
@@ -201,6 +205,7 @@ export default async function handler(req, res) {
                 southBalance,
                 northBalance,
                 baityBalance,
+                alwadiBalance,
                 currency: 'YER',
                 user: getYrbsoConfig().username,
                 northUser: getYrbsoNorthConfig().username,

@@ -53,6 +53,45 @@ async function callAlwaadiProvider(path, payload, idempotencyKey) {
   return { configured: true, status: resp.status, json };
 }
 
+export async function getAlwadiPartnerBalance() {
+  const { baseUrl, apiKey, apiSecret, partnerUser, partnerPass } = getProviderConfig();
+  if (!baseUrl || !apiKey || !apiSecret) {
+    return null;
+  }
+  const path = '/api/v1/balance';
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const signingPayload = `${timestamp}.GET.${path}.`;
+  const signature = crypto
+    .createHmac('sha256', apiSecret)
+    .update(signingPayload, 'utf8')
+    .digest('hex');
+
+  const headers = {
+    Accept: 'application/json',
+    'X-API-Key': apiKey,
+    'X-Timestamp': timestamp,
+    'X-Signature': signature,
+  };
+  if (partnerUser) headers['X-Partner-Username'] = partnerUser;
+  if (partnerPass) headers['X-Partner-Password'] = partnerPass;
+
+  try {
+    const resp = await fetch(`${baseUrl}${path}`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    if (json?.success && json?.data && typeof json.data.balance !== 'undefined') {
+      return Number(json.data.balance);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleAlwadiRequest(req, res) {
   const body =
     req.body && typeof req.body === 'object'

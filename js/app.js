@@ -509,12 +509,14 @@ class AppController {
             ? this.appConfigData.disabled_services
             : [];
           const baityEnabled = !disabledServices.includes('baity_networks');
-          const hasSplit = state.accounts.providerSouthBalance !== undefined || state.accounts.providerNorthBalance !== undefined || state.accounts.providerBaityBalance !== undefined;
+          const alwadiEnabled = !disabledServices.includes('alwadi');
+          const hasSplit = state.accounts.providerSouthBalance !== undefined || state.accounts.providerNorthBalance !== undefined || state.accounts.providerBaityBalance !== undefined || state.accounts.providerAlwadiBalance !== undefined;
           const southVal = Number(state.accounts.providerSouthBalance ?? summary.provider ?? 0);
           const northVal = Number(state.accounts.providerNorthBalance ?? 0);
           const baityVal = Number(state.accounts.providerBaityBalance ?? 0);
+          const alwadiVal = Number(state.accounts.providerAlwadiBalance ?? 0);
           const totalProviders = hasSplit
-            ? (southVal + northVal + (baityEnabled ? baityVal : 0))
+            ? (southVal + northVal + (baityEnabled ? baityVal : 0) + (alwadiEnabled ? alwadiVal : 0))
             : Number(summary.provider || 0);
           return `
         <div class="sub-finance-card provider-card" style="cursor:pointer;" onclick="app.toggleDashboardProviderDropdown(event)" title="انقر لعرض تفاصيل أرصدة المزودين">
@@ -546,6 +548,12 @@ class AppController {
               <div class="bank-mini-row">
                 <span>رصيد المزود - شبكات</span>
                 <strong>${baityVal.toLocaleString()} ريال</strong>
+              </div>
+              ` : ''}
+              ${alwadiEnabled ? `
+              <div class="bank-mini-row">
+                <span>رصيد المزود - منظومة الوادي</span>
+                <strong>${alwadiVal.toLocaleString()} ريال</strong>
               </div>
               ` : ''}
             </div>
@@ -3254,7 +3262,10 @@ class AppController {
         const baityLine = res.baityBalance !== null && res.baityBalance !== undefined
           ? `\nرصيد المزود - شبكات: ${Number(res.baityBalance).toLocaleString()} ${curr}`
           : '';
-        alert(`تم جلب رصيد المزودين بنجاح!\nالإجمالي: ${Number(res.balance).toLocaleString()} ${curr}${southLine}${northLine}${baityLine}\nزمن الاستجابة: ${res.ping || 0} ms`);
+        const alwadiLine = res.alwadiBalance !== null && res.alwadiBalance !== undefined
+          ? `\nرصيد المزود - منظومة الوادي: ${Number(res.alwadiBalance).toLocaleString()} ${curr}`
+          : '';
+        alert(`تم جلب رصيد المزودين بنجاح!\nالإجمالي: ${Number(res.balance).toLocaleString()} ${curr}${southLine}${northLine}${baityLine}${alwadiLine}\nزمن الاستجابة: ${res.ping || 0} ms`);
         this.navigate(this.currentView);
       } else {
         alert(`تعذر الاستعلام من المزود:\n${res.error || 'خطأ غير معروف'}`);
