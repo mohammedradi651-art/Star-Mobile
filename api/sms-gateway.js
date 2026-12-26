@@ -241,7 +241,27 @@ export async function dispatchSmsViaAdmin({
 
   const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
   const requestId = `sms_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-  const res = await fetch(sendUrl, {
+  const queueUrl = `${FIRESTORE_BASE}/sms_queue?documentId=${encodeURIComponent(requestId)}`;
+
+  const queuePromise = fetch(queueUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      fields: {
+        requestId: { stringValue: requestId },
+        templateKey: { stringValue: String(templateKey || '') },
+        to: { stringValue: to },
+        message: { stringValue: message },
+        status: { stringValue: 'pending' },
+        createdAtMs: { integerValue: String(Date.now()) },
+      },
+    }),
+  });
+
+  const fcmPromise = fetch(sendUrl, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -262,9 +282,16 @@ export async function dispatchSmsViaAdmin({
     }),
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`FCM sms_gateway failed: ${res.status} ${errText}`);
+  const [queueRes, fcmRes] = await Promise.allSettled([queuePromise, fcmPromise]);
+  const queueOk = queueRes.status === 'fulfilled' && queueRes.value.ok;
+  const fcmOk = fcmRes.status === 'fulfilled' && fcmRes.value.ok;
+
+  if (!queueOk && !fcmOk) {
+    const errText =
+      fcmRes.status === 'fulfilled'
+        ? await fcmRes.value.text()
+        : String(fcmRes.reason || 'dispatch_failed');
+    throw new Error(`SMS dispatch failed: ${errText}`);
   }
 
   return { success: true, requestId, to, message };
