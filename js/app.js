@@ -4700,8 +4700,10 @@ class AppController {
       }
     }
 
-    delete rates.games;
-    delete vipRates.games;
+    if (oldRates.games !== undefined && Number(oldRates.games) > 0) rates.games = Number(oldRates.games);
+    else rates.games = 3.3;
+    if (oldVipRates.games !== undefined && Number(oldVipRates.games) > 0) vipRates.games = Number(oldVipRates.games);
+    else vipRates.games = 3.3;
     this.appConfigData.rates = rates;
     this.appConfigData.vip_rates = vipRates;
 
