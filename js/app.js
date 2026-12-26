@@ -3973,6 +3973,19 @@ class AppController {
                 </div>
                 <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">عند تفعيله، لن يتمكن أي مستخدم من الدخول للتطبيق حتى يقوم بتحديثه.</span>
               </div>
+
+              <div class="login-field" style="margin:0; grid-column: 1 / -1; background:#faf5ff; border:1px solid #e9d5ff; padding:12px 14px; border-radius:12px;">
+                <label style="font-size:13px; font-weight:800; color:#6b21a8; margin-bottom:6px; display:block;">
+                  <i class="fa-solid fa-bolt" style="margin-left:6px;"></i> رقم الباتش الفوري (Shorebird Patch Trigger)
+                </label>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <input type="number" min="0" step="1" id="updatePatchVersion" class="form-control" value="${Number(config.patch_version || 0)}" style="max-width:140px; direction:ltr; text-align:center; font-weight:800; background:#fff;" />
+                  <button type="button" class="btn-primary" style="background:#7e22ce; border-color:#7e22ce; padding:8px 14px; border-radius:10px; font-size:12.5px; font-weight:800;" onclick="const el=document.getElementById('updatePatchVersion'); if(el){ el.value=(parseInt(el.value||'0',10)||0)+1; }">
+                    <i class="fa-solid fa-plus" style="margin-left:5px;"></i> زيادة الباتش (+1)
+                  </button>
+                  <span style="font-size:11.5px; color:#6b21a8; font-weight:600;">بعد رفع باتش Shorebird، زِد هذا الرقم ثم اضغط حفظ ليصل للعملاء فوراً وهم داخل التطبيق.</span>
+                </div>
+              </div>
             </div>
 
             <div class="login-field" style="margin-bottom:16px;">
@@ -4706,6 +4719,12 @@ class AppController {
         message: msg.trim(),
         play_store_url: playUrl.trim()
       };
+    }
+
+    const patchVerInp = document.getElementById('updatePatchVersion');
+    if (patchVerInp) {
+      const pv = parseInt(patchVerInp.value, 10);
+      this.appConfigData.patch_version = isNaN(pv) || pv < 0 ? 0 : pv;
     }
 
     const usdRateInp = document.getElementById('gamesUsdRateInput');
