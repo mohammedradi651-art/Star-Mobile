@@ -325,7 +325,7 @@ function buildHistoryEntry({
   return entry;
 }
 
-async function handleDeduct(uid, body, allowZero = false) {
+export async function handleDeduct(uid, body, allowZero = false) {
   const amt = Number(body.amount);
   const transactionType = String(body.transactionType || '').trim();
   const operationAction = allowZero ? 'record-free' : 'deduct';
@@ -366,9 +366,10 @@ async function handleDeduct(uid, body, allowZero = false) {
     const opsPath = walletOperationsDocPath(uid);
     const opKey = walletOperationKey(operationAction, operationId);
 
-    const [userData, opsDoc] = await Promise.all([
+    const [userData, opsDoc, historyData] = await Promise.all([
       getDocInTx(accessToken, userPath, tx),
       getDocInTx(accessToken, opsPath, tx),
+      getDocInTx(accessToken, historyPath, tx),
     ]);
     const operationData = Array.isArray(opsDoc?.items)
       ? opsDoc.items.find((it) => it && it.key === opKey)
@@ -416,7 +417,6 @@ async function handleDeduct(uid, body, allowZero = false) {
       extraData,
     });
 
-    const historyData = await getDocInTx(accessToken, historyPath, tx);
     const list = Array.isArray(historyData?.list) ? [...historyData.list] : [];
     const priorHistoryEntry = list.find(
       (item) => String(item?.id || '') === operationId

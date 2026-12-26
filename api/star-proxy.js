@@ -2,7 +2,7 @@ import { waitUntil } from '@vercel/functions';
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { getFirebaseConfig } from './_env.js';
 import { handleYrbsoGame, handleYrbsoTelecom } from './_yrbso.js';
-import { handleRefund, markTransactionCompleted } from './wallet.js';
+import { handleDeduct, handleRefund, markTransactionCompleted } from './wallet.js';
 import { recordPendingTransaction, markPendingTransactionFailed } from './_pending.js';
 import {
   getMessagesConfig,
@@ -467,27 +467,57 @@ export default async function handler(req, res) {
       const isPhoneBalanceActivation = upstreamBody.activationFromPhoneBalance === true;
       const tTotalStart = Date.now();
       let validateMs = 0;
+      let didInlineDeduct = false;
+      let inlineNewBalance = null;
+      const inlineDeduct =
+        reqBody.deduct && typeof reqBody.deduct === 'object' ? reqBody.deduct : null;
       if (!isQuery && !adminOk && !isPhoneBalanceActivation) {
         if (!user) {
           return res.status(401).json({ success: false, message: 'يجب تسجيل الدخول لتنفيذ العملية.' });
         }
-        const idToken = String(req.headers?.authorization || '')
-          .replace(/^Bearer\s+/i, '')
-          .trim();
-        let txCheck;
         const tVal = Date.now();
-        try {
-          txCheck = await validateTelecomAgainstHistory(upstreamBody, idToken, user.uid);
-        } catch (error) {
-          return res.status(503).json({
-            success: false,
-            providerCalled: false,
-            message: error.message || 'تعذر التحقق من خصم الرصيد.',
-          });
-        }
-        validateMs = Date.now() - tVal;
-        if (txCheck.error) {
-          return res.status(400).json({ success: false, message: txCheck.error });
+        if (inlineDeduct) {
+          try {
+            const deductRes = await handleDeduct(user.uid, inlineDeduct);
+            if (deductRes?.duplicate === true) {
+              return res.status(409).json({
+                success: false,
+                providerCalled: false,
+                didDeduct: false,
+                message: 'تم إرسال هذه العملية مسبقاً، يرجى التحقق من سجل العمليات.',
+              });
+            }
+            didInlineDeduct = true;
+            if (typeof deductRes?.newBalance === 'number') {
+              inlineNewBalance = deductRes.newBalance;
+            }
+          } catch (error) {
+            return res.status(error?.status || 400).json({
+              success: false,
+              providerCalled: false,
+              didDeduct: false,
+              message: error?.message || 'تعذر خصم الرصيد لتنفيذ العملية.',
+            });
+          }
+          validateMs = Date.now() - tVal;
+        } else {
+          const idToken = String(req.headers?.authorization || '')
+            .replace(/^Bearer\s+/i, '')
+            .trim();
+          let txCheck;
+          try {
+            txCheck = await validateTelecomAgainstHistory(upstreamBody, idToken, user.uid);
+          } catch (error) {
+            return res.status(503).json({
+              success: false,
+              providerCalled: false,
+              message: error.message || 'تعذر التحقق من خصم الرصيد.',
+            });
+          }
+          validateMs = Date.now() - tVal;
+          if (txCheck.error) {
+            return res.status(400).json({ success: false, message: txCheck.error });
+          }
         }
       }
       const tProv = Date.now();
@@ -547,6 +577,15 @@ export default async function handler(req, res) {
           totalMs,
         }));
         if (result?.data && typeof result.data === 'object') {
+          if (didInlineDeduct) {
+            result.data.didDeduct = true;
+            if (inlineNewBalance !== null) {
+              result.data.newBalance = inlineNewBalance;
+            }
+            if (rawCodeStr !== '0' && rawCodeStr !== '1') {
+              result.data.refunded = true;
+            }
+          }
           result.data._timing = { validateMs, providerMs, pollCount, pollMs, finalizeMs, totalMs };
         }
       }
