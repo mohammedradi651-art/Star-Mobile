@@ -1140,11 +1140,14 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
   }
 
   const cardNo = String(
-    purchaseRes?.cards?.[0]?.cardNumber || purchaseRes?.cardNumber || ''
+    purchaseRes?.orders?.[0]?.cardNumber ||
+      purchaseRes?.cards?.[0]?.cardNumber ||
+      purchaseRes?.cardNumber ||
+      ''
   );
   const className = String(purchaseRes?.className || defaultClassName);
   const newBalance = Number(purchaseRes?.newBalance ?? prevBalance);
-  const paidPrice = Number(purchaseRes?.totalPaid ?? price);
+  const paidPrice = Number(purchaseRes?.totalFacePrice ?? purchaseRes?.totalPaid ?? price);
 
   const localCardTx = {
     id: transid,
