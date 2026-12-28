@@ -129,6 +129,10 @@ export async function sendUserDeviceNotification({
     }
   } catch (_) {}
 
+  const notifId = String(
+    data?.notifId || `n_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+  );
+
   try {
     const notifUrl = `${firestoreBase}/users/${encodeURIComponent(uid)}/notifications/${encodeURIComponent(uid)}`;
     let list = [];
@@ -142,7 +146,7 @@ export async function sendUserDeviceNotification({
     }
 
     list.unshift({
-      id: `n_${Date.now()}`,
+      id: notifId,
       title: String(title || '').trim(),
       body: String(body || '').trim(),
       type,
@@ -185,6 +189,8 @@ export async function sendUserDeviceNotification({
       body: String(body || ''),
       type: String(type || 'device_approved'),
       tag: uniqueTag,
+      notifId,
+      targetUid: String(uid || ''),
       click_action: 'FLUTTER_NOTIFICATION_CLICK',
     };
     for (const [k, v] of Object.entries(data || {})) {
