@@ -4,6 +4,7 @@ import { getFirebaseConfig, getFcmConfig, getSecrets } from './_env.js';
 import { handleYrbsoTelecom } from './_yrbso.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
 import { handleOrderWithRetry } from './baitynet.js';
+import { handlePurchaseLocalNetworkCard } from './wallet.js';
 import {
   verifyAdminFirebaseIdToken,
   verifyFirebaseIdToken,
@@ -267,7 +268,7 @@ async function appendUserHistory(uid, entry, token) {
       }
     }
 
-    targetList.unshift(entry);
+    targetList.push(entry);
     const nowIso = new Date().toISOString();
     await fsSetDoc(
       targetPath,
@@ -1107,35 +1108,18 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     };
   }
 
-  const cardsDocPath = `users/${parsed.networkId}/local_networks/${parsed.networkId}/cards_data/cards`;
-  const cardsDoc = await fsGetDoc(cardsDocPath, token);
-  const cards = Array.isArray(cardsDoc?.cards) ? [...cardsDoc.cards] : [];
-
-  const idx = cards.findIndex((c) => {
-    if (!c || typeof c !== 'object') return false;
-    const isAvail = c.u !== true && c.isUsed !== true;
-    if (!isAvail) return false;
-    const cPrice = Number(c.p ?? c.price ?? 0);
-    if (cPrice === basePrice) return true;
-    const cCat = String(c.cat ?? c.categoryId ?? c.categoryName ?? '').trim();
-    return cCat && matchingClassIds.has(cCat);
-  });
-
-  if (idx === -1) {
-    await appendUserHistory(user.uid, {
-      id: transid,
-      t: 'شراء كرت شبكة',
-      a: price,
-      pb: prevBalance,
-      nb: prevBalance,
-      d: yemenIsoNow(),
-      s: 'failed',
-      r: 'غير جاهز',
-      net: networkName,
-      cat: defaultClassName,
-      ph: parsed.target || senderPhone,
-      note: `${networkName} - ${defaultClassName} (نفذت الكروت)`,
-    }, token);
+  let purchaseRes;
+  try {
+    purchaseRes = await handlePurchaseLocalNetworkCard(user.uid, {
+      networkId: parsed.networkId,
+      classId: parsed.classId || defaultClassName,
+      quantity: 1,
+      operationId: transid,
+      networkName,
+      className: defaultClassName,
+    });
+  } catch (err) {
+    const errMsg = String(err?.message || 'تعذر شراء الكرت من هذه الشبكة حالياً.');
     await appendAdminOfflineLog({
       senderPhone,
       rawCode,
@@ -1143,41 +1127,31 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
       target: parsed.target || senderPhone,
       amount: price,
       success: false,
-      reason: 'نفذت الكروت من هذه الفئة',
+      reason: errMsg,
       time: yemenReadableNow(),
       transid,
     }, token);
     await dispatchSmsViaAdmin({
       templateKey: 'offline_failed',
       phone: senderPhone,
-      customMessage: `عذراً، نفذت كروت شبكة ${networkName} (${defaultClassName}) حالياً.`,
+      customMessage: errMsg,
     }).catch(() => null);
-    return { status: 200, body: { success: false, reason: 'out_of_stock' } };
+    return { status: 200, body: { success: false, reason: errMsg } };
   }
 
-  const card = { ...cards[idx] };
-  const cardNo = String(card.c ?? card.cardNo ?? '');
-  const className = String(card.categoryName ?? card.name ?? defaultClassName);
-  const cardFacePrice = Number(card.p ?? card.price ?? basePrice) || basePrice;
-  const rawFeePct = Number(appConfig?.network_owner_fee_percent ?? 10);
-  const feePct = Number.isFinite(rawFeePct) && rawFeePct >= 0 && rawFeePct <= 100 ? rawFeePct : 10;
-  card.u = true;
-  card.isUsed = true;
-  card.soldAt = yemenIsoNow();
-  card.net = Math.round(cardFacePrice * ((100 - feePct) / 100) * 100) / 100;
-  card.feePct = feePct;
-  cards[idx] = card;
-
-  const newBalance = Math.round((prevBalance - price) * 100) / 100;
-  await fsSetDoc(cardsDocPath, { cards, updatedAt: new Date().toISOString() }, token, ['cards', 'updatedAt']);
-  await fsSetDoc(`users/${user.uid}`, { balance: newBalance }, token, ['balance']);
+  const cardNo = String(
+    purchaseRes?.cards?.[0]?.cardNumber || purchaseRes?.cardNumber || ''
+  );
+  const className = String(purchaseRes?.className || defaultClassName);
+  const newBalance = Number(purchaseRes?.newBalance ?? prevBalance);
+  const paidPrice = Number(purchaseRes?.totalPaid ?? price);
 
   const localCardTx = {
     id: transid,
     t: 'شراء كرت شبكة',
     op: 'شراء كرت شبكة',
     rateServiceKey: 'local_networks',
-    a: price,
+    a: paidPrice,
     pb: prevBalance,
     nb: newBalance,
     d: yemenIsoNow(),
@@ -1189,14 +1163,13 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     ph: parsed.target || senderPhone,
     note: `${networkName} - ${className}`,
   };
-  await appendUserHistory(user.uid, localCardTx, token);
   await recordCommissionEntryIfEligible(user.uid, localCardTx, token).catch(() => null);
   await appendAdminOfflineLog({
     senderPhone,
     rawCode,
     service: `${networkName} - ${className}`,
     target: parsed.target || senderPhone,
-    amount: price,
+    amount: paidPrice,
     success: true,
     pending: false,
     reason: `تم تسليم الكرت: ${cardNo}`,
@@ -1212,7 +1185,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
     vars: {
       network: networkName,
       card: cardNo,
-      amount: price,
+      amount: paidPrice,
       balance: newBalance,
     },
   }).catch(() => null);
@@ -1224,7 +1197,7 @@ async function handleNetworkCardSms({ parsed, user, senderPhone, rawCode, token 
       transid,
       service: networkName,
       target: smsRecipient,
-      amount: price,
+      amount: paidPrice,
       cardNumber: cardNo,
       newBalance,
     },

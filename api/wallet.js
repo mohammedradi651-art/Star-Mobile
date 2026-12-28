@@ -1522,7 +1522,7 @@ async function handleCreditNetworkOwner(buyerUid, body) {
   return txResult;
 }
 
-async function handlePurchaseLocalNetworkCard(buyerUid, body) {
+export async function handlePurchaseLocalNetworkCard(buyerUid, body) {
   const networkId = String(body.networkId || '').trim();
   const cleanId = networkId.replace(/^local_/, '').trim();
   const classId = String(body.classId || '').trim();
