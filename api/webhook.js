@@ -680,7 +680,13 @@ async function updateHistoryDoc(uid, transid, mobile, newStatus, providerMessage
           prevReadiness === 'غير جاهز' ||
           prevReadiness === 'فاشلة';
 
-        if (isPending && wasTerminal) {
+        const wasFailedOrRefunded =
+          prevStatus === 'failed' ||
+          prevReadiness === 'غير جاهز' ||
+          prevReadiness === 'فاشلة' ||
+          targetItem.refunded === true;
+
+        if ((isPending && wasTerminal) || (isSuccess && wasFailedOrRefunded)) {
           await fetch(`${FIREBASE_CONFIG.baseUrl}:rollback`, {
             method: 'POST',
             headers: {
