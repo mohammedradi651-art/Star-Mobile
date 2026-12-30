@@ -764,7 +764,9 @@ class FirebaseService {
   _cleanHtmlErrorNote(noteStr) {
     if (!noteStr) return '';
     let text = String(noteStr);
-    if (text.includes('<!DOCTYPE') || text.includes('<html') || text.includes('<body') || text.includes('404')) {
+    const hasHtml = /<!DOCTYPE|<html|<body/i.test(text);
+    const isHttp404 = /\b404\s*not\s*found\b/i.test(text);
+    if (hasHtml || isHttp404) {
       const cutIdx = text.search(/<!DOCTYPE|<html/i);
       let prefix = cutIdx !== -1 ? text.substring(0, cutIdx).trim() : '';
       prefix = prefix.replace(/[-:\s]*السبب:\s*$/i, '').trim();
