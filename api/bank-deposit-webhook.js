@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { collectUserFcmTokens } from './_notify.js';
 import { updateDirectoryBalance, pushRecentTransaction } from './_customers-directory.js';
 import {
   verifyFirebaseIdToken,
@@ -318,35 +319,45 @@ async function sendFcmToTopic(topic, dataPayload, token) {
 }
 
 async function sendFcmToCustomer(fcmToken, { title, body, type = 'deposit_approved' }, token) {
-  if (!fcmToken || typeof fcmToken !== 'string' || fcmToken.trim().length < 10) {
+  const tokens = collectUserFcmTokens(fcmToken);
+  if (!tokens.length) {
     return false;
   }
   const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
-  const res = await fetch(sendUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      message: {
-        token: fcmToken.trim(),
-        notification: { title, body },
-        android: {
-          priority: 'HIGH',
-          notification: {
-            channel_id: 'starmobile_notifications_channel',
-            icon: 'ic_notification',
-            sound: 'default',
-            notification_priority: 'PRIORITY_MAX',
-            visibility: 'PUBLIC',
+  const results = await Promise.all(
+    tokens.map(async (tok) => {
+      try {
+        const res = await fetch(sendUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
           },
-        },
-        data: { title, body, type },
-      },
-    }),
-  });
-  return res.ok;
+          body: JSON.stringify({
+            message: {
+              token: tok,
+              notification: { title, body },
+              android: {
+                priority: 'HIGH',
+                notification: {
+                  channel_id: 'starmobile_notifications_channel',
+                  icon: 'ic_notification',
+                  sound: 'default',
+                  notification_priority: 'PRIORITY_MAX',
+                  visibility: 'PUBLIC',
+                },
+              },
+              data: { title, body, type },
+            },
+          }),
+        });
+        return res.ok;
+      } catch (_) {
+        return false;
+      }
+    })
+  );
+  return results.some(Boolean);
 }
 
 function detectBankKind(bankName = '', bankId = '') {
@@ -827,7 +838,7 @@ export default async function handler(req, res) {
             userId,
             userName: trustedName,
             userPhone: trustedPhone,
-            fcmToken: userDoc.fcmToken,
+            fcmToken: collectUserFcmTokens(userDoc),
           },
         };
       });

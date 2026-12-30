@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { verifyFirebaseIdToken, isAdminAuthorized } from './_auth.js';
 import { recordCommissionEntryIfEligible } from './_commissions-ledger.js';
-import { sendUserDeviceNotification } from './_notify.js';
+import { collectUserFcmTokens, sendUserDeviceNotification } from './_notify.js';
 import { shortenProviderError, sendCustomerPushAndRecord } from './_messages-config.js';
 import { updateDirectoryBalance, pushRecentTransaction, updateRecentTransactionStatus } from './_customers-directory.js';
 import {
@@ -741,7 +741,7 @@ export async function handleRefund(uid, body) {
         refundedAmount: refundAmt,
         newBalance,
         operationId: String(item.id || transId),
-        fcmToken: String(userData.fcmToken || ''),
+        fcmToken: collectUserFcmTokens(userData),
         mobile: String(item.p || item.phone || ''),
         serviceName: String(body.serviceName || item.op || item.t || 'عملية سداد'),
         _refundItem: item,
@@ -793,7 +793,7 @@ export async function handleRefund(uid, body) {
     if (!body?.skipNotification && !isImmediateForegroundFail) {
       await sendCustomerPushAndRecord({
         uid,
-        fcmToken: txResult.fcmToken || '',
+        fcmToken: txResult.fcmToken || [],
         title: 'تعذر تنفيذ العملية واسترجاع الرصيد',
         body: `تعذر تنفيذ عمليتك رقم ${txResult.operationId} (${txResult.serviceName}). تم استرجاع مبلغ ${txResult.refundedAmount} ريال إلى رصيدك.`,
         type: 'operation_failed',

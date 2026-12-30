@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { isAdminAuthorized } from './_auth.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
+import { collectUserFcmTokens } from './_notify.js';
 import {
   matchRate,
   resolveEffectiveRate,
@@ -102,33 +103,43 @@ function getYesterdayYemenYmd() {
   return yest.toISOString().slice(0, 10);
 }
 
-async function sendFcm(accessToken, fcmToken, title, body) {
-  if (!fcmToken || fcmToken.trim().length < 10) return false;
-  const res = await fetch(
-    `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        message: {
-          token: fcmToken.trim(),
-          notification: { title, body },
-          android: {
-            priority: 'high',
-            notification: {
-              channel_id: 'alqahoum_high_importance',
-              sound: 'default'
-            }
-          },
-          data: { title, body, type: 'daily_commission' }
-        }
-      })
-    }
+async function sendFcm(accessToken, fcmTokenOrList, title, body) {
+  const tokens = collectUserFcmTokens(fcmTokenOrList);
+  if (!tokens.length) return false;
+  const results = await Promise.all(
+    tokens.map(async (tok) => {
+      try {
+        const res = await fetch(
+          `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              message: {
+                token: tok,
+                notification: { title, body },
+                android: {
+                  priority: 'high',
+                  notification: {
+                    channel_id: 'alqahoum_high_importance',
+                    sound: 'default'
+                  }
+                },
+                data: { title, body, type: 'daily_commission' }
+              }
+            })
+          }
+        );
+        return res.ok;
+      } catch (_) {
+        return false;
+      }
+    })
   );
-  return res.ok;
+  return results.some(Boolean);
 }
 
 export default async function handler(req, res) {
@@ -195,7 +206,7 @@ export default async function handler(req, res) {
         fromFsValue(uDoc.fields?.isAgent) === true;
       if (!isAgent) continue;
 
-      const fcmToken = fromFsValue(uDoc.fields?.fcmToken) || '';
+      const fcmToken = collectUserFcmTokens(uDoc.fields);
 
       const agentActivatedAt = String(
         fromFsValue(uDoc.fields?.agentActivatedAt) || ''
@@ -311,7 +322,7 @@ export default async function handler(req, res) {
       const title = comTpl.title;
       const body = comTpl.body;
 
-      if (fcmToken) {
+      if (fcmToken.length) {
         const ok = await sendFcm(accessToken, fcmToken, title, body);
         if (ok) sentCount++;
       }

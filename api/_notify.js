@@ -70,6 +70,44 @@ function toFsVal(val) {
   return { stringValue: String(val) };
 }
 
+export function collectUserFcmTokens(userDataOrFields) {
+  const out = new Set();
+  const add = (t) => {
+    const s = String(t || '').trim();
+    if (s.length >= 10) out.add(s);
+  };
+  if (!userDataOrFields) return [];
+  if (typeof userDataOrFields === 'string') {
+    add(userDataOrFields);
+    return [...out];
+  }
+  if (Array.isArray(userDataOrFields)) {
+    userDataOrFields.forEach(add);
+    return [...out];
+  }
+  const f = userDataOrFields;
+  if (f.fcmToken?.stringValue !== undefined || f.deviceTokens?.mapValue !== undefined) {
+    const revoked = new Set(
+      (f.revokedDeviceIds?.arrayValue?.values || []).map((v) => String(v?.stringValue || '').trim())
+    );
+    for (const [devId, v] of Object.entries(f.deviceTokens?.mapValue?.fields || {})) {
+      if (!revoked.has(devId)) add(v?.stringValue);
+    }
+    add(f.fcmToken?.stringValue);
+  } else {
+    const revoked = new Set(
+      Array.isArray(f.revokedDeviceIds) ? f.revokedDeviceIds.map((v) => String(v || '').trim()) : []
+    );
+    if (f.deviceTokens && typeof f.deviceTokens === 'object') {
+      for (const [devId, v] of Object.entries(f.deviceTokens)) {
+        if (!revoked.has(devId)) add(v);
+      }
+    }
+    add(f.fcmToken);
+  }
+  return [...out];
+}
+
 function fromFsVal(val) {
   if (!val || typeof val !== 'object') return null;
   if ('stringValue' in val) return val.stringValue;
@@ -118,14 +156,14 @@ export async function sendUserDeviceNotification({
   }
   if (!uid || !accessToken || !firestoreBase) return;
 
-  let fcmToken = '';
+  let fcmTokens = [];
   try {
     const uRes = await fetch(`${firestoreBase}/users/${encodeURIComponent(uid)}`, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (uRes.ok) {
       const uJson = await uRes.json();
-      fcmToken = String(uJson.fields?.fcmToken?.stringValue || '').trim();
+      fcmTokens = collectUserFcmTokens(uJson.fields);
     }
   } catch (_) {}
 
@@ -179,7 +217,7 @@ export async function sendUserDeviceNotification({
     console.warn('[_notify] Failed saving in-app notification:', e?.message || e);
   }
 
-  if (!fcmToken || !projectId) return;
+  if (!fcmTokens.length || !projectId) return;
   try {
     const uniqueTag = String(
       data?.tag || `${type || 'notif'}_${Date.now()}_${Math.floor(Math.random() * 1000)}`
@@ -197,43 +235,44 @@ export async function sendUserDeviceNotification({
       if (v !== undefined && v !== null) strData[k] = String(v);
     }
 
-    const fcmRes = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: {
-            token: fcmToken,
-            notification: {
-              title: String(title || ''),
-              body: String(body || ''),
+    await Promise.all(
+      fcmTokens.map((tok) =>
+        fetch(
+          `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
             },
-            android: {
-              priority: 'HIGH',
-              notification: {
-                channel_id: 'starmobile_notifications_channel',
-                icon: 'ic_notification',
-                sound: 'default',
-                tag: uniqueTag,
-                notification_priority: 'PRIORITY_MAX',
-                default_sound: true,
-                default_vibrate_timings: true,
-                visibility: 'PUBLIC',
-                click_action: 'FLUTTER_NOTIFICATION_CLICK',
+            body: JSON.stringify({
+              message: {
+                token: tok,
+                notification: {
+                  title: String(title || ''),
+                  body: String(body || ''),
+                },
+                android: {
+                  priority: 'HIGH',
+                  notification: {
+                    channel_id: 'starmobile_notifications_channel',
+                    icon: 'ic_notification',
+                    sound: 'default',
+                    tag: uniqueTag,
+                    notification_priority: 'PRIORITY_MAX',
+                    default_sound: true,
+                    default_vibrate_timings: true,
+                    visibility: 'PUBLIC',
+                    click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                  },
+                },
+                data: strData,
               },
-            },
-            data: strData,
-          },
-        }),
-      }
+            }),
+          }
+        ).catch(() => null)
+      )
     );
-    if (!fcmRes.ok) {
-      console.warn('[_notify] FCM error:', fcmRes.status, await fcmRes.text().catch(() => ''));
-    }
   } catch (e) {
     console.warn('[_notify] Failed sending FCM push:', e?.message || e);
   }

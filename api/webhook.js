@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig, getYrbsoNorthConfig } from './_env.js';
+import { collectUserFcmTokens } from './_notify.js';
 import {
   verifyFirebaseIdToken,
   verifyAdminFirebaseIdToken,
@@ -87,61 +88,71 @@ async function getFcmAccessToken() {
 }
 
 async function sendFcmPushToUser(fcmToken, { title, body, transid, type = 'operation_status' }) {
-  if (!fcmToken || typeof fcmToken !== 'string' || fcmToken.trim().length < 10) return false;
+  const tokens = collectUserFcmTokens(fcmToken);
+  if (!tokens.length) return false;
   try {
     const accessToken = await getFcmAccessToken();
     const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
-
     const tag = `alqahoum_tx_${transid || Date.now()}`;
-    const payload = {
-      message: {
-        token: fcmToken.trim(),
-        notification: {
-          title: title.trim(),
-          body: body.trim()
-        },
-        android: {
-          priority: 'HIGH',
-          notification: {
-            channel_id: 'starmobile_notifications_channel',
-            tag: tag,
-            icon: 'ic_notification',
-            sound: 'default',
-            notification_priority: 'PRIORITY_MAX',
-            default_sound: true,
-            default_vibrate_timings: true,
-            visibility: 'PUBLIC',
-            click_action: 'FLUTTER_NOTIFICATION_CLICK'
+
+    const results = await Promise.all(
+      tokens.map(async (tok) => {
+        try {
+          const payload = {
+            message: {
+              token: tok,
+              notification: {
+                title: title.trim(),
+                body: body.trim()
+              },
+              android: {
+                priority: 'HIGH',
+                notification: {
+                  channel_id: 'starmobile_notifications_channel',
+                  tag: tag,
+                  icon: 'ic_notification',
+                  sound: 'default',
+                  notification_priority: 'PRIORITY_MAX',
+                  default_sound: true,
+                  default_vibrate_timings: true,
+                  visibility: 'PUBLIC',
+                  click_action: 'FLUTTER_NOTIFICATION_CLICK'
+                }
+              },
+              data: {
+                title: title.trim(),
+                body: body.trim(),
+                type: type || 'operation_status',
+                transid: String(transid || ''),
+                tag: tag,
+                click_action: 'FLUTTER_NOTIFICATION_CLICK'
+              }
+            }
+          };
+
+          const res = await fetch(sendUrl, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (!res.ok) {
+            const errText = await res.text();
+            console.warn(`[FCM V1 Push Error] status=${res.status}:`, errText);
+            return false;
           }
-        },
-        data: {
-          title: title.trim(),
-          body: body.trim(),
-          type: type || 'operation_status',
-          transid: String(transid || ''),
-          tag: tag,
-          click_action: 'FLUTTER_NOTIFICATION_CLICK'
+          const resData = await res.json();
+          console.log(`[FCM V1 Push Success] msg=${resData.name} to device token`);
+          return true;
+        } catch (_) {
+          return false;
         }
-      }
-    };
-
-    const res = await fetch(sendUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      console.warn(`[FCM V1 Push Error] status=${res.status}:`, errText);
-      return false;
-    }
-    const resData = await res.json();
-    console.log(`[FCM V1 Push Success] msg=${resData.name} to device token`);
-    return true;
+      })
+    );
+    return results.some(Boolean);
   } catch (e) {
     console.warn('[FCM V1 Push Exception]:', e);
     return false;
@@ -813,13 +824,13 @@ async function sendCustomerAppNotification(
       });
     }
 
-    let token = fcmToken;
-    if (!token) {
+    let token = collectUserFcmTokens(fcmToken);
+    if (!token.length) {
       const userDoc = await getFirestoreDoc(`users/${uid}`);
-      token = userDoc?.fcmToken || null;
+      token = collectUserFcmTokens(userDoc);
     }
 
-    if (token) {
+    if (token.length) {
       await sendFcmPushToUser(token, {
         title,
         body,
@@ -1426,7 +1437,7 @@ export default async function handler(req, res) {
             if (!getRes.ok) break;
             const rawUser = await getRes.json();
             const userDoc = fromFirestoreFields(rawUser.fields || {});
-            userFcmToken = userDoc.fcmToken || null;
+            userFcmToken = collectUserFcmTokens(userDoc);
             const currentBalance = Number(userDoc.balance || 0);
             const newBalance = Number((currentBalance + amount).toFixed(2));
             const commitRes = await fetch(`${FIREBASE_CONFIG.baseUrl}:commit`, {

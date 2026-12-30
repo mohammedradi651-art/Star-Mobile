@@ -7,7 +7,7 @@ import {
 } from './_auth.js';
 import { dispatchSmsViaAdmin } from './sms-gateway.js';
 import { getMessagesConfig, resolveNotificationTemplate } from './_messages-config.js';
-import { sendUserDeviceNotification } from './_notify.js';
+import { collectUserFcmTokens, sendUserDeviceNotification } from './_notify.js';
 
 const FIREBASE_CONFIG = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -161,52 +161,62 @@ function maskPhone(phone) {
   return `${digits.slice(0, 2)}*****${digits.slice(-2)}`;
 }
 
-async function sendPrimaryLoginPush(accessToken, fcmToken, bodyText) {
-  if (!fcmToken || typeof fcmToken !== 'string' || fcmToken.trim().length < 10) {
+async function sendPrimaryLoginPush(accessToken, fcmTokenOrList, bodyText) {
+  const tokens = collectUserFcmTokens(fcmTokenOrList);
+  if (!tokens.length) {
     return false;
   }
   const sendUrl = `https://fcm.googleapis.com/v1/projects/${FCM_CONFIG.projectId}/messages:send`;
   const tag = `alqahoum_login_${Date.now()}`;
   const title = 'تطبيق ستار موبايل';
 
-  const res = await fetch(sendUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      message: {
-        token: fcmToken.trim(),
-        notification: {
-          title,
-          body: bodyText,
-        },
-        android: {
-          priority: 'HIGH',
-          notification: {
-            channel_id: 'starmobile_notifications_channel',
-            tag,
-            icon: 'ic_notification',
-            sound: 'default',
-            notification_priority: 'PRIORITY_MAX',
-            default_sound: true,
-            default_vibrate_timings: true,
-            visibility: 'PUBLIC',
-            click_action: 'FLUTTER_NOTIFICATION_CLICK',
+  const results = await Promise.all(
+    tokens.map(async (tok) => {
+      try {
+        const res = await fetch(sendUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
           },
-        },
-        data: {
-          title,
-          body: bodyText,
-          type: 'security_login_alert',
-          tag,
-          click_action: 'FLUTTER_NOTIFICATION_CLICK',
-        },
-      },
-    }),
-  });
-  return res.ok;
+          body: JSON.stringify({
+            message: {
+              token: tok,
+              notification: {
+                title,
+                body: bodyText,
+              },
+              android: {
+                priority: 'HIGH',
+                notification: {
+                  channel_id: 'starmobile_notifications_channel',
+                  tag,
+                  icon: 'ic_notification',
+                  sound: 'default',
+                  notification_priority: 'PRIORITY_MAX',
+                  default_sound: true,
+                  default_vibrate_timings: true,
+                  visibility: 'PUBLIC',
+                  click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                },
+              },
+              data: {
+                title,
+                body: bodyText,
+                type: 'security_login_alert',
+                tag,
+                click_action: 'FLUTTER_NOTIFICATION_CLICK',
+              },
+            },
+          }),
+        });
+        return res.ok;
+      } catch (_) {
+        return false;
+      }
+    })
+  );
+  return results.some(Boolean);
 }
 
 async function handleNotifyLogin(uid, body) {
@@ -240,7 +250,7 @@ async function handleNotifyLogin(uid, body) {
 
   const fcmSent = await sendPrimaryLoginPush(
     accessToken,
-    userData.fcmToken,
+    collectUserFcmTokens(userData),
     alertBody
   );
 

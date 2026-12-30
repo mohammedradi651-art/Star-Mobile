@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
+import { collectUserFcmTokens } from './_notify.js';
 
 const CACHE_TTL_MS = 180 * 1000;
 let cachedConfig = null;
@@ -224,14 +225,14 @@ export async function dispatchMatchingServiceNotifications({
     const { baseUrl } = getFirebaseConfig();
     const fcm = getFcmConfig();
 
-    let resolvedToken = String(fcmToken || '').trim();
-    if (!resolvedToken) {
+    let resolvedTokens = collectUserFcmTokens(fcmToken);
+    if (!resolvedTokens.length) {
       const userRes = await fetch(`${baseUrl}/users/${encodeURIComponent(uid)}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (userRes.ok) {
         const userDoc = await userRes.json();
-        resolvedToken = String(userDoc.fields?.fcmToken?.stringValue || '').trim();
+        resolvedTokens = collectUserFcmTokens(userDoc.fields);
       }
     }
 
@@ -241,40 +242,44 @@ export async function dispatchMatchingServiceNotifications({
       const body = interpolateTemplate(rule.body, vars).trim();
       if (!title && !body) continue;
 
-      if (resolvedToken.length >= 10 && fcm.projectId) {
-        await fetch(
-          `https://fcm.googleapis.com/v1/projects/${fcm.projectId}/messages:send`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              message: {
-                token: resolvedToken,
-                notification: { title, body },
-                android: {
-                  priority: 'HIGH',
-                  notification: {
-                    channel_id: 'starmobile_notifications_channel',
-                    icon: 'ic_notification',
-                    sound: 'default',
-                    notification_priority: 'PRIORITY_MAX',
-                    click_action: 'FLUTTER_NOTIFICATION_CLICK',
+      if (resolvedTokens.length && fcm.projectId) {
+        await Promise.all(
+          resolvedTokens.map((tok) =>
+            fetch(
+              `https://fcm.googleapis.com/v1/projects/${fcm.projectId}/messages:send`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  message: {
+                    token: tok,
+                    notification: { title, body },
+                    android: {
+                      priority: 'HIGH',
+                      notification: {
+                        channel_id: 'starmobile_notifications_channel',
+                        icon: 'ic_notification',
+                        sound: 'default',
+                        notification_priority: 'PRIORITY_MAX',
+                        click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                      },
+                    },
+                    data: {
+                      title,
+                      body,
+                      type: 'service_notification',
+                      transid: String(transid || ''),
+                      click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                    },
                   },
-                },
-                data: {
-                  title,
-                  body,
-                  type: 'service_notification',
-                  transid: String(transid || ''),
-                  click_action: 'FLUTTER_NOTIFICATION_CLICK',
-                },
-              },
-            }),
-          }
-        ).catch(() => null);
+                }),
+              }
+            ).catch(() => null)
+          )
+        );
       }
 
       if (rule.storeInApp !== false) {
@@ -346,52 +351,56 @@ export async function sendCustomerPushAndRecord({
     const { baseUrl } = getFirebaseConfig();
     const fcm = getFcmConfig();
 
-    let resolvedToken = String(fcmToken || '').trim();
-    if (!resolvedToken) {
+    let resolvedTokens = collectUserFcmTokens(fcmToken);
+    if (!resolvedTokens.length) {
       const userRes = await fetch(`${baseUrl}/users/${encodeURIComponent(uid)}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (userRes.ok) {
         const userDoc = await userRes.json();
-        resolvedToken = String(userDoc.fields?.fcmToken?.stringValue || '').trim();
+        resolvedTokens = collectUserFcmTokens(userDoc.fields);
       }
     }
 
-    if (resolvedToken.length >= 10 && fcm.projectId) {
-      await fetch(
-        `https://fcm.googleapis.com/v1/projects/${fcm.projectId}/messages:send`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            message: {
-              token: resolvedToken,
-              notification: { title: String(title || '').trim(), body: String(body || '').trim() },
-              android: {
-                priority: 'HIGH',
-                notification: {
-                  channel_id: 'starmobile_notifications_channel',
-                  tag: `alqahoum_tx_${transid || Date.now()}`,
-                  icon: 'ic_notification',
-                  sound: 'default',
-                  notification_priority: 'PRIORITY_MAX',
-                  click_action: 'FLUTTER_NOTIFICATION_CLICK',
+    if (resolvedTokens.length && fcm.projectId) {
+      await Promise.all(
+        resolvedTokens.map((tok) =>
+          fetch(
+            `https://fcm.googleapis.com/v1/projects/${fcm.projectId}/messages:send`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                message: {
+                  token: tok,
+                  notification: { title: String(title || '').trim(), body: String(body || '').trim() },
+                  android: {
+                    priority: 'HIGH',
+                    notification: {
+                      channel_id: 'starmobile_notifications_channel',
+                      tag: `alqahoum_tx_${transid || Date.now()}`,
+                      icon: 'ic_notification',
+                      sound: 'default',
+                      notification_priority: 'PRIORITY_MAX',
+                      click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                    },
+                  },
+                  data: {
+                    title: String(title || '').trim(),
+                    body: String(body || '').trim(),
+                    type,
+                    transid: String(transid || ''),
+                    click_action: 'FLUTTER_NOTIFICATION_CLICK',
+                  },
                 },
-              },
-              data: {
-                title: String(title || '').trim(),
-                body: String(body || '').trim(),
-                type,
-                transid: String(transid || ''),
-                click_action: 'FLUTTER_NOTIFICATION_CLICK',
-              },
-            },
-          }),
-        }
-      ).catch(() => null);
+              }),
+            }
+          ).catch(() => null)
+        )
+      );
     }
 
     if (storeInApp) {
