@@ -1,4 +1,9 @@
-export default function handler(req, res) {
+import whatsappHandler from './_whatsapp-bot.js';
+
+export default async function handler(req, res) {
+  if (req.query?.__whatsapp === '1') {
+    return whatsappHandler(req, res);
+  }
   res.status(200).json({
     success: true,
     service: "AlQahoum Webhook Receiver",

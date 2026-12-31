@@ -4,7 +4,8 @@
   "regions": ["fra1"],
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/alwadi", "destination": "/api/baitynet?__alwadi=1" }
+    { "source": "/api/alwadi", "destination": "/api/baitynet?__alwadi=1" },
+    { "source": "/api/whatsapp-webhook", "destination": "/api/index?__whatsapp=1" }
   ],
   "crons": [
     {
