@@ -121,7 +121,7 @@ async function askGemini(userText, senderName) {
     'أجب باللغة العربية بأسلوب ودود ومختصر وواضح. ' +
     'إذا سأل العميل عن رصيده أخبره أن يكتب كلمة "رصيدي" للاستعلام التلقائي.';
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
   for (const model of models) {
     try {
       const res = await fetch(
