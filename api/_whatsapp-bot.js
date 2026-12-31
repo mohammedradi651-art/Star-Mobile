@@ -64,44 +64,52 @@ async function findUserByPhone(waFrom) {
   const { runQueryUrl } = getFirebaseConfig();
   const token = await getFirestoreAccessToken();
 
-  const qRes = await fetch(runQueryUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId: 'users' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'phone' },
-            op: 'IN',
-            value: {
-              arrayValue: {
-                values: candidates.map((s) => ({ stringValue: s })),
+  for (const fieldPath of ['phoneNumber', 'phone', 'mobile']) {
+    const qRes = await fetch(runQueryUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'users' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath },
+              op: 'IN',
+              value: {
+                arrayValue: {
+                  values: candidates.map((s) => ({ stringValue: s })),
+                },
               },
             },
           },
+          limit: 1,
         },
-        limit: 1,
-      },
-    }),
-  });
+      }),
+    });
 
-  if (!qRes.ok) {
-    throw new Error(`Firestore query failed: ${qRes.status}`);
+    if (!qRes.ok) {
+      throw new Error(`Firestore query failed: ${qRes.status}`);
+    }
+    const rows = await qRes.json();
+    const doc = Array.isArray(rows) ? rows.find((r) => r?.document)?.document : null;
+    if (doc?.fields) {
+      const f = doc.fields;
+      return {
+        name: String(readFsValue(f.fullName) || readFsValue(f.name) || '').trim(),
+        phone: String(
+          readFsValue(f.phoneNumber) ||
+            readFsValue(f.phone) ||
+            readFsValue(f.mobile) ||
+            localPhone
+        ).trim(),
+        balance: Number(readFsValue(f.balance) ?? 0),
+      };
+    }
   }
-  const rows = await qRes.json();
-  const doc = Array.isArray(rows) ? rows.find((r) => r?.document)?.document : null;
-  if (!doc?.fields) return null;
-
-  const f = doc.fields;
-  return {
-    name: String(readFsValue(f.name) || '').trim(),
-    phone: String(readFsValue(f.phone) || localPhone).trim(),
-    balance: Number(readFsValue(f.balance) ?? 0),
-  };
+  return null;
 }
 
 async function askGemini(userText, senderName) {
