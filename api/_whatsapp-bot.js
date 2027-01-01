@@ -341,11 +341,20 @@ export default async function whatsappHandler(req, res) {
         ));
 
     if (isGreeting) {
+      await sendWaPayload(phoneId, waToken, {
+        messaging_product: 'whatsapp',
+        to: from,
+        type: 'image',
+        image: {
+          link: 'https://star26.vercel.app/logo.jpg',
+          caption: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
+        },
+      });
       await sendMenuWithText(
         phoneId,
         waToken,
         from,
-        `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل.\nاختر الخدمة المطلوبة من القائمة:`,
+        'اختر الخدمة المطلوبة من القائمة:',
         { includeDownload: true }
       );
       return res.status(200).json({ ok: true });
