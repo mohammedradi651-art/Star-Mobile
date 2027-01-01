@@ -117,9 +117,9 @@ async function askGemini(userText, senderName) {
   if (!apiKey) return null;
 
   const systemInstruction =
-    'أنت المساعد الذكي الرسمي لتطبيق "ستار موبايل" (Star Mobile) في اليمن لخدمات الاتصالات والرصيد والباقات والألعاب. ' +
-    'أجب باللغة العربية بأسلوب ودود ومختصر وواضح. ' +
-    'إذا سأل العميل عن رصيده أخبره أن يكتب كلمة "رصيدي" للاستعلام التلقائي.';
+    'أنت المساعد الرسمي لتطبيق "ستار موبايل" (Star Mobile) في اليمن لخدمات الاتصالات والرصيد والباقات والألعاب. ' +
+    'أجب باللغة العربية بأسلوب عملي ومباشر ومختصر جداً (جملة أو جملتين فقط، لا تطوّل أبداً). ' +
+    'لا تستخدم الإيموجي، ولا تطلب من العميل كتابة كلمة رصيدي.';
 
   const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
   for (const model of models) {
@@ -144,8 +144,8 @@ async function askGemini(userText, senderName) {
               },
             ],
             generationConfig: {
-              temperature: 0.6,
-              maxOutputTokens: 400,
+              temperature: 0.5,
+              maxOutputTokens: 180,
             },
           }),
         }
@@ -209,7 +209,7 @@ async function sendWaPayload(phoneId, waToken, payload) {
   return graphRes.ok;
 }
 
-async function sendMainMenu(phoneId, waToken, to, senderName) {
+async function sendMenuWithText(phoneId, waToken, to, bodyText, { includeDownload = false } = {}) {
   await sendWaPayload(phoneId, waToken, {
     messaging_product: 'whatsapp',
     to,
@@ -218,13 +218,13 @@ async function sendMainMenu(phoneId, waToken, to, senderName) {
       type: 'list',
       header: {
         type: 'text',
-        text: 'ستار موبايل - Star Mobile 🌟',
+        text: 'ستار موبايل - Star Mobile',
       },
       body: {
-        text: `مرحباً بك${senderName ? ' ' + senderName : ''} 👋\nاختر الخدمة التي تحتاجها من القائمة 👇`,
+        text: bodyText,
       },
       footer: {
-        text: 'خدمة العملاء الرسمية لستار موبايل',
+        text: 'خدمة العملاء الرسمية',
       },
       action: {
         button: 'عرض الخيارات',
@@ -240,7 +240,7 @@ async function sendMainMenu(phoneId, waToken, to, senderName) {
               {
                 id: 'menu_ai',
                 title: 'تحدث مع المساعد الذكي',
-                description: 'اسأل الذكاء الاصطناعي عن أي استفسار',
+                description: 'اسأل عن أي استفسار أو خدمة',
               },
               {
                 id: 'menu_deposit',
@@ -259,24 +259,26 @@ async function sendMainMenu(phoneId, waToken, to, senderName) {
     },
   });
 
-  await sendWaPayload(phoneId, waToken, {
-    messaging_product: 'whatsapp',
-    to,
-    type: 'interactive',
-    interactive: {
-      type: 'cta_url',
-      body: {
-        text: 'حمل التطبيق أو تصفح موقعنا 👇',
-      },
-      action: {
-        name: 'cta_url',
-        parameters: {
-          display_text: 'تحميل التطبيق',
-          url: 'https://star26.vercel.app/',
+  if (includeDownload) {
+    await sendWaPayload(phoneId, waToken, {
+      messaging_product: 'whatsapp',
+      to,
+      type: 'interactive',
+      interactive: {
+        type: 'cta_url',
+        body: {
+          text: 'حمل التطبيق أو تصفح موقعنا:',
+        },
+        action: {
+          name: 'cta_url',
+          parameters: {
+            display_text: 'تحميل التطبيق',
+            url: 'https://star26.vercel.app/',
+          },
         },
       },
-    },
-  });
+    });
+  }
 }
 
 export default async function whatsappHandler(req, res) {
@@ -339,7 +341,13 @@ export default async function whatsappHandler(req, res) {
         ));
 
     if (isGreeting) {
-      await sendMainMenu(phoneId, waToken, from, senderName);
+      await sendMenuWithText(
+        phoneId,
+        waToken,
+        from,
+        `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل.\nاختر الخدمة المطلوبة من القائمة:`,
+        { includeDownload: true }
+      );
       return res.status(200).json({ ok: true });
     }
 
@@ -357,31 +365,27 @@ export default async function whatsappHandler(req, res) {
             ? user.balance.toLocaleString('en-US')
             : '0';
           replyText =
-            `مرحباً ${user.name || senderName || 'عميلنا العزيز'} 👋\n` +
-            `📱 الرقم: ${user.phone}\n` +
-            `💰 رصيدك الحالي في ستار موبايل: *${formattedBalance} ريال*`;
+            `مرحباً ${user.name || senderName || 'عميلنا العزيز'}\n` +
+            `الرقم: ${user.phone}\n` +
+            `رصيدك الحالي: *${formattedBalance} ريال*`;
         } else {
           const digits = from.replace(/\D/g, '');
           const localPhone = digits.startsWith('967') ? digits.slice(3) : digits;
           replyText =
-            `عذراً، الرقم (${localPhone}) غير مسجل في تطبيق ستار موبايل.\n` +
-            `يرجى التواصل من نفس الرقم المسجل في حسابك للاستعلام عن الرصيد.`;
+            `الرقم (${localPhone}) غير مسجل في تطبيق ستار موبايل.\n` +
+            `يرجى التواصل من نفس الرقم المسجل في حسابك.`;
         }
       } catch (dbErr) {
         console.error('[whatsapp-bot] Balance lookup error:', dbErr?.message || dbErr);
-        replyText = 'عذراً، تعذر الاستعلام عن الرصيد حالياً. يرجى المحاولة بعد قليل.';
+        replyText = 'تعذر الاستعلام عن الرصيد حالياً. يرجى المحاولة بعد قليل.';
       }
     } else if (listReplyId === 'menu_ai') {
-      replyText =
-        'أهلاً بك مع المساعد الذكي لستار موبايل 🤖\nاكتب سؤالك أو استفسارك وسأجيبك فوراً.';
+      replyText = 'تفضل بكتابة سؤالك أو استفسارك وسأجيبك فوراً.';
     } else if (listReplyId === 'menu_deposit') {
       replyText =
-        '💳 *تغذية الحساب في ستار موبايل:*\n' +
-        'يمكنك تغذية رصيدك عبر التحويل البنكي أو المحافظ الإلكترونية المعتمدة داخل التطبيق، أو التواصل مع الدعم الفني على الرقم: 770326828';
+        'تغذية الحساب: يمكنك الشحن عبر التحويل البنكي أو المحافظ الإلكترونية المعتمدة داخل التطبيق، أو التواصل مع الدعم: 770326828';
     } else if (listReplyId === 'menu_support') {
-      replyText =
-        '📞 *خدمة العملاء - ستار موبايل:*\n' +
-        'للتواصل المباشر مع الدعم الفني: 770326828';
+      replyText = 'خدمة العملاء - للتواصل مع الدعم الفني: 770326828';
     } else if (text) {
       // 2. الرد بالذكاء الاصطناعي (Gemini)
       const aiReply = await askGemini(text, senderName);
@@ -392,17 +396,10 @@ export default async function whatsappHandler(req, res) {
 
     // 3. رد افتراضي إذا لم تتوفر إجابة
     if (!replyText) {
-      replyText =
-        `أهلاً بك${senderName ? ' ' + senderName : ''} في خدمة واتساب الرسمي لتطبيق ستار موبايل 🌟\n` +
-        `💡 أرسل كلمة *القائمة* لعرض الخدمات، أو *رصيدي* للاستعلام عن رصيدك.`;
+      replyText = `أهلاً بك${senderName ? ' ' + senderName : ''} في ستار موبايل. اختر من القائمة أدناه:`;
     }
 
-    await sendWaPayload(phoneId, waToken, {
-      messaging_product: 'whatsapp',
-      to: from,
-      type: 'text',
-      text: { body: replyText },
-    });
+    await sendMenuWithText(phoneId, waToken, from, replyText);
 
     return res.status(200).json({ ok: true });
   } catch (err) {
