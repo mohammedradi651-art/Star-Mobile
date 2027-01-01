@@ -346,7 +346,7 @@ export default async function whatsappHandler(req, res) {
         to: from,
         type: 'image',
         image: {
-          link: 'https://star26.vercel.app/logo.jpg',
+          link: 'https://raw.githubusercontent.com/mohammedradi651-art/Star-Mobile/main/logo.jpg',
           caption: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
         },
       });
