@@ -360,7 +360,7 @@ export default async function whatsappHandler(req, res) {
         to: from,
         type: 'image',
         image: {
-          link: 'https://star26.vercel.app/api/whatsapp-webhook?logo=1',
+          link: 'https://star2-admin.vercel.app/api/whatsapp-webhook?logo=1',
           caption: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
         },
       });
