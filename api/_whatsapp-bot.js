@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 
 function base64url(input) {
@@ -283,6 +285,18 @@ async function sendMenuWithText(phoneId, waToken, to, bodyText, { includeDownloa
 
 export default async function whatsappHandler(req, res) {
   if (req.method === 'GET') {
+    if (String(req.query?.logo || '') === '1') {
+      try {
+        const logoPath = path.resolve(process.cwd(), 'logo.jpg');
+        const buf = fs.readFileSync(logoPath);
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.status(200).send(buf);
+      } catch {
+        return res.status(404).send('Not Found');
+      }
+    }
+
     const mode = String(req.query?.['hub.mode'] || '');
     const token = String(req.query?.['hub.verify_token'] || '');
     const challenge = String(req.query?.['hub.challenge'] || '');
@@ -346,7 +360,7 @@ export default async function whatsappHandler(req, res) {
         to: from,
         type: 'image',
         image: {
-          link: 'https://raw.githubusercontent.com/mohammedradi651-art/Star-Mobile/main/logo.jpg',
+          link: 'https://star26.vercel.app/api/whatsapp-webhook?logo=1',
           caption: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
         },
       });
