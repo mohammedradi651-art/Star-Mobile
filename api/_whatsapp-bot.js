@@ -190,6 +190,95 @@ async function sendTypingIndicator(phoneId, waToken, messageId) {
   }
 }
 
+async function sendWaPayload(phoneId, waToken, payload) {
+  const graphRes = await fetch(
+    `https://graph.facebook.com/v22.0/${encodeURIComponent(phoneId)}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${waToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!graphRes.ok) {
+    const errTxt = await graphRes.text().catch(() => '');
+    console.warn('[whatsapp-bot] Graph API error:', graphRes.status, errTxt);
+  }
+  return graphRes.ok;
+}
+
+async function sendMainMenu(phoneId, waToken, to, senderName) {
+  await sendWaPayload(phoneId, waToken, {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      header: {
+        type: 'text',
+        text: 'ستار موبايل - Star Mobile 🌟',
+      },
+      body: {
+        text: `مرحباً بك${senderName ? ' ' + senderName : ''} 👋\nاختر الخدمة التي تحتاجها من القائمة 👇`,
+      },
+      footer: {
+        text: 'خدمة العملاء الرسمية لستار موبايل',
+      },
+      action: {
+        button: 'عرض الخيارات',
+        sections: [
+          {
+            title: 'الخدمات الرئيسية',
+            rows: [
+              {
+                id: 'menu_balance',
+                title: 'الاستعلام عن الرصيد',
+                description: 'معرفة رصيدك الحالي في تطبيق ستار موبايل',
+              },
+              {
+                id: 'menu_ai',
+                title: 'تحدث مع المساعد الذكي',
+                description: 'اسأل الذكاء الاصطناعي عن أي استفسار',
+              },
+              {
+                id: 'menu_deposit',
+                title: 'تغذية الحساب',
+                description: 'طرق شحن وتغذية رصيدك في التطبيق',
+              },
+              {
+                id: 'menu_support',
+                title: 'خدمة العملاء',
+                description: 'التواصل مع فريق الدعم الفني مباشرة',
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  await sendWaPayload(phoneId, waToken, {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'cta_url',
+      body: {
+        text: 'حمل التطبيق أو تصفح موقعنا 👇',
+      },
+      action: {
+        name: 'cta_url',
+        parameters: {
+          display_text: 'تحميل التطبيق',
+          url: 'https://star26.vercel.app/',
+        },
+      },
+    },
+  });
+}
+
 export default async function whatsappHandler(req, res) {
   if (req.method === 'GET') {
     const mode = String(req.query?.['hub.mode'] || '');
@@ -224,6 +313,10 @@ export default async function whatsappHandler(req, res) {
       value?.contacts?.[0]?.profile?.name || ''
     ).trim();
     const text = String(msg.text?.body || '').trim();
+    const listReplyId =
+      msg.type === 'interactive' && msg.interactive?.type === 'list_reply'
+        ? String(msg.interactive.list_reply?.id || '').trim()
+        : '';
 
     const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
     const phoneId = (
@@ -238,10 +331,25 @@ export default async function whatsappHandler(req, res) {
     // إظهار علامة "يكتب..." + قراءة الرسالة فوراً
     await sendTypingIndicator(phoneId, waToken, msg.id);
 
+    const isGreeting =
+      !listReplyId &&
+      (!text ||
+        /^(السلام|سلام|مرحبا|اهلا|أهلا|هلا|هاي|hi|hello|القائمة|قائمة|ابدأ|بداية|start|menu)$/i.test(
+          text
+        ));
+
+    if (isGreeting) {
+      await sendMainMenu(phoneId, waToken, from, senderName);
+      return res.status(200).json({ ok: true });
+    }
+
     let replyText = '';
 
     // 1. الاستعلام عن الرصيد حسب رقم المرسل
-    if (/رصيد|استعلام|حسابي|balance/i.test(text)) {
+    if (
+      listReplyId === 'menu_balance' ||
+      /رصيد|استعلام|حسابي|balance/i.test(text)
+    ) {
       try {
         const user = await findUserByPhone(from);
         if (user) {
@@ -263,6 +371,17 @@ export default async function whatsappHandler(req, res) {
         console.error('[whatsapp-bot] Balance lookup error:', dbErr?.message || dbErr);
         replyText = 'عذراً، تعذر الاستعلام عن الرصيد حالياً. يرجى المحاولة بعد قليل.';
       }
+    } else if (listReplyId === 'menu_ai') {
+      replyText =
+        'أهلاً بك مع المساعد الذكي لستار موبايل 🤖\nاكتب سؤالك أو استفسارك وسأجيبك فوراً.';
+    } else if (listReplyId === 'menu_deposit') {
+      replyText =
+        '💳 *تغذية الحساب في ستار موبايل:*\n' +
+        'يمكنك تغذية رصيدك عبر التحويل البنكي أو المحافظ الإلكترونية المعتمدة داخل التطبيق، أو التواصل مع الدعم الفني على الرقم: 770326828';
+    } else if (listReplyId === 'menu_support') {
+      replyText =
+        '📞 *خدمة العملاء - ستار موبايل:*\n' +
+        'للتواصل المباشر مع الدعم الفني: 770326828';
     } else if (text) {
       // 2. الرد بالذكاء الاصطناعي (Gemini)
       const aiReply = await askGemini(text, senderName);
@@ -275,31 +394,15 @@ export default async function whatsappHandler(req, res) {
     if (!replyText) {
       replyText =
         `أهلاً بك${senderName ? ' ' + senderName : ''} في خدمة واتساب الرسمي لتطبيق ستار موبايل 🌟\n` +
-        `تم استلام رسالتك بنجاح.\n` +
-        `💡 للاستعلام عن رصيدك، أرسل كلمة: *رصيدي*`;
+        `💡 أرسل كلمة *القائمة* لعرض الخدمات، أو *رصيدي* للاستعلام عن رصيدك.`;
     }
 
-    const graphRes = await fetch(
-      `https://graph.facebook.com/v22.0/${encodeURIComponent(phoneId)}/messages`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${waToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: from,
-          type: 'text',
-          text: { body: replyText },
-        }),
-      }
-    );
-
-    if (!graphRes.ok) {
-      const errTxt = await graphRes.text().catch(() => '');
-      console.warn('[whatsapp-bot] Graph API error:', graphRes.status, errTxt);
-    }
+    await sendWaPayload(phoneId, waToken, {
+      messaging_product: 'whatsapp',
+      to: from,
+      type: 'text',
+      text: { body: replyText },
+    });
 
     return res.status(200).json({ ok: true });
   } catch (err) {
