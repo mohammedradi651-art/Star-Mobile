@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 
+const greetedUsers = new Map();
+const GREET_TTL_MS = 12 * 60 * 60 * 1000;
+
 function base64url(input) {
   return Buffer.from(input)
     .toString('base64')
@@ -347,6 +350,10 @@ export default async function whatsappHandler(req, res) {
     // إظهار علامة "يكتب..." + قراءة الرسالة فوراً
     await sendTypingIndicator(phoneId, waToken, msg.id);
 
+    const now = Date.now();
+    const lastGreet = greetedUsers.get(from) || 0;
+    const isFirstContact = now - lastGreet > GREET_TTL_MS;
+
     const isGreeting =
       !listReplyId &&
       (!text ||
@@ -354,7 +361,8 @@ export default async function whatsappHandler(req, res) {
           text
         ));
 
-    if (isGreeting) {
+    if (isFirstContact || isGreeting) {
+      greetedUsers.set(from, now);
       await sendWaPayload(phoneId, waToken, {
         messaging_product: 'whatsapp',
         to: from,
@@ -379,13 +387,15 @@ export default async function whatsappHandler(req, res) {
           },
         },
       });
-      await sendMenuWithText(
-        phoneId,
-        waToken,
-        from,
-        'اختر الخدمة المطلوبة من القائمة:'
-      );
-      return res.status(200).json({ ok: true });
+      if (isGreeting) {
+        await sendMenuWithText(
+          phoneId,
+          waToken,
+          from,
+          'اختر الخدمة المطلوبة من القائمة:'
+        );
+        return res.status(200).json({ ok: true });
+      }
     }
 
     let replyText = '';
