@@ -275,7 +275,7 @@ async function sendMenuWithText(phoneId, waToken, to, bodyText, { includeDownloa
           name: 'cta_url',
           parameters: {
             display_text: 'تحميل التطبيق',
-            url: 'https://star26.vercel.app/',
+            url: 'https://play.google.com/store/apps/details?id=com.starmobile.app',
           },
         },
       },
@@ -358,18 +358,32 @@ export default async function whatsappHandler(req, res) {
       await sendWaPayload(phoneId, waToken, {
         messaging_product: 'whatsapp',
         to: from,
-        type: 'image',
-        image: {
-          link: 'https://star2-admin.vercel.app/api/whatsapp-webhook?logo=1',
-          caption: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          header: {
+            type: 'image',
+            image: {
+              link: 'https://star2-admin.vercel.app/api/whatsapp-webhook?logo=1',
+            },
+          },
+          body: {
+            text: `مرحباً بك${senderName ? ' ' + senderName : ''} في ستار موبايل - Star Mobile`,
+          },
+          action: {
+            name: 'cta_url',
+            parameters: {
+              display_text: 'تحميل التطبيق',
+              url: 'https://play.google.com/store/apps/details?id=com.starmobile.app',
+            },
+          },
         },
       });
       await sendMenuWithText(
         phoneId,
         waToken,
         from,
-        'اختر الخدمة المطلوبة من القائمة:',
-        { includeDownload: true }
+        'اختر الخدمة المطلوبة من القائمة:'
       );
       return res.status(200).json({ ok: true });
     }
