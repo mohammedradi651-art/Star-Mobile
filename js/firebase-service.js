@@ -4149,6 +4149,19 @@ class FirebaseService {
       pb: currentBalance,
       nb: newBalance
     };
+    const currentNote = String(list[idx].note || list[idx].notes || '').trim();
+    if (targetStatus === 'failed' && (!currentNote || /تم تسديد|بنجاح|العملية جاهزة/i.test(currentNote))) {
+      list[idx].note = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].notes = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].r = 'فاشلة';
+      list[idx].readiness = 'فاشلة';
+    } else if (targetStatus === 'completed' && currentNote && /فشل|إلغاء|قيد الانتظار/i.test(currentNote)) {
+      list[idx].note = 'تم تنفيذ العملية بنجاح';
+      list[idx].notes = 'تم تنفيذ العملية بنجاح';
+      list[idx].r = 'ناجحة';
+      list[idx].readiness = 'ناجحة';
+    }
+
     const patchHistRes = await this._authFetch(historyUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -4471,6 +4484,19 @@ class FirebaseService {
       readiness: 'ملغي'
     };
 
+    const currentNote = String(list[idx].note || list[idx].notes || '').trim();
+    if (targetStatus === 'failed' && (!currentNote || /تم تسديد|بنجاح|العملية جاهزة/i.test(currentNote))) {
+      list[idx].note = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].notes = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].r = 'فاشلة';
+      list[idx].readiness = 'فاشلة';
+    } else if (targetStatus === 'completed' && currentNote && /فشل|إلغاء|قيد الانتظار/i.test(currentNote)) {
+      list[idx].note = 'تم تنفيذ العملية بنجاح';
+      list[idx].notes = 'تم تنفيذ العملية بنجاح';
+      list[idx].r = 'ناجحة';
+      list[idx].readiness = 'ناجحة';
+    }
+
     const patchHistRes = await this._authFetch(historyUrl, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -4659,6 +4685,19 @@ class FirebaseService {
           }
         })
       }).catch(() => {});
+    }
+
+    const currentNote = String(list[idx].note || list[idx].notes || '').trim();
+    if (targetStatus === 'failed' && (!currentNote || /تم تسديد|بنجاح|العملية جاهزة/i.test(currentNote))) {
+      list[idx].note = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].notes = 'تم إلغاء العملية واسترجاع المبلغ';
+      list[idx].r = 'فاشلة';
+      list[idx].readiness = 'فاشلة';
+    } else if (targetStatus === 'completed' && currentNote && /فشل|إلغاء|قيد الانتظار/i.test(currentNote)) {
+      list[idx].note = 'تم تنفيذ العملية بنجاح';
+      list[idx].notes = 'تم تنفيذ العملية بنجاح';
+      list[idx].r = 'ناجحة';
+      list[idx].readiness = 'ناجحة';
     }
 
     const patchHistRes = await this._authFetch(historyUrl, {
