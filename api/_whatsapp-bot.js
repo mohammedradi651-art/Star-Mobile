@@ -878,7 +878,7 @@ async function sendAlwadiBackButton(phoneId, waToken, to, text) {
         buttons: [
           {
             type: 'reply',
-            reply: { id: 'alwadi_back', title: 'عودة للقائمة الرئيسية' },
+            reply: { id: 'alwadi_back', title: 'عودة للقائمة' },
           },
         ],
       },
@@ -916,7 +916,7 @@ async function sendAlwadiPackagesList(phoneId, waToken, to, subInfo) {
               })),
               {
                 id: 'alwadi_back',
-                title: 'عودة للقائمة الرئيسية',
+                title: 'عودة للقائمة',
                 description: 'الخروج من تسديد منظومة الوادي',
               },
             ],
