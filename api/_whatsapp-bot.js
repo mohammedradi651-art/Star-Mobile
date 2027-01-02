@@ -890,7 +890,6 @@ async function sendAlwadiPackagesList(phoneId, waToken, to, subInfo) {
   const bodyText =
     `بيانات الكرت (${subInfo.cardNumber}):\n` +
     `المشترك: ${subInfo.subscriberName || '-'}\n` +
-    `الحالة: ${subInfo.status || '-'}\n` +
     `تاريخ الانتهاء: ${subInfo.expiryDate || '-'}\n` +
     `الأيام المتبقية: ${subInfo.daysLeft ?? 0}\n\n` +
     `اختر فئة التجديد المطلوبة:`;
@@ -1137,8 +1136,15 @@ export default async function whatsappHandler(req, res) {
     // التحقق من وجود جلسة نشطة لمنظومة الوادي (مدتها ساعة)
     const alwadiSession = await getAlwadiSession(from);
     if (alwadiSession) {
-      if (alwadiSession.step === 'awaiting_card' && text) {
-        const cardNumber = normalizeAlwadiCard(text);
+      const maybeNewCard = text ? normalizeAlwadiCard(text) : '';
+      const isCardInput =
+        (alwadiSession.step === 'awaiting_card' && Boolean(text)) ||
+        (alwadiSession.step === 'awaiting_package' &&
+          Boolean(maybeNewCard) &&
+          /^\d+$/.test(maybeNewCard));
+
+      if (isCardInput) {
+        const cardNumber = maybeNewCard;
         if (!cardNumber || !/^\d+$/.test(cardNumber)) {
           await sendAlwadiBackButton(
             phoneId,
