@@ -342,6 +342,9 @@ class AppController {
       case 'notifications':
         this.renderNotificationsView();
         break;
+      case 'whatsapp-api':
+        this.renderWhatsAppWebView();
+        break;
       case 'pending-transactions':
         this.renderPendingTransactionsView();
         break;
@@ -8007,7 +8010,273 @@ class AppController {
     return data;
   }
 
-  renderPendingTransactionsView() {
+  async renderWhatsAppWebView() {
+    const pageContent = document.getElementById('pageContentContainer');
+    if (!pageContent) return;
+    if (!this._waTheme) this._waTheme = localStorage.getItem('wa_web_theme') || 'dark';
+    if (!this._waFilter) this._waFilter = 'all';
+    if (!this._waSearch) this._waSearch = '';
+    if (!this._waContacts) this._waContacts = [];
+    if (!this._waMessages) this._waMessages = [];
+
+    const dark = this._waTheme === 'dark';
+    const bgMain = dark ? '#111b21' : '#f0f2f5';
+    const bgSidebar = dark ? '#111b21' : '#ffffff';
+    const bgHeader = dark ? '#202c33' : '#f0f2f5';
+    const bgChat = dark ? '#0b141a' : '#efeae2';
+    const bgInput = dark ? '#2a3942' : '#ffffff';
+    const borderCol = dark ? '#222e35' : '#e2e8f0';
+    const textMain = dark ? '#e9edef' : '#111b21';
+    const textMuted = dark ? '#8696a0' : '#667781';
+
+    pageContent.innerHTML = `
+      <div style="display:flex; height:calc(100vh - 96px); min-height:560px; border-radius:14px; overflow:hidden; border:1px solid ${borderCol}; background:${bgMain}; color:${textMain}; font-family:inherit;">
+        <!-- القائمة الجانبية (العملاء) -->
+        <div style="width:340px; min-width:280px; border-left:1px solid ${borderCol}; background:${bgSidebar}; display:flex; flex-direction:column;">
+          <div style="padding:12px 16px; background:${bgHeader}; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid ${borderCol};">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <i class="fa-brands fa-whatsapp" style="color:#25d366; font-size:22px;"></i>
+              <span style="font-weight:800; font-size:15px;">واتساب API</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button type="button" onclick="app.toggleWhatsAppTheme()" title="تبديل المظهر (فاتح / داكن)" style="background:none; border:1px solid ${borderCol}; color:${textMain}; border-radius:8px; padding:5px 9px; cursor:pointer; font-size:12px;">
+                <i class="fa-solid ${dark ? 'fa-sun' : 'fa-moon'}"></i> ${dark ? 'فاتح' : 'داكن'}
+              </button>
+              <button type="button" onclick="app.loadWhatsAppContacts()" title="تحديث" style="background:none; border:none; color:${textMuted}; cursor:pointer; font-size:15px;">
+                <i class="fa-solid fa-rotate"></i>
+              </button>
+            </div>
+          </div>
+          <div style="padding:8px 12px; border-bottom:1px solid ${borderCol};">
+            <input id="waSearchInput" type="text" value="${this.escapeHtml(this._waSearch)}" oninput="app._waSearch=this.value; app.paintWhatsAppContacts();" placeholder="ابحث بالاسم أو الرقم..." style="width:100%; padding:8px 12px; border-radius:8px; border:none; background:${bgHeader}; color:${textMain}; font-size:13px; box-sizing:border-box; outline:none;" />
+            <div style="display:flex; gap:6px; margin-top:8px;">
+              <button type="button" onclick="app._waFilter='all'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'all' ? '#00a884' : bgHeader}; color:${this._waFilter === 'all' ? '#fff' : textMuted};">الكل</button>
+              <button type="button" onclick="app._waFilter='unread'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'unread' ? '#00a884' : bgHeader}; color:${this._waFilter === 'unread' ? '#fff' : textMuted};">غير مقروء</button>
+              <button type="button" onclick="app._waFilter='blocked'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'blocked' ? '#ef4444' : bgHeader}; color:${this._waFilter === 'blocked' ? '#fff' : textMuted};">المحظورين</button>
+            </div>
+          </div>
+          <div id="waContactsList" style="flex:1; overflow-y:auto;">
+            <div style="text-align:center; padding:30px; color:${textMuted}; font-size:13px;">جاري تحميل المحادثات...</div>
+          </div>
+        </div>
+
+        <!-- نافذة المحادثة -->
+        <div style="flex:1; display:flex; flex-direction:column; background:${bgChat};">
+          <div id="waChatHeader" style="padding:12px 18px; background:${bgHeader}; border-bottom:1px solid ${borderCol}; display:flex; align-items:center; justify-content:space-between; min-height:58px;">
+            <span style="color:${textMuted}; font-size:13.5px;">اختر محادثة من القائمة لعرضها والرد عليها</span>
+          </div>
+          <div id="waChatMessages" style="flex:1; overflow-y:auto; padding:18px 24px; display:flex; flex-direction:column; gap:8px;">
+          </div>
+          <div id="waChatComposer" style="padding:10px 16px; background:${bgHeader}; border-top:1px solid ${borderCol}; display:none; align-items:center; gap:10px;">
+            <input id="waReplyInput" type="text" onkeydown="if(event.key==='Enter'){app.sendWhatsAppManualReply();}" placeholder="اكتب رسالتك للرد اليدوي..." style="flex:1; padding:11px 14px; border-radius:10px; border:none; background:${bgInput}; color:${textMain}; font-size:13.5px; outline:none;" />
+            <button type="button" id="waSendBtn" onclick="app.sendWhatsAppManualReply()" style="background:#00a884; color:#fff; border:none; border-radius:10px; padding:10px 18px; font-weight:800; cursor:pointer;">
+              <i class="fa-solid fa-paper-plane"></i> إرسال
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    await this.loadWhatsAppContacts();
+  }
+
+  toggleWhatsAppTheme() {
+    this._waTheme = this._waTheme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('wa_web_theme', this._waTheme);
+    this.renderWhatsAppWebView();
+  }
+
+  async _callWaInboxApi(payload) {
+    const res = await fetch('/api/whatsapp-webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-session': window.authManager?.getSessionToken?.() || ''
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.ok) throw new Error(data?.error || 'خطأ في الاتصال');
+    return data;
+  }
+
+  async loadWhatsAppContacts() {
+    try {
+      const data = await this._callWaInboxApi({ adminAction: 'list_contacts' });
+      this._waContacts = Array.isArray(data.contacts) ? data.contacts : [];
+      this.paintWhatsAppContacts();
+      if (this._waSelectedPhone) {
+        this.openWhatsAppChat(this._waSelectedPhone, { silent: true });
+      }
+    } catch (e) {
+      const el = document.getElementById('waContactsList');
+      if (el) el.innerHTML = `<div style="text-align:center; padding:24px; color:#ef4444;">${this.escapeHtml(e.message)}</div>`;
+    }
+  }
+
+  paintWhatsAppContacts() {
+    const el = document.getElementById('waContactsList');
+    if (!el) return;
+    const dark = this._waTheme === 'dark';
+    const borderCol = dark ? '#222e35' : '#e2e8f0';
+    const textMain = dark ? '#e9edef' : '#111b21';
+    const textMuted = dark ? '#8696a0' : '#667781';
+    const activeBg = dark ? '#2a3942' : '#f0f2f5';
+    const q = String(this._waSearch || '').trim().toLowerCase();
+
+    const filtered = (this._waContacts || []).filter(c => {
+      if (!c) return false;
+      if (this._waFilter === 'unread' && Number(c.unread || 0) <= 0) return false;
+      if (this._waFilter === 'blocked' && !c.blocked) return false;
+      if (q && !`${c.name || ''} ${c.phone || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      el.innerHTML = `<div style="text-align:center; padding:30px; color:${textMuted}; font-size:13px;">لا توجد محادثات مطابقة</div>`;
+      return;
+    }
+
+    el.innerHTML = filtered.map(c => {
+      const isSelected = this._waSelectedPhone === c.phone;
+      const timeStr = c.lastAt ? new Date(c.lastAt).toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }) : '';
+      return `
+        <div onclick="app.openWhatsAppChat('${this.escapeHtml(c.phone)}')" style="padding:12px 14px; border-bottom:1px solid ${borderCol}; cursor:pointer; background:${isSelected ? activeBg : 'transparent'}; display:flex; align-items:center; gap:12px;">
+          <div style="width:42px; height:42px; border-radius:50%; background:${c.blocked ? '#ef4444' : '#00a884'}; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; flex-shrink:0;">
+            <i class="fa-solid ${c.blocked ? 'fa-ban' : 'fa-user'}"></i>
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-weight:700; font-size:14px; color:${textMain}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(c.name || c.phone)}</span>
+              <span style="font-size:11px; color:${Number(c.unread || 0) > 0 ? '#00a884' : textMuted};">${this.escapeHtml(timeStr)}</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:3px;">
+              <span style="font-size:12.5px; color:${textMuted}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(c.lastMessage || c.phone)}</span>
+              ${Number(c.unread || 0) > 0 ? `<span style="background:#00a884; color:#fff; font-size:11px; font-weight:800; padding:1px 7px; border-radius:999px;">${c.unread}</span>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async openWhatsAppChat(phone, { silent = false } = {}) {
+    this._waSelectedPhone = phone;
+    this.paintWhatsAppContacts();
+    const header = document.getElementById('waChatHeader');
+    const msgsEl = document.getElementById('waChatMessages');
+    const composer = document.getElementById('waChatComposer');
+    if (!header || !msgsEl || !composer) return;
+
+    if (!silent) {
+      msgsEl.innerHTML = `<div style="text-align:center; padding:30px; color:#8696a0;">جاري تحميل الرسائل...</div>`;
+    }
+
+    try {
+      const data = await this._callWaInboxApi({ adminAction: 'get_chat', phone });
+      const contact = data.contact || { phone, name: phone };
+      this._waMessages = Array.isArray(data.messages) ? data.messages : [];
+      const idx = (this._waContacts || []).findIndex(c => c && c.phone === phone);
+      if (idx >= 0) {
+        this._waContacts[idx] = { ...this._waContacts[idx], unread: 0 };
+        this.paintWhatsAppContacts();
+      }
+
+      const lastInMs = contact.lastInboundAt ? new Date(contact.lastInboundAt).getTime() : 0;
+      const within24h = lastInMs > 0 && (Date.now() - lastInMs) < 24 * 60 * 60 * 1000;
+      const dark = this._waTheme === 'dark';
+      const textMain = dark ? '#e9edef' : '#111b21';
+      const textMuted = dark ? '#8696a0' : '#667781';
+
+      header.innerHTML = `
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div style="width:40px; height:40px; border-radius:50%; background:${contact.blocked ? '#ef4444' : '#00a884'}; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800;">
+            <i class="fa-solid ${contact.blocked ? 'fa-ban' : 'fa-user'}"></i>
+          </div>
+          <div>
+            <div style="font-weight:800; font-size:14.5px; color:${textMain};">${this.escapeHtml(contact.name || phone)}</div>
+            <div style="font-size:11.5px; color:${textMuted};">
+              ${this.escapeHtml(phone)} •
+              <span style="color:${within24h ? '#10b981' : '#f59e0b'}; font-weight:700;">
+                ${within24h ? 'نافذة 24 ساعة مفتوحة (رد مجاني)' : 'انتهت نافذة 24 ساعة'}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button type="button" onclick="app.toggleBlockWhatsAppContact('${this.escapeHtml(phone)}')" style="padding:6px 12px; border-radius:8px; border:1px solid ${contact.blocked ? '#10b981' : '#ef4444'}; background:transparent; color:${contact.blocked ? '#10b981' : '#ef4444'}; font-size:12px; font-weight:700; cursor:pointer;">
+            <i class="fa-solid ${contact.blocked ? 'fa-unlock' : 'fa-ban'}"></i> ${contact.blocked ? 'فك الحظر' : 'حظر'}
+          </button>
+          <button type="button" onclick="app.clearWhatsAppChat('${this.escapeHtml(phone)}')" style="padding:6px 12px; border-radius:8px; border:1px solid #64748b; background:transparent; color:${textMuted}; font-size:12px; font-weight:700; cursor:pointer;">
+            <i class="fa-solid fa-trash"></i> مسح المحادثة
+          </button>
+        </div>
+      `;
+
+      const inBubbleBg = dark ? '#202c33' : '#ffffff';
+      const outBubbleBg = dark ? '#005c4b' : '#d9fdd3';
+      msgsEl.innerHTML = this._waMessages.length === 0
+        ? `<div style="text-align:center; padding:40px; color:${textMuted};">لا توجد رسائل في هذه المحادثة</div>`
+        : this._waMessages.map(m => {
+            const isOut = m.dir === 'out';
+            const tStr = m.at ? new Date(m.at).toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }) : '';
+            return `
+              <div style="display:flex; justify-content:${isOut ? 'flex-start' : 'flex-end'};">
+                <div style="max-width:72%; padding:8px 12px; border-radius:10px; background:${isOut ? outBubbleBg : inBubbleBg}; color:${textMain}; font-size:13.5px; line-height:1.55; white-space:pre-wrap; box-shadow:0 1px 1px rgba(0,0,0,0.08);">
+                  ${this.escapeHtml(m.text)}
+                  <div style="font-size:10.5px; color:${textMuted}; text-align:left; margin-top:4px;">
+                    ${this.escapeHtml(tStr)} ${isOut ? '<i class="fa-solid fa-check-double" style="color:#53bdeb;"></i>' : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('');
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      composer.style.display = within24h && !contact.blocked ? 'flex' : 'none';
+    } catch (e) {
+      msgsEl.innerHTML = `<div style="text-align:center; padding:30px; color:#ef4444;">${this.escapeHtml(e.message)}</div>`;
+    }
+  }
+
+  async sendWhatsAppManualReply() {
+    const input = document.getElementById('waReplyInput');
+    const btn = document.getElementById('waSendBtn');
+    const text = String(input?.value || '').trim();
+    const phone = this._waSelectedPhone;
+    if (!phone || !text) return;
+    btn.disabled = true;
+    try {
+      await this._callWaInboxApi({ adminAction: 'send_manual', phone, text });
+      input.value = '';
+      await this.openWhatsAppChat(phone, { silent: true });
+    } catch (e) {
+      window.showToast(e.message || 'تعذر الإرسال', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async toggleBlockWhatsAppContact(phone) {
+    try {
+      const data = await this._callWaInboxApi({ adminAction: 'toggle_block', phone });
+      window.showToast(data.blocked ? 'تم حظر العميل بنجاح' : 'تم فك حظر العميل', 'success');
+      await this.loadWhatsAppContacts();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر التحديث', 'error');
+    }
+  }
+
+  async clearWhatsAppChat(phone) {
+    if (!confirm('هل تريد مسح جميع رسائل هذه المحادثة؟')) return;
+    try {
+      await this._callWaInboxApi({ adminAction: 'clear_chat', phone });
+      window.showToast('تم مسح المحادثة', 'success');
+      await this.loadWhatsAppContacts();
+    } catch (e) {
+      window.showToast(e.message || 'تعذر المسح', 'error');
+    }
+  }
+
+  async renderPendingTransactionsView() {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
     if (!this._pendingFilterSource) this._pendingFilterSource = 'all';

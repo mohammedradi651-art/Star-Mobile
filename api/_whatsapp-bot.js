@@ -7,6 +7,7 @@ import { PNG } from 'pngjs';
 import { Resvg } from '@resvg/resvg-js';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { pushRecentTransaction } from './_customers-directory.js';
+import { isAdminAuthorized } from './_auth.js';
 
 const ALWAADI_DIRECT_URL = 'https://api.alwaadi.net';
 let alwaadiSessionCache = null;
@@ -387,6 +388,106 @@ const aiChatHistory = new Map(); // آخر 20 رسالة في الذاكرة ب�
 const MAX_AI_HISTORY = 20;
 const processedMsgIds = new Set();
 const GREETED_DOC = 'whatsapp_greeted/all';
+const INBOX_CONTACTS_DOC = 'whatsapp_inbox/contacts';
+
+async function getInboxContacts() {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const res = await fetch(`${baseUrl}/${INBOX_CONTACTS_DOC}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return [];
+    const doc = await res.json();
+    const items = readFsValue(doc.fields?.items);
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveInboxContacts(items) {
+  const token = await getFirestoreAccessToken();
+  const { baseUrl } = getFirebaseConfig();
+  await fetch(`${baseUrl}/${INBOX_CONTACTS_DOC}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { items: toFsValue(items) } }),
+  });
+}
+
+async function getCustomerChatMessages(phone) {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const res = await fetch(
+      `${baseUrl}/whatsapp_chats/${encodeURIComponent(phone)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) return [];
+    const doc = await res.json();
+    const msgs = readFsValue(doc.fields?.messages);
+    return Array.isArray(msgs) ? msgs : [];
+  } catch {
+    return [];
+  }
+}
+
+async function recordWhatsAppChatMessage(phone, senderName, dir, text, type = 'text') {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const nowIso = new Date().toISOString();
+    const chatUrl = `${baseUrl}/whatsapp_chats/${encodeURIComponent(phone)}`;
+    const [chatRes, contacts] = await Promise.all([
+      fetch(chatUrl, { headers: { Authorization: `Bearer ${token}` } }),
+      getInboxContacts(),
+    ]);
+    const chatDoc = chatRes.ok ? await chatRes.json() : {};
+    const existingMsgs = Array.isArray(readFsValue(chatDoc.fields?.messages))
+      ? readFsValue(chatDoc.fields.messages)
+      : [];
+    const msgObj = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      dir,
+      text: String(text || '').slice(0, 2000),
+      type,
+      at: nowIso,
+    };
+    const nextMsgs = [...existingMsgs, msgObj].slice(-1500);
+    await fetch(chatUrl, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          phone: toFsValue(phone),
+          name: toFsValue(senderName || ''),
+          messages: toFsValue(nextMsgs),
+          updatedAt: toFsValue(nowIso),
+        },
+      }),
+    });
+
+    const idx = contacts.findIndex((c) => c && c.phone === phone);
+    const prev = idx >= 0 ? contacts[idx] : {};
+    const updatedContact = {
+      phone,
+      name: senderName || prev.name || phone,
+      lastMessage: String(text || '').slice(0, 120),
+      lastAt: nowIso,
+      lastInboundAt: dir === 'in' ? nowIso : (prev.lastInboundAt || ''),
+      unread: dir === 'in' ? Number(prev.unread || 0) + 1 : 0,
+      blocked: Boolean(prev.blocked),
+    };
+    const nextContacts = [
+      updatedContact,
+      ...contacts.filter((c) => c && c.phone !== phone),
+    ];
+    await saveInboxContacts(nextContacts);
+  } catch (e) {
+    console.warn('[whatsapp-bot] recordWhatsAppChatMessage error:', e?.message || e);
+  }
+}
 
 function base64url(input) {
   return Buffer.from(input)
@@ -1092,7 +1193,17 @@ async function askGemini(userText, senderName, waFrom) {
     },
   ];
 
-  const history = aiChatHistory.get(waFrom) || [];
+  let history = aiChatHistory.get(waFrom) || [];
+  if (history.length === 0) {
+    const dbMsgs = await getCustomerChatMessages(waFrom);
+    history = dbMsgs
+      .filter((m) => m && m.text)
+      .slice(-30)
+      .map((m) => ({
+        role: m.dir === 'in' ? 'user' : 'model',
+        parts: [{ text: String(m.text) }],
+      }));
+  }
   const userTurn = {
     role: 'user',
     parts: [{ text: senderName ? `(${senderName}): ${userText}` : userText }],
@@ -1267,7 +1378,7 @@ async function uploadWhatsAppMedia(phoneId, waToken, pngBuffer, filename = 'rece
   return data?.id || null;
 }
 
-async function sendWaPayload(phoneId, waToken, payload) {
+async function sendWaPayload(phoneId, waToken, payload, logName = '') {
   const graphRes = await fetch(
     `https://graph.facebook.com/v22.0/${encodeURIComponent(phoneId)}/messages`,
     {
@@ -1282,6 +1393,16 @@ async function sendWaPayload(phoneId, waToken, payload) {
   if (!graphRes.ok) {
     const errTxt = await graphRes.text().catch(() => '');
     console.warn('[whatsapp-bot] Graph API error:', graphRes.status, errTxt);
+  } else if (payload?.to) {
+    let outText = '';
+    if (payload.type === 'text') outText = payload.text?.body || '';
+    else if (payload.type === 'image') outText = payload.image?.caption || '[صورة]';
+    else if (payload.type === 'interactive') {
+      outText = payload.interactive?.body?.text || '[قائمة خيارات]';
+    }
+    if (outText) {
+      recordWhatsAppChatMessage(payload.to, logName, 'out', outText, payload.type || 'text').catch(() => {});
+    }
   }
   return graphRes.ok;
 }
@@ -1697,6 +1818,103 @@ export default async function whatsappHandler(req, res) {
   try {
     const body =
       typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+
+    // أوامر لوحة التحكم (صندوق وارد واتساب API)
+    if (body?.adminAction) {
+      if (!(await isAdminAuthorized(req))) {
+        return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      }
+      const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
+      const phoneId = (process.env.WHATSAPP_PHONE_ID || '1219230364616595').trim();
+      const act = String(body.adminAction).trim();
+
+      if (act === 'list_contacts') {
+        const contacts = await getInboxContacts();
+        return res.status(200).json({ ok: true, contacts });
+      }
+
+      if (act === 'get_chat') {
+        const phone = String(body.phone || '').trim();
+        if (!phone) return res.status(400).json({ ok: false, error: 'Missing phone' });
+        const [messages, contacts] = await Promise.all([
+          getCustomerChatMessages(phone),
+          getInboxContacts(),
+        ]);
+        const idx = contacts.findIndex((c) => c && c.phone === phone);
+        if (idx >= 0 && Number(contacts[idx].unread || 0) > 0) {
+          contacts[idx] = { ...contacts[idx], unread: 0 };
+          await saveInboxContacts(contacts).catch(() => {});
+        }
+        return res.status(200).json({
+          ok: true,
+          messages,
+          contact: idx >= 0 ? contacts[idx] : { phone, name: phone },
+        });
+      }
+
+      if (act === 'send_manual') {
+        const phone = String(body.phone || '').trim();
+        const messageText = String(body.text || '').trim();
+        if (!phone || !messageText) {
+          return res.status(400).json({ ok: false, error: 'Missing phone or text' });
+        }
+        if (!waToken || !phoneId) {
+          return res.status(500).json({ ok: false, error: 'WhatsApp credentials missing' });
+        }
+        const ok = await sendWaPayload(
+          phoneId,
+          waToken,
+          {
+            messaging_product: 'whatsapp',
+            to: phone,
+            type: 'text',
+            text: { body: messageText },
+          },
+          ''
+        );
+        if (!ok) {
+          return res.status(502).json({
+            ok: false,
+            error: 'تعذر الإرسال (قد تكون نافذة 24 ساعة انتهت لهذا العميل).',
+          });
+        }
+        return res.status(200).json({ ok: true });
+      }
+
+      if (act === 'toggle_block') {
+        const phone = String(body.phone || '').trim();
+        if (!phone) return res.status(400).json({ ok: false, error: 'Missing phone' });
+        const contacts = await getInboxContacts();
+        const idx = contacts.findIndex((c) => c && c.phone === phone);
+        if (idx === -1) return res.status(404).json({ ok: false, error: 'Contact not found' });
+        const nextBlocked = !Boolean(contacts[idx].blocked);
+        contacts[idx] = { ...contacts[idx], blocked: nextBlocked };
+        await saveInboxContacts(contacts);
+        return res.status(200).json({ ok: true, blocked: nextBlocked });
+      }
+
+      if (act === 'clear_chat') {
+        const phone = String(body.phone || '').trim();
+        if (!phone) return res.status(400).json({ ok: false, error: 'Missing phone' });
+        const token = await getFirestoreAccessToken();
+        const { baseUrl } = getFirebaseConfig();
+        await fetch(`${baseUrl}/whatsapp_chats/${encodeURIComponent(phone)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+        const contacts = await getInboxContacts();
+        const idx = contacts.findIndex((c) => c && c.phone === phone);
+        if (idx >= 0) {
+          contacts[idx] = { ...contacts[idx], lastMessage: '', unread: 0 };
+          await saveInboxContacts(contacts).catch(() => {});
+        }
+        aiChatHistory.delete(phone);
+        return res.status(200).json({ ok: true });
+      }
+
+      return res.status(400).json({ ok: false, error: 'Unknown adminAction' });
+    }
+
     const value = body?.entry?.[0]?.changes?.[0]?.value;
     const msg = value?.messages?.[0];
 
@@ -1739,6 +1957,19 @@ export default async function whatsappHandler(req, res) {
         const firstKey = processedMsgIds.values().next().value;
         processedMsgIds.delete(firstKey);
       }
+    }
+
+    // تسجيل الرسالة الواردة وفحص حالة الحظر
+    const inboundLogText =
+      text ||
+      (interactiveId ? `[اختيار: ${interactiveId}]` : '') ||
+      (msg.type === 'image' ? '[صورة مرسلة]' : msg.type === 'document' ? '[ملف PDF مرسل]' : `[${msg.type}]`);
+    await recordWhatsAppChatMessage(from, senderName, 'in', inboundLogText, msg.type || 'text');
+
+    const contactsList = await getInboxContacts();
+    const contactEntry = contactsList.find((c) => c && c.phone === from);
+    if (contactEntry?.blocked) {
+      return res.status(200).json({ ok: true, blocked: true });
     }
 
     // إظهار علامة "يكتب..." بدون تأخير الرد
