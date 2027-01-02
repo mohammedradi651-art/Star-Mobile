@@ -6,7 +6,208 @@ import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { pushRecentTransaction } from './_customers-directory.js';
-import { callAlwaadiProvider } from './_alwadi.js';
+
+const ALWAADI_DIRECT_URL = 'https://api.alwaadi.net';
+let alwaadiSessionCache = null;
+
+function calculateDaysLeft(expiryStr) {
+  if (!expiryStr || expiryStr === 'غير محدد') return 0;
+  const parsed = new Date(expiryStr);
+  if (Number.isNaN(parsed.getTime())) return 0;
+  const diff = Math.ceil((parsed.getTime() - Date.now()) / 86400000);
+  return diff > 0 ? diff : 0;
+}
+
+function cleanSubscriberName(rawName) {
+  if (typeof rawName !== 'string' || !rawName.trim()) return 'مشترك معروف';
+  return rawName.includes('|') ? rawName.split('|')[1].trim() : rawName.trim();
+}
+
+async function getAlwaadiDirectSession(forceRefresh = false) {
+  if (
+    !forceRefresh &&
+    alwaadiSessionCache &&
+    Date.now() - alwaadiSessionCache.createdAt < 25 * 60 * 1000
+  ) {
+    return alwaadiSessionCache;
+  }
+  const db = String(process.env.ALWAADI_DB || 'alwaadi_DB_19').trim();
+  const login = String(
+    process.env.ALWAADI_USERNAME || process.env.ALWAADI_PARTNER_USER || ''
+  ).trim();
+  const password = String(
+    process.env.ALWAADI_PASSWORD || process.env.ALWAADI_PARTNER_PASS || ''
+  ).trim();
+
+  if (!login || !password) {
+    throw new Error('Missing ALWAADI credentials in env');
+  }
+
+  const resp = await fetch(`${ALWAADI_DIRECT_URL}/web/session/authenticate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Origin: ALWAADI_DIRECT_URL,
+      Referer: `${ALWAADI_DIRECT_URL}/web`,
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'call',
+      params: { db, login, password },
+      id: Date.now(),
+    }),
+  });
+  const setCookie = resp.headers.get('set-cookie') || '';
+  const cookie = setCookie
+    .split(/,(?=[^;]+?=)/)
+    .map((c) => c.split(';')[0].trim())
+    .filter(Boolean)
+    .join('; ');
+  const data = await resp.json();
+  const uid = data?.result?.uid;
+  if (!uid || typeof uid !== 'number') {
+    throw new Error(data?.error?.data?.message || 'فشل تسجيل الدخول في منظومة الوادي');
+  }
+  alwaadiSessionCache = { uid, cookie, createdAt: Date.now() };
+  return alwaadiSessionCache;
+}
+
+async function callAlwaadiDirectKw(model, method, args = [], kwargs = {}, includeUid = false) {
+  const run = async (sess) => {
+    const finalKwargs = includeUid
+      ? { ...kwargs, context: { ...(kwargs.context || {}), uid: sess.uid } }
+      : kwargs;
+    const resp = await fetch(
+      `${ALWAADI_DIRECT_URL}/web/dataset/call_kw/${model}/${method}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: ALWAADI_DIRECT_URL,
+          Referer: `${ALWAADI_DIRECT_URL}/web`,
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(sess.cookie ? { Cookie: sess.cookie } : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'call',
+          params: { model, method, args, kwargs: finalKwargs },
+          id: Date.now(),
+        }),
+      }
+    );
+    const json = await resp.json();
+    if (json?.error) {
+      const msg = String(json.error?.data?.message || json.error?.message || '');
+      const err = new Error(msg || 'Odoo RPC Error');
+      err.isSessionExpired = /session expired|not found|access denied/i.test(msg);
+      throw err;
+    }
+    return json.result;
+  };
+
+  let sess = await getAlwaadiDirectSession();
+  try {
+    return await run(sess);
+  } catch (e) {
+    if (e?.isSessionExpired) {
+      alwaadiSessionCache = null;
+      sess = await getAlwaadiDirectSession(true);
+      return await run(sess);
+    }
+    throw e;
+  }
+}
+
+async function alwadiDirectLookup(cardNumber) {
+  const pageContext = { action: 371, menu_id: 269, allowed_company_ids: [1] };
+  const subscribers = await callAlwaadiDirectKw(
+    'subscribers',
+    'search_read',
+    [[['num_card', '=', cardNumber], ['is_replaced', '=', false]]],
+    {
+      fields: ['id', 'name', 'name_subscriber', 'num_card', 'mobile', 'expiry_date'],
+      limit: 1,
+      context: pageContext,
+    },
+    true
+  );
+  if (Array.isArray(subscribers) && subscribers.length > 0) {
+    const sub = subscribers[0];
+    const expiryDate = sub.expiry_date || 'غير محدد';
+    return {
+      success: true,
+      data: {
+        subscriberId: sub.id,
+        name: cleanSubscriberName(sub.name || sub.name_subscriber),
+        cardNumber: String(sub.num_card || cardNumber).trim(),
+        expiryDate,
+        daysLeft: calculateDaysLeft(expiryDate),
+        mobile: sub.mobile || '',
+        status: 'نشط',
+      },
+    };
+  }
+  const proc = await callAlwaadiDirectKw(
+    'renewal.proces',
+    'search_read',
+    [['|', ['num_card', '=', cardNumber], ['number', '=', cardNumber]]],
+    {
+      fields: ['subscriber', 'expiry_date', 'num_card', 'mobile'],
+      limit: 1,
+      order: 'id desc',
+      context: pageContext,
+    },
+    true
+  );
+  if (Array.isArray(proc) && proc.length > 0) {
+    const item = proc[0];
+    const subId = Array.isArray(item.subscriber) ? item.subscriber[0] : 0;
+    const rawName = Array.isArray(item.subscriber) ? item.subscriber[1] : item.subscriber;
+    const expiryDate = item.expiry_date || 'غير محدد';
+    return {
+      success: true,
+      data: {
+        subscriberId: subId || 0,
+        name: cleanSubscriberName(rawName),
+        cardNumber: String(item.num_card || cardNumber).trim(),
+        expiryDate,
+        daysLeft: calculateDaysLeft(expiryDate),
+        mobile: item.mobile || '',
+        status: 'نشط',
+      },
+    };
+  }
+  return { success: false, data: null };
+}
+
+async function alwadiDirectRenew({ cardNumber, categoryId, subscriberId }) {
+  const createData = {
+    num_card: String(cardNumber).trim(),
+    renewal_categories: parseInt(categoryId, 10),
+  };
+  if (Number(subscriberId) > 0) {
+    createData.subscriber = parseInt(subscriberId, 10);
+  }
+  const createId = await callAlwaadiDirectKw('renewal.proces', 'create', [createData]);
+  if (!createId) {
+    return { success: false, message: 'فشل إنشاء سجل التجديد في منظومة الوادي.' };
+  }
+  let newExpiryDate = '';
+  try {
+    const created = await callAlwaadiDirectKw(
+      'renewal.proces',
+      'read',
+      [[createId]],
+      { fields: ['expiry_date'] }
+    );
+    newExpiryDate = created?.[0]?.expiry_date || '';
+  } catch {}
+  return { success: true, data: { id: createId, newExpiryDate } };
+}
 
 const ALWADI_PACKAGES = [
   { id: 1, title: 'تجديد شهرين', price: 3000 },
@@ -615,9 +816,9 @@ async function executeGeminiTool(name, args, { waFrom, senderName }) {
     if (!cardNumber || !/^\d+$/.test(cardNumber)) {
       return { ok: false, error: 'رقم الكرت غير صحيح.' };
     }
-    const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
-    const sub = lookup?.json?.data;
-    if (!lookup?.json?.success || !sub) {
+    const lookup = await alwadiDirectLookup(cardNumber);
+    const sub = lookup?.data;
+    if (!lookup?.success || !sub) {
       return { ok: false, error: `رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.` };
     }
     return {
@@ -639,9 +840,9 @@ async function executeGeminiTool(name, args, { waFrom, senderName }) {
     if (!cardNumber || !pkg) {
       return { ok: false, error: 'بيانات الكرت أو الفئة غير مكتملة.' };
     }
-    const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
-    const sub = lookup?.json?.data;
-    if (!lookup?.json?.success || !sub) {
+    const lookup = await alwadiDirectLookup(cardNumber);
+    const sub = lookup?.data;
+    if (!lookup?.success || !sub) {
       return { ok: false, error: `رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.` };
     }
     await saveAlwadiSession(waFrom, {
@@ -1184,16 +1385,12 @@ async function payAlwadiWithBankReceipt({ waFrom, senderName, session, receipt }
 
   // تنفيذ التجديد في مزود الوادي
   try {
-    const renewPayload = {
+    const renewRes = await alwadiDirectRenew({
       cardNumber: session.cardNumber,
       categoryId: session.categoryId,
-      requestId,
-      ...(session.subscriberId > 0 ? { subscriberId: session.subscriberId } : {}),
-      ...(session.subscriberName ? { subscriberName: session.subscriberName } : {}),
-      ...(session.mobile ? { mobile: session.mobile } : {}),
-    };
-    const renewRes = await callAlwaadiProvider('/api/v1/renew', renewPayload, requestId);
-    if (renewRes.json?.success) {
+      subscriberId: session.subscriberId,
+    });
+    if (renewRes?.success) {
       return {
         ok: true,
         cardNumber: session.cardNumber,
@@ -1201,11 +1398,11 @@ async function payAlwadiWithBankReceipt({ waFrom, senderName, session, receipt }
         packageTitle: session.packageTitle,
         price: session.packagePrice,
         reference: normRef,
-        newExpiryDate: renewRes.json?.data?.newExpiryDate || renewRes.json?.data?.expiryDate || '',
+        newExpiryDate: renewRes?.data?.newExpiryDate || '',
         dateText: formatYemenDateTime(),
       };
     }
-    throw new Error(renewRes.json?.message || 'فشل التجديد من المزود');
+    throw new Error(renewRes?.message || 'فشل التجديد من المزود');
   } catch (renewErr) {
     // إرجاع الإشعار البنكي إلى متاح إذا فشل التجديد في المزود
     await fetch(`${baseUrl}/bank_incoming_deposits/all?updateMask.fieldPaths=items`, {
@@ -1339,9 +1536,9 @@ export default async function whatsappHandler(req, res) {
           return res.status(200).json({ ok: true });
         }
         try {
-          const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
-          const sub = lookup?.json?.data;
-          if (!lookup?.json?.success || !sub) {
+          const lookup = await alwadiDirectLookup(cardNumber);
+          const sub = lookup?.data;
+          if (!lookup?.success || !sub) {
             await sendAlwadiBackButton(
               phoneId,
               waToken,
