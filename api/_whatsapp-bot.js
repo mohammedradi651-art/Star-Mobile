@@ -4,6 +4,7 @@ import path from 'node:path';
 import jsQR from 'jsqr';
 import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
+import { Resvg } from '@resvg/resvg-js';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { pushRecentTransaction } from './_customers-directory.js';
 
@@ -1022,6 +1023,84 @@ async function sendTypingIndicator(phoneId, waToken, messageId) {
   }
 }
 
+function escapeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function generateAlwadiReceiptPng(payRes) {
+  const daysLeft = payRes.newExpiryDate
+    ? calculateDaysLeft(payRes.newExpiryDate)
+    : 0;
+  const rows = [
+    ['رقم الكرت', payRes.cardNumber || '-'],
+    ['المشترك', payRes.subscriberName || '-'],
+    ['الباقة', payRes.packageTitle || '-'],
+    ['المبلغ', `${Number(payRes.price || 0).toLocaleString('en-US')} ريال`],
+    ['المرجع', payRes.reference || '-'],
+    ['تاريخ التجديد', payRes.dateText || '-'],
+    ['الانتهاء الجديد', payRes.newExpiryDate || '-'],
+    ['الأيام المتبقية', daysLeft ? `${daysLeft} يوم` : '-'],
+  ];
+
+  const rowsSvg = rows
+    .map(([label, val], idx) => {
+      const y = 265 + idx * 62;
+      const bg = idx % 2 === 0 ? '#f8fafc' : '#ffffff';
+      return `
+        <rect x="40" y="${y - 36}" width="520" height="54" rx="10" fill="${bg}" />
+        <text x="540" y="${y}" text-anchor="end" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#475569">${escapeXml(label)}</text>
+        <text x="60" y="${y}" text-anchor="start" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#0f172a">${escapeXml(val)}</text>
+      `;
+    })
+    .join('');
+
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <rect width="600" height="800" fill="#eef2f6" />
+  <rect x="20" y="20" width="560" height="760" rx="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="2" />
+  <rect x="20" y="20" width="560" height="130" rx="24" fill="#0f3d7a" />
+  <rect x="20" y="120" width="560" height="30" fill="#0f3d7a" />
+  <text x="300" y="74" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="800" fill="#ffffff">ستار موبايل - منظومة الوادي</text>
+  <text x="300" y="114" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" fill="#bfdbfe">إيصال تسديد وتجديد كرت</text>
+  <rect x="170" y="170" width="260" height="42" rx="21" fill="#dcfce7" />
+  <text x="300" y="198" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#166534">تم التسديد بنجاح</text>
+  ${rowsSvg}
+  <text x="300" y="758" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" fill="#64748b">شكراً لاختياركم ستار موبايل</text>
+</svg>`;
+
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: 'width', value: 600 },
+  });
+  return resvg.render().asPng();
+}
+
+async function uploadWhatsAppMedia(phoneId, waToken, pngBuffer, filename = 'receipt.png') {
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', 'image/png');
+  form.append('file', new Blob([pngBuffer], { type: 'image/png' }), filename);
+
+  const res = await fetch(
+    `https://graph.facebook.com/v22.0/${encodeURIComponent(phoneId)}/media`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${waToken}` },
+      body: form,
+    }
+  );
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => '');
+    throw new Error(`Media upload failed: ${res.status} ${errTxt}`);
+  }
+  const data = await res.json();
+  return data?.id || null;
+}
+
 async function sendWaPayload(phoneId, waToken, payload) {
   const graphRes = await fetch(
     `https://graph.facebook.com/v22.0/${encodeURIComponent(phoneId)}/messages`,
@@ -1657,6 +1736,9 @@ export default async function whatsappHandler(req, res) {
 
         if (payRes.ok) {
           await clearAlwadiSession(from);
+          const daysLeft = payRes.newExpiryDate
+            ? calculateDaysLeft(payRes.newExpiryDate)
+            : 0;
           const okMsg =
             `تم تسديد وتجديد كرت منظومة الوادي بنجاح.\n\n` +
             `رقم الكرت: ${payRes.cardNumber}\n` +
@@ -1665,13 +1747,33 @@ export default async function whatsappHandler(req, res) {
             `المبلغ: ${Number(payRes.price).toLocaleString('en-US')} ريال\n` +
             `المرجع: ${payRes.reference}\n` +
             (payRes.newExpiryDate ? `الانتهاء الجديد: ${payRes.newExpiryDate}\n` : '') +
+            (daysLeft ? `الأيام المتبقية: ${daysLeft} يوم\n` : '') +
             `التاريخ: ${payRes.dateText}`;
-          await sendWaPayload(phoneId, waToken, {
-            messaging_product: 'whatsapp',
-            to: from,
-            type: 'text',
-            text: { body: okMsg },
-          });
+
+          let sentImage = false;
+          try {
+            const pngBuf = generateAlwadiReceiptPng(payRes);
+            const mediaId = await uploadWhatsAppMedia(phoneId, waToken, pngBuf);
+            if (mediaId) {
+              sentImage = await sendWaPayload(phoneId, waToken, {
+                messaging_product: 'whatsapp',
+                to: from,
+                type: 'image',
+                image: { id: mediaId, caption: okMsg },
+              });
+            }
+          } catch (imgErr) {
+            console.warn('[whatsapp-bot] Receipt image error:', imgErr?.message || imgErr);
+          }
+
+          if (!sentImage) {
+            await sendWaPayload(phoneId, waToken, {
+              messaging_product: 'whatsapp',
+              to: from,
+              type: 'text',
+              text: { body: okMsg },
+            });
+          }
         } else {
           let errMsg = 'تعذر التحقق من الإيصال حالياً.';
           if (payRes.reason === 'already_matched') {
