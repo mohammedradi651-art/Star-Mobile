@@ -866,6 +866,39 @@ async function clearAlwadiSession(waFrom) {
   } catch {}
 }
 
+async function fetchDepositBanksText() {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const res = await fetch(`${baseUrl}/banks/all_banks`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return '';
+    const doc = await res.json();
+    const f = doc.fields || {};
+    const list =
+      readFsValue(f.banksList) || readFsValue(f.banks) || [];
+    if (!Array.isArray(list) || list.length === 0) return '';
+
+    const lines = [];
+    for (const b of list) {
+      if (!b || typeof b !== 'object') continue;
+      const name = String(b.name || b.bankName || '').trim();
+      const acc = String(b.accountNumber || b.account || '').trim();
+      const holder = String(b.accountHolder || b.holderName || '').trim();
+      if (!name || !acc) continue;
+      if (/كريمي|حاسب|مشقاص|عمقي/i.test(name)) {
+        lines.push(
+          `• ${name}${holder ? ` (${holder})` : ''}:\n  \`${acc}\``
+        );
+      }
+    }
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
+}
+
 async function sendAlwadiBackButton(phoneId, waToken, to, text) {
   await sendWaPayload(phoneId, waToken, {
     messaging_product: 'whatsapp',
@@ -1206,12 +1239,14 @@ export default async function whatsappHandler(req, res) {
               packageTitle: pkg.title,
               packagePrice: pkg.price,
             });
+            const banksText = await fetchDepositBanksText();
             await sendAlwadiBackButton(
               phoneId,
               waToken,
               from,
               `تم اختيار: *${pkg.title}* (${pkg.price.toLocaleString('en-US')} ريال) للكرت ${alwadiSession.cardNumber}.\n\n` +
-                `أرسل الآن صورة إيصال التحويل أو ملف PDF أو نص الإشعار بمبلغ ${pkg.price.toLocaleString('en-US')} ريال (بنك الكريمي أو المشقاص) ليتم التسديد فوراً:`
+                (banksText ? `حسابات التحويل المعتمدة:\n${banksText}\n\n` : '') +
+                `أرسل الآن صورة إيصال التحويل أو ملف PDF أو نص الإشعار بمبلغ ${pkg.price.toLocaleString('en-US')} ريال ليتم التسديد فوراً:`
             );
             return res.status(200).json({ ok: true });
           }
