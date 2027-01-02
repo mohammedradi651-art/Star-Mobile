@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import jsQR from 'jsqr';
+import jpeg from 'jpeg-js';
+import { PNG } from 'pngjs';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { pushRecentTransaction } from './_customers-directory.js';
 
@@ -227,10 +230,80 @@ async function downloadWhatsAppMedia(mediaId, waToken) {
   });
   if (!binRes.ok) throw new Error('Failed to download media bytes');
   const arrBuf = await binRes.arrayBuffer();
+  const buffer = Buffer.from(arrBuf);
   return {
-    base64: Buffer.from(arrBuf).toString('base64'),
+    buffer,
+    base64: buffer.toString('base64'),
     mimeType: meta.mime_type || 'image/jpeg',
   };
+}
+
+function decodeQrFromImage(buffer, mimeType) {
+  try {
+    let width = 0;
+    let height = 0;
+    let data = null;
+    const mt = String(mimeType || '').toLowerCase();
+    if (mt.includes('png')) {
+      const png = PNG.sync.read(buffer);
+      width = png.width;
+      height = png.height;
+      data = new Uint8ClampedArray(png.data);
+    } else if (mt.includes('jpeg') || mt.includes('jpg')) {
+      const decoded = jpeg.decode(buffer, { useTArray: true });
+      width = decoded.width;
+      height = decoded.height;
+      data = new Uint8ClampedArray(decoded.data);
+    }
+    if (!data || !width || !height) return null;
+    const code = jsQR(data, width, height);
+    if (!code?.data) return null;
+    const qrStr = String(code.data).trim();
+    console.log('[whatsapp-bot] Decoded QR:', qrStr);
+
+    // محاولة استخراج المرجع والمبلغ من نص الـ QR (قد يكون JSON أو رابط أو أرقام)
+    const parsedFromText = parseDepositFromText(qrStr);
+    if (parsedFromText?.reference) return parsedFromText;
+
+    const numMatch = qrStr.match(/\b(?:\d{1,3}-)?(\d{7,10})\b/);
+    if (numMatch) {
+      return {
+        isReceipt: true,
+        bank: null,
+        reference: normalizeRef(numMatch[1]),
+        amount: null,
+      };
+    }
+  } catch (e) {
+    console.warn('[whatsapp-bot] QR decode error:', e?.message || e);
+  }
+  return null;
+}
+
+function normalizeArabicName(raw) {
+  return String(raw || '')
+    .replace(/[-–_/\\:،,.]/g, ' ')
+    .replace(/بطاقة|بط|رقم|\d+/g, ' ')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u064B-\u065F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function namesMatch(bankSenderRaw, accountNameRaw) {
+  const sNorm = normalizeArabicName(bankSenderRaw);
+  const aNorm = normalizeArabicName(accountNameRaw);
+  if (!sNorm || !aNorm) return false;
+  if (sNorm === aNorm || sNorm.includes(aNorm) || aNorm.includes(sNorm)) {
+    return true;
+  }
+  const sTokens = sNorm.split(' ').filter((w) => w.length >= 2);
+  const aTokens = aNorm.split(' ').filter((w) => w.length >= 2);
+  if (sTokens.length === 0 || aTokens.length === 0) return false;
+  const matches = aTokens.filter((tok) => sTokens.includes(tok));
+  return matches.length >= Math.min(2, aTokens.length);
 }
 
 async function extractReceiptWithGemini(base64Data, mimeType) {
@@ -373,6 +446,19 @@ async function matchAndCreditBankDeposit({
   }
 
   const isMashqas = matchedItem.b === 'm';
+  if (isMashqas) {
+    const bankSender = String(matchedItem.sn || '').trim();
+    if (!namesMatch(bankSender, user.name)) {
+      return {
+        ok: false,
+        reason: 'sender_mismatch',
+        reference: normRef,
+        bankSender: bankSender || 'غير معروف',
+        accountName: user.name || user.phone,
+      };
+    }
+  }
+
   const bankName = isMashqas ? 'المشقاص للصرافة' : 'بنك الكريمي';
   const opId = String(Math.floor(10000000 + Math.random() * 90000000));
   const nowIso = new Date().toISOString();
@@ -688,6 +774,12 @@ function buildDepositReply(result) {
   if (result.reason === 'amount_mismatch') {
     return `المبلغ في السند لا يطابق المبلغ الوارد للبنك للمرجع (${result.reference}). يرجى مراجعة الدعم الفني: 770326828`;
   }
+  if (result.reason === 'sender_mismatch') {
+    return (
+      `عذراً، اسم المرسل في إشعار المشقاص (${result.bankSender}) لا يتطابق مع اسم صاحب الحساب المسجل (${result.accountName}).\n` +
+      `يرجى مراجعة الإدارة لاعتماد الإيداع: 770326828`
+    );
+  }
   if (result.reason === 'not_found') {
     return `لم يتم العثور على إشعار بنكي متاح للمرجع (${result.reference}) حتى الآن. انتظر لحظات حتى يصل إشعار البنك ثم أرسل السند مجدداً، أو تواصل مع الدعم: 770326828`;
   }
@@ -808,6 +900,7 @@ export default async function whatsappHandler(req, res) {
     }
 
     let replyText = '';
+    let sendPlainTextOnly = false;
 
     // 1. فحص السندات (صورة أو PDF) للتغذية الآلية عبر الكريمي والمشقاص
     if (
@@ -825,7 +918,12 @@ export default async function whatsappHandler(req, res) {
         let receipt = caption ? parseDepositFromText(caption) : null;
         if (!receipt && mediaId) {
           const media = await downloadWhatsAppMedia(mediaId, waToken);
-          receipt = await extractReceiptWithGemini(media.base64, media.mimeType);
+          if (msg.type === 'image') {
+            receipt = decodeQrFromImage(media.buffer, media.mimeType);
+          }
+          if (!receipt || !receipt.reference) {
+            receipt = await extractReceiptWithGemini(media.base64, media.mimeType);
+          }
         }
 
         if (receipt && receipt.reference) {
@@ -835,6 +933,7 @@ export default async function whatsappHandler(req, res) {
             receipt,
           });
           replyText = buildDepositReply(matchResult);
+          if (matchResult.ok) sendPlainTextOnly = true;
         } else {
           replyText =
             'لم أتمكن من قراءة رقم المرجع من السند. يرجى إرسال صورة أوضح أو كتابة رقم المرجع والمبلغ نصاً.';
@@ -887,6 +986,7 @@ export default async function whatsappHandler(req, res) {
             receipt: textDeposit,
           });
           replyText = buildDepositReply(matchResult);
+          if (matchResult.ok) sendPlainTextOnly = true;
         } catch (depErr) {
           console.error('[whatsapp-bot] Text deposit error:', depErr?.message || depErr);
           replyText = 'تعذر التحقق من المرجع حالياً. يرجى المحاولة بعد قليل.';
@@ -905,7 +1005,16 @@ export default async function whatsappHandler(req, res) {
       replyText = `أهلاً بك${senderName ? ' ' + senderName : ''} في ستار موبايل. اختر من القائمة أدناه:`;
     }
 
-    await sendMenuWithText(phoneId, waToken, from, replyText);
+    if (sendPlainTextOnly) {
+      await sendWaPayload(phoneId, waToken, {
+        messaging_product: 'whatsapp',
+        to: from,
+        type: 'text',
+        text: { body: replyText },
+      });
+    } else {
+      await sendMenuWithText(phoneId, waToken, from, replyText);
+    }
 
     return res.status(200).json({ ok: true });
   } catch (err) {
