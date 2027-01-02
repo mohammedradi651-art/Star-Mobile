@@ -86,12 +86,12 @@ class FirebaseService {
   }
 
   _formatYemenDate(dateInput, options) {
-    if (typeof window !== 'undefined' && window.yemenTime?.formatDateTime) {
-      return window.yemenTime.formatDateTime(dateInput, options);
-    }
     const d = this._parseYemenDate(dateInput);
     if (!d) return typeof dateInput === 'string' ? dateInput : '';
-    return d.toLocaleString('ar-YE', Object.assign({ timeZone: 'Asia/Aden' }, options || {}));
+    const y = new Date(d.getTime() + 3 * 3600000);
+    const months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    const pad2 = (n) => String(n).padStart(2, '0');
+    return `${y.getUTCDate()}-${months[y.getUTCMonth()]}-${y.getUTCFullYear()} - ${pad2(y.getUTCHours())}:${pad2(y.getUTCMinutes())}:${pad2(y.getUTCSeconds())}`;
   }
 
   _mapUserDoc(doc) {
