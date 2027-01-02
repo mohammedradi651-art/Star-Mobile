@@ -13,6 +13,7 @@ import {
   resolveNotificationTemplate,
   dispatchMatchingServiceNotifications,
 } from './_messages-config.js';
+import { processPendingWhatsAppReceipts } from './_whatsapp-bot.js';
 
 const { projectId: FIREBASE_PROJECT_ID, baseUrl: FIRESTORE_BASE, runQueryUrl: FIRESTORE_RUN_QUERY } = getFirebaseConfig();
 const FCM_CONFIG = getFcmConfig();
@@ -484,6 +485,10 @@ export default async function handler(req, res) {
           value: { stored: k },
         };
       });
+
+      if (result?.stored) {
+        await processPendingWhatsAppReceipts(newEntry).catch(() => null);
+      }
 
       return res.status(200).json({ success: true, ...result });
     }

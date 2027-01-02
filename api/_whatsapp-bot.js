@@ -217,6 +217,148 @@ const ALWADI_PACKAGES = [
   { id: 9, title: 'تجديد سنة كاملة', price: 15000 },
 ];
 const ALWADI_SESSION_TTL_MS = 60 * 60 * 1000; // ساعة كاملة
+const PENDING_RECEIPTS_DOC = 'whatsapp_pending_receipts/all';
+const PENDING_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function savePendingWhatsAppReceipt(entry) {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const url = `${baseUrl}/${PENDING_RECEIPTS_DOC}`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const doc = res.ok ? await res.json() : {};
+    const existing = Array.isArray(readFsValue(doc.fields?.items))
+      ? readFsValue(doc.fields.items)
+      : [];
+    const now = Date.now();
+    const normRef = normalizeRef(entry.ref || '');
+    const filtered = existing.filter(
+      (it) =>
+        it &&
+        typeof it === 'object' &&
+        now - Number(it.createdAt || 0) < PENDING_RECEIPT_TTL_MS &&
+        !(normalizeRef(it.ref) === normRef && it.waFrom === entry.waFrom)
+    );
+    filtered.push({ ...entry, ref: normRef, createdAt: now });
+    await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { items: toFsValue(filtered.slice(-200)) } }),
+    });
+  } catch (e) {
+    console.warn('[whatsapp-bot] savePendingWhatsAppReceipt error:', e?.message || e);
+  }
+}
+
+export async function processPendingWhatsAppReceipts(incomingItem) {
+  if (!incomingItem || Number(incomingItem.st) === 1) return null;
+  const incomingRef = normalizeRef(incomingItem.r || '');
+  if (!incomingRef) return null;
+
+  const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
+  const phoneId = (process.env.WHATSAPP_PHONE_ID || '1219230364616595').trim();
+  const token = await getFirestoreAccessToken();
+  const { baseUrl } = getFirebaseConfig();
+  const url = `${baseUrl}/${PENDING_RECEIPTS_DOC}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) return null;
+  const doc = await res.json();
+  const items = readFsValue(doc.fields?.items);
+  if (!Array.isArray(items) || items.length === 0) return null;
+
+  const now = Date.now();
+  const validItems = items.filter(
+    (it) => it && typeof it === 'object' && now - Number(it.createdAt || 0) < PENDING_RECEIPT_TTL_MS
+  );
+  const idx = validItems.findIndex((it) => {
+    if (normalizeRef(it.ref) !== incomingRef) return false;
+    if (it.bank === 'kuraimi' && incomingItem.b !== 'k') return false;
+    if (it.bank === 'mashqas' && incomingItem.b !== 'm') return false;
+    if (it.amount && Math.abs(Number(it.amount) - Number(incomingItem.a || 0)) >= 0.01) {
+      return false;
+    }
+    return true;
+  });
+
+  if (idx === -1) return null;
+  const pending = validItems[idx];
+  const remaining = validItems.filter((_, i) => i !== idx);
+  await fetch(url, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: { items: toFsValue(remaining) } }),
+  }).catch(() => {});
+
+  if (pending.mode === 'alwadi') {
+    const payRes = await payAlwadiWithBankReceipt({
+      waFrom: pending.waFrom,
+      senderName: pending.senderName,
+      session: pending.session,
+      receipt: { bank: pending.bank || null, reference: incomingRef, amount: pending.amount || null },
+    });
+    if (waToken && phoneId) {
+      if (payRes.ok) {
+        await clearAlwadiSession(pending.waFrom);
+        const daysLeft = payRes.newExpiryDate ? calculateDaysLeft(payRes.newExpiryDate) : 0;
+        const okMsg =
+          `تم تسديد وتجديد كرت منظومة الوادي بنجاح.\n\n` +
+          `رقم الكرت: ${payRes.cardNumber}\n` +
+          `المشترك: ${payRes.subscriberName}\n` +
+          `الباقة: ${payRes.packageTitle}\n` +
+          `المبلغ: ${Number(payRes.price).toLocaleString('en-US')} ريال\n` +
+          `المرجع: ${payRes.reference}\n` +
+          (payRes.newExpiryDate ? `الانتهاء الجديد: ${payRes.newExpiryDate}\n` : '') +
+          (daysLeft ? `الأيام المتبقية: ${daysLeft} يوم\n` : '') +
+          `التاريخ: ${payRes.dateText}`;
+        let sentImg = false;
+        try {
+          const pngBuf = generateAlwadiReceiptPng(payRes);
+          const mediaId = await uploadWhatsAppMedia(phoneId, waToken, pngBuf);
+          if (mediaId) {
+            sentImg = await sendWaPayload(phoneId, waToken, {
+              messaging_product: 'whatsapp',
+              to: pending.waFrom,
+              type: 'image',
+              image: { id: mediaId, caption: okMsg },
+            });
+          }
+        } catch {}
+        if (!sentImg) {
+          await sendWaPayload(phoneId, waToken, {
+            messaging_product: 'whatsapp',
+            to: pending.waFrom,
+            type: 'text',
+            text: { body: okMsg },
+          });
+        }
+      } else {
+        await sendWaPayload(phoneId, waToken, {
+          messaging_product: 'whatsapp',
+          to: pending.waFrom,
+          type: 'text',
+          text: { body: `وصل إشعار البنك للمرجع (${incomingRef}) لكن تعذر تجديد الوادي: ${payRes.message || payRes.reason}` },
+        });
+      }
+    }
+    return payRes;
+  }
+
+  // mode === 'deposit'
+  const depRes = await matchAndCreditBankDeposit({
+    waFrom: pending.waFrom,
+    senderName: pending.senderName,
+    receipt: { bank: pending.bank || null, reference: incomingRef, amount: pending.amount || null },
+  });
+  if (waToken && phoneId) {
+    await sendWaPayload(phoneId, waToken, {
+      messaging_product: 'whatsapp',
+      to: pending.waFrom,
+      type: 'text',
+      text: { body: buildDepositReply(depRes) },
+    });
+  }
+  return depRes;
+}
 
 const greetedUsers = new Map();
 const GREET_TTL_MS = 12 * 60 * 60 * 1000;
@@ -1781,7 +1923,19 @@ export default async function whatsappHandler(req, res) {
           } else if (payRes.reason === 'price_mismatch') {
             errMsg = `مبلغ الإشعار (${payRes.got} ريال) لا يطابق سعر الباقة المطلوبة (${payRes.expected} ريال).`;
           } else if (payRes.reason === 'not_found') {
-            errMsg = `لم يصل إشعار بنكي متاح للمرجع (${payRes.reference}) بعد. انتظر لحظات وحاول مجدداً أو اضغط عودة.`;
+            await savePendingWhatsAppReceipt({
+              mode: 'alwadi',
+              waFrom: from,
+              senderName,
+              bank: receipt.bank || null,
+              ref: payRes.reference,
+              amount: alwadiSession.packagePrice,
+              session: alwadiSession,
+            });
+            await clearAlwadiSession(from);
+            errMsg =
+              `تم استلام طلبك للكرت (${alwadiSession.cardNumber}) والمرجع (${payRes.reference}) وحفظه للمراقبة.\n` +
+              `بمجرد وصول إشعار البنك سيتم التسديد وإرسال الإيصال تلقائياً هنا في واتساب.`;
           } else if (payRes.reason === 'provider_failed') {
             errMsg = `${payRes.message}\nلم يتم خصم سندك، يمكنك المحاولة مجدداً.`;
           }
@@ -1873,8 +2027,23 @@ export default async function whatsappHandler(req, res) {
             senderName,
             receipt,
           });
-          replyText = buildDepositReply(matchResult);
-          if (matchResult.ok) sendPlainTextOnly = true;
+          if (matchResult.reason === 'not_found') {
+            await savePendingWhatsAppReceipt({
+              mode: 'deposit',
+              waFrom: from,
+              senderName,
+              bank: receipt.bank || null,
+              ref: receipt.reference,
+              amount: receipt.amount || null,
+            });
+            replyText =
+              `تم استلام طلبك للمرجع (${receipt.reference}) وحفظه للمراقبة.\n` +
+              `بمجرد وصول إشعار البنك سيتم تغذية حسابك وإبلاغك تلقائياً هنا في واتساب.`;
+            sendPlainTextOnly = true;
+          } else {
+            replyText = buildDepositReply(matchResult);
+            if (matchResult.ok) sendPlainTextOnly = true;
+          }
         } else {
           replyText =
             'لم أتمكن من قراءة رقم المرجع من السند. يرجى إرسال صورة أوضح أو كتابة رقم المرجع والمبلغ نصاً.';
@@ -1926,8 +2095,23 @@ export default async function whatsappHandler(req, res) {
             senderName,
             receipt: textDeposit,
           });
-          replyText = buildDepositReply(matchResult);
-          if (matchResult.ok) sendPlainTextOnly = true;
+          if (matchResult.reason === 'not_found') {
+            await savePendingWhatsAppReceipt({
+              mode: 'deposit',
+              waFrom: from,
+              senderName,
+              bank: receipt.bank || null,
+              ref: receipt.reference,
+              amount: receipt.amount || null,
+            });
+            replyText =
+              `تم استلام طلبك للمرجع (${receipt.reference}) وحفظه للمراقبة.\n` +
+              `بمجرد وصول إشعار البنك سيتم تغذية حسابك وإبلاغك تلقائياً هنا في واتساب.`;
+            sendPlainTextOnly = true;
+          } else {
+            replyText = buildDepositReply(matchResult);
+            if (matchResult.ok) sendPlainTextOnly = true;
+          }
         } catch (depErr) {
           console.error('[whatsapp-bot] Text deposit error:', depErr?.message || depErr);
           replyText = 'تعذر التحقق من المرجع حالياً. يرجى المحاولة بعد قليل.';

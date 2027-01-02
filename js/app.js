@@ -4925,6 +4925,99 @@ class AppController {
     }
   }
 
+  openManualBankDepositModal() {
+    const oldModal = document.getElementById('manualBankDepositModal');
+    if (oldModal) oldModal.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'manualBankDepositModal';
+    modal.className = 'modal-overlay active';
+    modal.style.zIndex = '10050';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:440px; width:92%; border-radius:18px; padding:22px; background:#ffffff; box-shadow:0 20px 50px rgba(15,23,42,0.22);">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:16px;">
+          <h3 style="margin:0; font-size:17px; font-weight:800; color:#0f172a;">
+            <i class="fa-solid fa-plus-circle" style="color:#059669; margin-left:6px;"></i> إضافة إيداع يدوي
+          </h3>
+          <button type="button" onclick="document.getElementById('manualBankDepositModal')?.remove()" style="background:none; border:none; font-size:20px; cursor:pointer; color:#64748b;">&times;</button>
+        </div>
+        <div style="display:grid; gap:12px;">
+          <div>
+            <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px; color:#334155;">البنك / الصرافة</label>
+            <select id="mbdBank" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid #cbd5e1; font-size:13.5px;">
+              <option value="kuraimi">بنك الكريمي</option>
+              <option value="mashqas">المشقاص للصرافة (العمقي)</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px; color:#334155;">رقم المرجع / العملية</label>
+            <input id="mbdRef" type="text" placeholder="مثال: 70264913 أو 252598795" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid #cbd5e1; font-size:13.5px; box-sizing:border-box;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px; color:#334155;">المبلغ (ريال يمني)</label>
+            <input id="mbdAmount" type="number" step="0.01" placeholder="مثال: 3000" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid #cbd5e1; font-size:13.5px; box-sizing:border-box;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:12.5px; font-weight:700; margin-bottom:5px; color:#334155;">اسم المرسل (اختياري)</label>
+            <input id="mbdSender" type="text" placeholder="اسم العميل المرسل" style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid #cbd5e1; font-size:13.5px; box-sizing:border-box;" />
+          </div>
+          <button type="button" id="mbdSubmitBtn" class="btn-primary" style="width:100%; padding:11px; border-radius:10px; font-weight:800; background:#059669; border-color:#059669; margin-top:4px;">
+            حفظ الإيداع وتفعيل المطابقة
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('mbdSubmitBtn').onclick = async () => {
+      const bank = document.getElementById('mbdBank').value;
+      const ref = String(document.getElementById('mbdRef').value || '').trim().replace(/^\d+-/, '');
+      const amount = Number(document.getElementById('mbdAmount').value || 0);
+      const senderName = String(document.getElementById('mbdSender').value || '').trim();
+      if (!ref || !Number.isFinite(amount) || amount <= 0) {
+        window.showToast('يرجى إدخال رقم المرجع والمبلغ بشكل صحيح.', 'error');
+        return;
+      }
+      const btn = document.getElementById('mbdSubmitBtn');
+      btn.disabled = true;
+      btn.textContent = 'جاري الحفظ...';
+      try {
+        const res = await fetch('/api/bank-deposit-webhook', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-session': window.authManager?.getSessionToken?.() || ''
+          },
+          body: JSON.stringify({
+            action: 'incoming_deposit',
+            bank,
+            referenceNumber: ref,
+            operationId: ref,
+            amount,
+            senderName: senderName || 'إضافة يدوية',
+            receivedAt: new Date().toISOString()
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          throw new Error(data?.error || 'فشل حفظ الإيداع');
+        }
+        modal.remove();
+        window.showToast(
+          data.duplicate
+            ? 'هذا المرجع مسجل مسبقاً في مراقبة الإيداعات.'
+            : 'تمت إضافة الإيداع اليدوي بنجاح وتفعيل المطابقة التلقائية.',
+          data.duplicate ? 'info' : 'success'
+        );
+        await this.loadBankMonitorData();
+      } catch (err) {
+        window.showToast(err.message || 'تعذر حفظ الإيداع اليدوي', 'error');
+        btn.disabled = false;
+        btn.textContent = 'حفظ الإيداع وتفعيل المطابقة';
+      }
+    };
+  }
+
   async renderBankDepositsMonitorView() {
     const pageContent = document.getElementById('pageContentContainer');
     if (!pageContent) return;
@@ -4943,6 +5036,9 @@ class AppController {
             <span id="bdListenerDot" style="width:10px; height:10px; border-radius:50%; background:#94a3b8;"></span>
             <span id="bdListenerText">جاري التحقق...</span>
           </div>
+          <button class="btn-primary" onclick="app.openManualBankDepositModal()" style="padding:9px 16px; border-radius:10px; font-weight:700; background:#059669; border-color:#059669;">
+            <i class="fa-solid fa-plus"></i> إضافة إيداع يدوي
+          </button>
           <button class="btn-primary" onclick="app.loadBankMonitorData()" style="padding:9px 18px; border-radius:10px; font-weight:700;">
             <i class="fa-solid fa-rotate"></i> تحديث
           </button>
