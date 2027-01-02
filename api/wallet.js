@@ -2025,6 +2025,42 @@ export default async function handler(req, res) {
       });
     }
 
+    if (action === 'record_deposit_pending') {
+      const item = {
+        id: String(body.id || '').trim(),
+        uid: authUser.uid,
+        customerId: authUser.uid,
+        customerUid: authUser.uid,
+        customerName: String(body.customerName || '').trim(),
+        customerPhone: String(body.customerPhone || '').trim(),
+        t: String(body.t || '').trim(),
+        a: Number(body.a || 0),
+        pb: Number(body.pb || 0),
+        nb: Number(body.nb || 0),
+        d: String(body.d || new Date().toISOString()).trim(),
+        s: 'pending',
+        r: 'قيد الانتظار',
+        readiness: 'قيد الانتظار',
+        net: String(body.net || '').trim(),
+        bankId: String(body.bankId || '').trim(),
+        bankName: String(body.bankName || '').trim(),
+        cat: 'إيداع',
+        type: 'customer_deposit',
+        ph: String(body.ph || body.customerPhone || '').trim(),
+        note: String(body.note || '').trim(),
+        rcpt: String(body.rcpt || '').trim(),
+        referenceNumber: String(body.referenceNumber || body.rcpt || '').trim(),
+      };
+      if (!item.id) {
+        return res.status(400).json({ ok: false, error: 'Missing deposit id' });
+      }
+      await Promise.all([
+        recordPendingTransaction(item).catch(() => null),
+        pushRecentTransaction(item).catch(() => null),
+      ]);
+      return res.status(200).json({ ok: true });
+    }
+
     if (action === 'deduct') {
       const result = await handleDeduct(authUser.uid, body);
       return res.status(200).json(result);
