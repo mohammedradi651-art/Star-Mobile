@@ -4291,6 +4291,9 @@ class FirebaseService {
 
   async approvePendingDepositViaAgent(uid, opId, agentUid, agentName, agentPhone = '') {
     if (!uid || !opId || !agentUid) throw new Error('بيانات الاعتماد غير مكتملة.');
+    if (String(uid).trim() === String(agentUid).trim()) {
+      throw new Error('ممنوع: لا يمكن للوكيل الموافقة على طلب تغذية من رصيده لنفسه.');
+    }
 
     const [userRes, agentRes, hRes] = await Promise.all([
       this._authFetch(`${this.baseUrl}/users/${uid}?key=${this.apiKey}`),

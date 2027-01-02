@@ -1922,7 +1922,7 @@ class AppController {
     modal.className = 'modal-overlay active';
     modal.style.zIndex = '10050';
     modal.innerHTML = `
-      <div class="modal-card" style="max-width:460px; width:92%; border-radius:18px; padding:22px;">
+      <div class="modal-card" style="max-width:460px; width:92%; border-radius:18px; padding:22px; background:#ffffff; box-shadow:0 20px 50px rgba(15,23,42,0.22);">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;">
           <h3 style="margin:0; font-size:16px; font-weight:800; color:var(--text-main);">
             <i class="fa-solid fa-money-bill-transfer" style="color:#10b981; margin-left:6px;"></i>
