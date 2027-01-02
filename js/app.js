@@ -4990,6 +4990,7 @@ class AppController {
           },
           body: JSON.stringify({
             action: 'incoming_deposit',
+            uniqueKey: `${bank}_${ref}`,
             bank,
             referenceNumber: ref,
             operationId: ref,
