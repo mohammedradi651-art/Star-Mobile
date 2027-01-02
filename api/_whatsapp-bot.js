@@ -220,6 +220,29 @@ const ALWADI_SESSION_TTL_MS = 60 * 60 * 1000; // ساعة كاملة
 const PENDING_RECEIPTS_DOC = 'whatsapp_pending_receipts/all';
 const PENDING_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 
+async function hasEverGreeted(waFrom) {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const url = `${baseUrl}/${GREETED_DOC}`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const doc = res.ok ? await res.json() : {};
+    const phones = Array.isArray(readFsValue(doc.fields?.phones))
+      ? readFsValue(doc.fields.phones)
+      : [];
+    if (phones.includes(waFrom)) return true;
+    const next = [...phones, waFrom].slice(-5000);
+    await fetch(url, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { phones: toFsValue(next) } }),
+    }).catch(() => {});
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 async function savePendingWhatsAppReceipt(entry) {
   try {
     const token = await getFirestoreAccessToken();
@@ -360,10 +383,10 @@ export async function processPendingWhatsAppReceipts(incomingItem) {
   return depRes;
 }
 
-const greetedUsers = new Map();
-const GREET_TTL_MS = 12 * 60 * 60 * 1000;
 const aiChatHistory = new Map(); // آخر 20 رسالة في الذاكرة بدون تخزين Firestore
 const MAX_AI_HISTORY = 20;
+const processedMsgIds = new Set();
+const GREETED_DOC = 'whatsapp_greeted/all';
 
 function base64url(input) {
   return Buffer.from(input)
@@ -803,7 +826,8 @@ async function matchAndCreditBankDeposit({
   const isMashqas = matchedItem.b === 'm';
   if (isMashqas) {
     const bankSender = String(matchedItem.sn || '').trim();
-    if (!namesMatch(bankSender, user.name)) {
+    const isManual = !bankSender || bankSender === 'إضافة يدوية';
+    if (!isManual && !namesMatch(bankSender, user.name)) {
       return {
         ok: false,
         reason: 'sender_mismatch',
@@ -852,8 +876,8 @@ async function matchAndCreditBankDeposit({
     cat: 'إيداع',
     type: 'customer_deposit',
     ph: user.phone,
-    note: `تم قبول وتغذية الرصيد تلقائياً عبر واتساب بمبلغ ${depositAmount} ريال عبر ${bankName} (مرجع: ${normRef})`,
-    notes: `تم قبول وتغذية الرصيد تلقائياً عبر واتساب بمبلغ ${depositAmount} ريال عبر ${bankName} (مرجع: ${normRef})`,
+    note: `تم قبول وتغذية الرصيد بنجاح بمبلغ ${depositAmount} ريال عبر ${bankName}`,
+    notes: `تم قبول وتغذية الرصيد بنجاح بمبلغ ${depositAmount} ريال عبر ${bankName}`,
     rcpt: normRef,
   };
   histList.push(txEntry);
