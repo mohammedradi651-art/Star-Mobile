@@ -675,7 +675,7 @@ class AppController {
     }
     return ops.map(op => {
       const statusKey = this.getOperationStatusKey(op);
-      const isDebit = op.direction === 'debit' || op.type === 'customer_withdraw';
+      const isDebit = op.direction === 'debit' || op.type === 'customer_withdraw' || /سحب/i.test(String(op.typeName || op.category || op.network || ''));
       const opId = String(op.id || op.trxId || '').replace(/'/g, "\\'");
       const opUid = String(op.customerId || customerUid || '').replace(/'/g, "\\'");
       const serviceLabel = String(op.network || op.category || op.typeName || '—').trim() || '—';
