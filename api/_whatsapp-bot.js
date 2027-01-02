@@ -6,6 +6,15 @@ import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { getFirebaseConfig, getFcmConfig } from './_env.js';
 import { pushRecentTransaction } from './_customers-directory.js';
+import { callAlwaadiProvider } from './_alwadi.js';
+
+const ALWADI_PACKAGES = [
+  { id: 1, title: 'تجديد شهرين', price: 3000 },
+  { id: 3, title: 'تجديد 4 أشهر', price: 6000 },
+  { id: 7, title: 'تجديد 6 أشهر', price: 9000 },
+  { id: 9, title: 'تجديد سنة كاملة', price: 15000 },
+];
+const ALWADI_SESSION_TTL_MS = 60 * 60 * 1000; // ساعة كاملة
 
 const greetedUsers = new Map();
 const GREET_TTL_MS = 12 * 60 * 60 * 1000;
@@ -706,6 +715,11 @@ async function sendMenuWithText(phoneId, waToken, to, bodyText, { includeDownloa
             title: 'الخدمات الرئيسية',
             rows: [
               {
+                id: 'menu_alwadi',
+                title: 'تسديد منظومة الوادي',
+                description: 'استعلام وتجديد كروت منظومة الوادي بسند بنكي',
+              },
+              {
                 id: 'menu_balance',
                 title: 'الاستعلام عن الرصيد',
                 description: 'معرفة رصيدك الحالي في تطبيق ستار موبايل',
@@ -786,6 +800,244 @@ function buildDepositReply(result) {
   return 'تعذر التحقق من السند حالياً. يرجى التأكد من وضوح الصورة أو إرسال رقم المرجع نصاً.';
 }
 
+function normalizeAlwadiCard(raw) {
+  const ascii = String(raw || '')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/\s+/g, '')
+    .trim();
+  return ascii.replace(/^0/, '');
+}
+
+async function getAlwadiSession(waFrom) {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    const res = await fetch(
+      `${baseUrl}/whatsapp_sessions/${encodeURIComponent(waFrom)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) return null;
+    const doc = await res.json();
+    const f = doc.fields || {};
+    const expiresAt = Number(readFsValue(f.expiresAt) || 0);
+    if (!expiresAt || Date.now() > expiresAt) return null;
+    return {
+      step: String(readFsValue(f.step) || ''),
+      cardNumber: String(readFsValue(f.cardNumber) || ''),
+      subscriberId: Number(readFsValue(f.subscriberId) || 0),
+      subscriberName: String(readFsValue(f.subscriberName) || ''),
+      mobile: String(readFsValue(f.mobile) || ''),
+      categoryId: Number(readFsValue(f.categoryId) || 0),
+      packageTitle: String(readFsValue(f.packageTitle) || ''),
+      packagePrice: Number(readFsValue(f.packagePrice) || 0),
+      expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveAlwadiSession(waFrom, sessionData) {
+  const token = await getFirestoreAccessToken();
+  const { baseUrl } = getFirebaseConfig();
+  const payload = {
+    ...sessionData,
+    expiresAt: Date.now() + ALWADI_SESSION_TTL_MS,
+  };
+  await fetch(`${baseUrl}/whatsapp_sessions/${encodeURIComponent(waFrom)}`, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields: toFsValue(payload).mapValue.fields }),
+  });
+}
+
+async function clearAlwadiSession(waFrom) {
+  try {
+    const token = await getFirestoreAccessToken();
+    const { baseUrl } = getFirebaseConfig();
+    await fetch(`${baseUrl}/whatsapp_sessions/${encodeURIComponent(waFrom)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {}
+}
+
+async function sendAlwadiBackButton(phoneId, waToken, to, text) {
+  await sendWaPayload(phoneId, waToken, {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      body: { text },
+      action: {
+        buttons: [
+          {
+            type: 'reply',
+            reply: { id: 'alwadi_back', title: 'عودة للقائمة الرئيسية' },
+          },
+        ],
+      },
+    },
+  });
+}
+
+async function sendAlwadiPackagesList(phoneId, waToken, to, subInfo) {
+  const bodyText =
+    `بيانات الكرت (${subInfo.cardNumber}):\n` +
+    `المشترك: ${subInfo.subscriberName || '-'}\n` +
+    `الحالة: ${subInfo.status || '-'}\n` +
+    `تاريخ الانتهاء: ${subInfo.expiryDate || '-'}\n` +
+    `الأيام المتبقية: ${subInfo.daysLeft ?? 0}\n\n` +
+    `اختر فئة التجديد المطلوبة:`;
+
+  await sendWaPayload(phoneId, waToken, {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      header: { type: 'text', text: 'منظومة الوادي - اختيار الفئة' },
+      body: { text: bodyText },
+      action: {
+        button: 'اختر الفئة',
+        sections: [
+          {
+            title: 'باقات التجديد',
+            rows: [
+              ...ALWADI_PACKAGES.map((p) => ({
+                id: `alwadi_pkg_${p.id}`,
+                title: p.title,
+                description: `${p.price.toLocaleString('en-US')} ريال يمني`,
+              })),
+              {
+                id: 'alwadi_back',
+                title: 'عودة للقائمة الرئيسية',
+                description: 'الخروج من تسديد منظومة الوادي',
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+}
+
+async function payAlwadiWithBankReceipt({ waFrom, senderName, session, receipt }) {
+  const normRef = normalizeRef(receipt?.reference || '');
+  if (!normRef) return { ok: false, reason: 'missing_ref' };
+
+  const token = await getFirestoreAccessToken();
+  const { projectId, baseUrl } = getFirebaseConfig();
+  const bankDocUrl = `${baseUrl}/bank_incoming_deposits/all`;
+  const bankRes = await fetch(bankDocUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!bankRes.ok) throw new Error('Failed to fetch bank_incoming_deposits');
+  const bankDoc = await bankRes.json();
+  const compactItems = readFsValue(bankDoc.fields?.items) || [];
+  if (!Array.isArray(compactItems)) return { ok: false, reason: 'not_found', reference: normRef };
+
+  const candidateIdx = compactItems.findIndex((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const itemRef = normalizeRef(item.r || '');
+    const refMatch =
+      (itemRef && itemRef === normRef) ||
+      item.k === `k_${normRef}` ||
+      item.k === `m_${normRef}`;
+    if (!refMatch) return false;
+    if (receipt.bank === 'kuraimi' && item.b !== 'k') return false;
+    if (receipt.bank === 'mashqas' && item.b !== 'm') return false;
+    return true;
+  });
+
+  if (candidateIdx === -1) return { ok: false, reason: 'not_found', reference: normRef };
+  const matchedItem = compactItems[candidateIdx];
+  if (Number(matchedItem.st) === 1) return { ok: false, reason: 'already_matched', reference: normRef };
+
+  const depositAmount = Number(matchedItem.a || 0);
+  if (Math.abs(depositAmount - Number(session.packagePrice)) >= 0.01) {
+    return {
+      ok: false,
+      reason: 'price_mismatch',
+      reference: normRef,
+      expected: session.packagePrice,
+      got: depositAmount,
+    };
+  }
+
+  const requestId = `WA-ALWADI-${Date.now()}-${session.cardNumber}`;
+  const updatedCompactItems = [...compactItems];
+  updatedCompactItems[candidateIdx] = {
+    ...matchedItem,
+    st: 1,
+    mu: `الوادي (${session.cardNumber}) - ${session.subscriberName || senderName || waFrom}`,
+    mr: requestId,
+  };
+
+  // قفل الإشعار البنكي أولاً بمعاملة ذرية لمنع التكرار
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
+  const lockRes = await fetch(commitUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `projects/${projectId}/databases/(default)/documents/bank_incoming_deposits/all`,
+            fields: { items: toFsValue(updatedCompactItems) },
+          },
+          updateMask: { fieldPaths: ['items'] },
+          currentDocument: bankDoc.updateTime ? { updateTime: bankDoc.updateTime } : { exists: true },
+        },
+      ],
+    }),
+  });
+  if (!lockRes.ok) throw new Error('Failed to lock bank deposit');
+
+  // تنفيذ التجديد في مزود الوادي
+  try {
+    const renewPayload = {
+      cardNumber: session.cardNumber,
+      categoryId: session.categoryId,
+      requestId,
+      ...(session.subscriberId > 0 ? { subscriberId: session.subscriberId } : {}),
+      ...(session.subscriberName ? { subscriberName: session.subscriberName } : {}),
+      ...(session.mobile ? { mobile: session.mobile } : {}),
+    };
+    const renewRes = await callAlwaadiProvider('/api/v1/renew', renewPayload, requestId);
+    if (renewRes.json?.success) {
+      return {
+        ok: true,
+        cardNumber: session.cardNumber,
+        subscriberName: session.subscriberName,
+        packageTitle: session.packageTitle,
+        price: session.packagePrice,
+        reference: normRef,
+        newExpiryDate: renewRes.json?.data?.newExpiryDate || renewRes.json?.data?.expiryDate || '',
+        dateText: formatYemenDateTime(),
+      };
+    }
+    throw new Error(renewRes.json?.message || 'فشل التجديد من المزود');
+  } catch (renewErr) {
+    // إرجاع الإشعار البنكي إلى متاح إذا فشل التجديد في المزود
+    await fetch(`${baseUrl}/bank_incoming_deposits/all?updateMask.fieldPaths=items`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { items: toFsValue(compactItems) } }),
+    }).catch(() => {});
+    return {
+      ok: false,
+      reason: 'provider_failed',
+      message: renewErr?.message || 'تعذر تنفيذ التجديد من المزود حالياً.',
+    };
+  }
+}
+
 export default async function whatsappHandler(req, res) {
   if (req.method === 'GET') {
     if (String(req.query?.logo || '') === '1') {
@@ -836,6 +1088,11 @@ export default async function whatsappHandler(req, res) {
       msg.type === 'interactive' && msg.interactive?.type === 'list_reply'
         ? String(msg.interactive.list_reply?.id || '').trim()
         : '';
+    const buttonReplyId =
+      msg.type === 'interactive' && msg.interactive?.type === 'button_reply'
+        ? String(msg.interactive.button_reply?.id || '').trim()
+        : '';
+    const interactiveId = listReplyId || buttonReplyId;
 
     const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
     const phoneId = (
@@ -849,6 +1106,199 @@ export default async function whatsappHandler(req, res) {
 
     // إظهار علامة "يكتب..." + قراءة الرسالة فوراً
     await sendTypingIndicator(phoneId, waToken, msg.id);
+
+    // زر العودة أو إلغاء جلسة منظومة الوادي
+    if (
+      interactiveId === 'alwadi_back' ||
+      /^(عودة|رجوع|الغاء|إلغاء|خروج)$/i.test(text)
+    ) {
+      await clearAlwadiSession(from);
+      await sendMenuWithText(
+        phoneId,
+        waToken,
+        from,
+        'تمت العودة إلى القائمة الرئيسية. اختر الخدمة المطلوبة:'
+      );
+      return res.status(200).json({ ok: true });
+    }
+
+    // بدء جلسة منظومة الوادي (خارج نطاق التطبيق - لمدة ساعة)
+    if (interactiveId === 'menu_alwadi') {
+      await saveAlwadiSession(from, { step: 'awaiting_card' });
+      await sendAlwadiBackButton(
+        phoneId,
+        waToken,
+        from,
+        'أهلاً بك في خدمة تسديد كروت منظومة الوادي.\nأدخل رقم الكرت للاستعلام:'
+      );
+      return res.status(200).json({ ok: true });
+    }
+
+    // التحقق من وجود جلسة نشطة لمنظومة الوادي (مدتها ساعة)
+    const alwadiSession = await getAlwadiSession(from);
+    if (alwadiSession) {
+      if (alwadiSession.step === 'awaiting_card' && text) {
+        const cardNumber = normalizeAlwadiCard(text);
+        if (!cardNumber || !/^\d+$/.test(cardNumber)) {
+          await sendAlwadiBackButton(
+            phoneId,
+            waToken,
+            from,
+            'يرجى إدخال رقم كرت صحيح (أرقام فقط):'
+          );
+          return res.status(200).json({ ok: true });
+        }
+        try {
+          const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
+          const sub = lookup?.json?.data;
+          if (!lookup?.json?.success || !sub) {
+            await sendAlwadiBackButton(
+              phoneId,
+              waToken,
+              from,
+              `عذراً، رقم الكرت (${cardNumber}) غير موجود في منظومة الوادي.\nأدخل رقم كرت آخر أو اضغط عودة:`
+            );
+            return res.status(200).json({ ok: true });
+          }
+          const subInfo = {
+            cardNumber: String(sub.cardNumber || cardNumber).trim(),
+            subscriberId: Number(sub.subscriberId || 0),
+            subscriberName: String(sub.name || '').trim(),
+            mobile: String(sub.mobile || '').trim(),
+            expiryDate: String(sub.expiryDate || '').trim(),
+            daysLeft: sub.daysLeft ?? 0,
+            status: String(sub.status || '').trim(),
+          };
+          await saveAlwadiSession(from, {
+            step: 'awaiting_package',
+            ...subInfo,
+          });
+          await sendAlwadiPackagesList(phoneId, waToken, from, subInfo);
+          return res.status(200).json({ ok: true });
+        } catch {
+          await sendAlwadiBackButton(
+            phoneId,
+            waToken,
+            from,
+            'تعذر الاستعلام من منظومة الوادي حالياً. حاول مجدداً أو اضغط عودة:'
+          );
+          return res.status(200).json({ ok: true });
+        }
+      }
+
+      if (alwadiSession.step === 'awaiting_package') {
+        if (interactiveId.startsWith('alwadi_pkg_')) {
+          const pkgId = Number(interactiveId.replace('alwadi_pkg_', ''));
+          const pkg = ALWADI_PACKAGES.find((p) => p.id === pkgId);
+          if (pkg) {
+            await saveAlwadiSession(from, {
+              ...alwadiSession,
+              step: 'awaiting_receipt',
+              categoryId: pkg.id,
+              packageTitle: pkg.title,
+              packagePrice: pkg.price,
+            });
+            await sendAlwadiBackButton(
+              phoneId,
+              waToken,
+              from,
+              `تم اختيار: *${pkg.title}* (${pkg.price.toLocaleString('en-US')} ريال) للكرت ${alwadiSession.cardNumber}.\n\n` +
+                `أرسل الآن صورة إيصال التحويل أو ملف PDF أو نص الإشعار بمبلغ ${pkg.price.toLocaleString('en-US')} ريال (بنك الكريمي أو المشقاص) ليتم التسديد فوراً:`
+            );
+            return res.status(200).json({ ok: true });
+          }
+        }
+        await sendAlwadiPackagesList(phoneId, waToken, from, {
+          cardNumber: alwadiSession.cardNumber,
+          subscriberName: alwadiSession.subscriberName,
+          expiryDate: '',
+          daysLeft: 0,
+          status: '',
+        });
+        return res.status(200).json({ ok: true });
+      }
+
+      if (alwadiSession.step === 'awaiting_receipt') {
+        let receipt = null;
+        if (
+          msg.type === 'image' ||
+          (msg.type === 'document' &&
+            String(msg.document?.mime_type || '').toLowerCase() === 'application/pdf')
+        ) {
+          const mediaId = msg.type === 'image' ? msg.image?.id : msg.document?.id;
+          const caption = String(
+            msg.type === 'image' ? msg.image?.caption || '' : msg.document?.caption || ''
+          ).trim();
+          receipt = caption ? parseDepositFromText(caption) : null;
+          if (!receipt && mediaId) {
+            const media = await downloadWhatsAppMedia(mediaId, waToken);
+            if (msg.type === 'image') {
+              receipt = decodeQrFromImage(media.buffer, media.mimeType);
+            }
+            if (!receipt || !receipt.reference) {
+              receipt = await extractReceiptWithGemini(media.base64, media.mimeType);
+            }
+          }
+        } else if (text) {
+          receipt = parseDepositFromText(text);
+          if (!receipt) {
+            const bareRef = text.match(/^(?:\d{1,3}-)?(\d{6,12})$/);
+            if (bareRef) {
+              receipt = { isReceipt: true, bank: null, reference: normalizeRef(bareRef[1]), amount: null };
+            }
+          }
+        }
+
+        if (!receipt || !receipt.reference) {
+          await sendAlwadiBackButton(
+            phoneId,
+            waToken,
+            from,
+            'لم أتمكن من قراءة رقم المرجع من السند. أرسل صورة الإيصال الكاملة أو اكتب رقم المرجع نصاً:'
+          );
+          return res.status(200).json({ ok: true });
+        }
+
+        const payRes = await payAlwadiWithBankReceipt({
+          waFrom: from,
+          senderName,
+          session: alwadiSession,
+          receipt,
+        });
+
+        if (payRes.ok) {
+          await clearAlwadiSession(from);
+          const okMsg =
+            `تم تسديد وتجديد كرت منظومة الوادي بنجاح.\n\n` +
+            `رقم الكرت: ${payRes.cardNumber}\n` +
+            `المشترك: ${payRes.subscriberName}\n` +
+            `الباقة: ${payRes.packageTitle}\n` +
+            `المبلغ: ${Number(payRes.price).toLocaleString('en-US')} ريال\n` +
+            `المرجع: ${payRes.reference}\n` +
+            (payRes.newExpiryDate ? `الانتهاء الجديد: ${payRes.newExpiryDate}\n` : '') +
+            `التاريخ: ${payRes.dateText}`;
+          await sendWaPayload(phoneId, waToken, {
+            messaging_product: 'whatsapp',
+            to: from,
+            type: 'text',
+            text: { body: okMsg },
+          });
+        } else {
+          let errMsg = 'تعذر التحقق من الإيصال حالياً.';
+          if (payRes.reason === 'already_matched') {
+            errMsg = `السند/المرجع (${payRes.reference}) مستخدم مسبقاً ولا يمكن تكراره.`;
+          } else if (payRes.reason === 'price_mismatch') {
+            errMsg = `مبلغ الإشعار (${payRes.got} ريال) لا يطابق سعر الباقة المطلوبة (${payRes.expected} ريال).`;
+          } else if (payRes.reason === 'not_found') {
+            errMsg = `لم يصل إشعار بنكي متاح للمرجع (${payRes.reference}) بعد. انتظر لحظات وحاول مجدداً أو اضغط عودة.`;
+          } else if (payRes.reason === 'provider_failed') {
+            errMsg = `${payRes.message}\nلم يتم خصم سندك، يمكنك المحاولة مجدداً.`;
+          }
+          await sendAlwadiBackButton(phoneId, waToken, from, errMsg);
+        }
+        return res.status(200).json({ ok: true });
+      }
+    }
 
     const now = Date.now();
     const lastGreet = greetedUsers.get(from) || 0;

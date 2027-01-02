@@ -12,7 +12,7 @@ function getProviderConfig() {
   };
 }
 
-async function callAlwaadiProvider(path, payload, idempotencyKey) {
+export async function callAlwaadiProvider(path, payload, idempotencyKey) {
   const { baseUrl, apiKey, apiSecret, partnerUser, partnerPass } = getProviderConfig();
   if (!baseUrl || !apiKey || !apiSecret) {
     return { configured: false };
