@@ -8025,34 +8025,43 @@ class AppController {
     const bgHeader = dark ? '#202c33' : '#f0f2f5';
     const bgChat = dark ? '#0b141a' : '#efeae2';
     const bgInput = dark ? '#2a3942' : '#ffffff';
-    const borderCol = dark ? '#222e35' : '#e2e8f0';
+    const borderCol = dark ? '#222e35' : '#d1d7db';
     const textMain = dark ? '#e9edef' : '#111b21';
     const textMuted = dark ? '#8696a0' : '#667781';
+    const doodleOpacity = dark ? '0.06' : '0.08';
+    const doodleFill = dark ? '%23ffffff' : '%23000000';
+    const doodleSvg = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='${doodleFill}' stroke-opacity='${doodleOpacity}' stroke-width='1.5'%3E%3Ccircle cx='22' cy='24' r='8'/%3E%3Cpath d='M65 18l10 16H55z'/%3E%3Crect x='88' y='68' width='16' height='16' rx='4'/%3E%3Cpath d='M18 82c6-8 14-8 20 0'/%3E%3Cpath d='M92 22c4 0 8 4 8 8s-4 8-8 8'/%3E%3C/g%3E%3C/svg%3E`;
 
     pageContent.innerHTML = `
-      <div style="display:flex; height:calc(100vh - 96px); min-height:560px; border-radius:14px; overflow:hidden; border:1px solid ${borderCol}; background:${bgMain}; color:${textMain}; font-family:inherit;">
+      <div id="waWebRoot" style="display:flex; height:calc(100vh - 76px); min-height:580px; margin:-16px; border-top:1px solid ${borderCol}; overflow:hidden; background:${bgMain}; color:${textMain}; font-family:'Segoe UI',Tahoma,Arial,sans-serif;">
         <!-- القائمة الجانبية (العملاء) -->
-        <div style="width:340px; min-width:280px; border-left:1px solid ${borderCol}; background:${bgSidebar}; display:flex; flex-direction:column;">
-          <div style="padding:12px 16px; background:${bgHeader}; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid ${borderCol};">
+        <div style="width:360px; min-width:300px; border-left:1px solid ${borderCol}; background:${bgSidebar}; display:flex; flex-direction:column;">
+          <div style="padding:10px 16px; height:59px; box-sizing:border-box; background:${bgHeader}; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid ${borderCol};">
             <div style="display:flex; align-items:center; gap:10px;">
-              <i class="fa-brands fa-whatsapp" style="color:#25d366; font-size:22px;"></i>
-              <span style="font-weight:800; font-size:15px;">واتساب API</span>
+              <i class="fa-brands fa-whatsapp" style="color:#25d366; font-size:24px;"></i>
+              <span style="font-weight:700; font-size:17px; letter-spacing:0;">WhatsApp</span>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <button type="button" onclick="app.toggleWhatsAppTheme()" title="تبديل المظهر (فاتح / داكن)" style="background:none; border:1px solid ${borderCol}; color:${textMain}; border-radius:8px; padding:5px 9px; cursor:pointer; font-size:12px;">
-                <i class="fa-solid ${dark ? 'fa-sun' : 'fa-moon'}"></i> ${dark ? 'فاتح' : 'داكن'}
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button type="button" onclick="app.toggleWhatsAppTheme()" title="تبديل المظهر (فاتح / داكن)" style="background:none; border:none; color:${textMuted}; border-radius:50%; width:34px; height:34px; cursor:pointer; font-size:15px; display:flex; align-items:center; justify-content:center;">
+                <i class="fa-solid ${dark ? 'fa-sun' : 'fa-moon'}"></i>
               </button>
-              <button type="button" onclick="app.loadWhatsAppContacts()" title="تحديث" style="background:none; border:none; color:${textMuted}; cursor:pointer; font-size:15px;">
+              <button type="button" onclick="const r=document.getElementById('waWebRoot'); if(r){ if(!document.fullscreenElement){r.requestFullscreen?.();}else{document.exitFullscreen?.();} }" title="ملء الشاشة" style="background:none; border:none; color:${textMuted}; border-radius:50%; width:34px; height:34px; cursor:pointer; font-size:14px; display:flex; align-items:center; justify-content:center;">
+                <i class="fa-solid fa-expand"></i>
+              </button>
+              <button type="button" onclick="app.loadWhatsAppContacts()" title="تحديث" style="background:none; border:none; color:${textMuted}; border-radius:50%; width:34px; height:34px; cursor:pointer; font-size:14px; display:flex; align-items:center; justify-content:center;">
                 <i class="fa-solid fa-rotate"></i>
               </button>
             </div>
           </div>
-          <div style="padding:8px 12px; border-bottom:1px solid ${borderCol};">
-            <input id="waSearchInput" type="text" value="${this.escapeHtml(this._waSearch)}" oninput="app._waSearch=this.value; app.paintWhatsAppContacts();" placeholder="ابحث بالاسم أو الرقم..." style="width:100%; padding:8px 12px; border-radius:8px; border:none; background:${bgHeader}; color:${textMain}; font-size:13px; box-sizing:border-box; outline:none;" />
+          <div style="padding:8px 12px 10px; border-bottom:1px solid ${borderCol};">
+            <div style="display:flex; align-items:center; gap:10px; background:${bgHeader}; border-radius:8px; padding:0 12px; height:36px;">
+              <i class="fa-solid fa-magnifying-glass" style="color:${textMuted}; font-size:13px;"></i>
+              <input id="waSearchInput" type="text" value="${this.escapeHtml(this._waSearch)}" oninput="app._waSearch=this.value; app.paintWhatsAppContacts();" placeholder="البحث عن دردشة..." style="width:100%; border:none; background:transparent; color:${textMain}; font-size:13px; outline:none;" />
+            </div>
             <div style="display:flex; gap:6px; margin-top:8px;">
-              <button type="button" onclick="app._waFilter='all'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'all' ? '#00a884' : bgHeader}; color:${this._waFilter === 'all' ? '#fff' : textMuted};">الكل</button>
-              <button type="button" onclick="app._waFilter='unread'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'unread' ? '#00a884' : bgHeader}; color:${this._waFilter === 'unread' ? '#fff' : textMuted};">غير مقروء</button>
-              <button type="button" onclick="app._waFilter='blocked'; app.paintWhatsAppContacts();" style="flex:1; padding:5px; border-radius:999px; border:none; cursor:pointer; font-size:11.5px; font-weight:700; background:${this._waFilter === 'blocked' ? '#ef4444' : bgHeader}; color:${this._waFilter === 'blocked' ? '#fff' : textMuted};">المحظورين</button>
+              <button type="button" onclick="app._waFilter='all'; app.renderWhatsAppFilterBtns(); app.paintWhatsAppContacts();" data-wafilter="all" style="padding:5px 12px; border-radius:999px; border:none; cursor:pointer; font-size:12px; font-weight:600; background:${this._waFilter === 'all' ? (dark ? '#0a332c' : '#e7fce3') : bgHeader}; color:${this._waFilter === 'all' ? '#00a884' : textMuted};">الكل</button>
+              <button type="button" onclick="app._waFilter='unread'; app.renderWhatsAppFilterBtns(); app.paintWhatsAppContacts();" data-wafilter="unread" style="padding:5px 12px; border-radius:999px; border:none; cursor:pointer; font-size:12px; font-weight:600; background:${this._waFilter === 'unread' ? (dark ? '#0a332c' : '#e7fce3') : bgHeader}; color:${this._waFilter === 'unread' ? '#00a884' : textMuted};">غير مقروء</button>
+              <button type="button" onclick="app._waFilter='blocked'; app.renderWhatsAppFilterBtns(); app.paintWhatsAppContacts();" data-wafilter="blocked" style="padding:5px 12px; border-radius:999px; border:none; cursor:pointer; font-size:12px; font-weight:600; background:${this._waFilter === 'blocked' ? 'rgba(239,68,68,0.18)' : bgHeader}; color:${this._waFilter === 'blocked' ? '#ef4444' : textMuted};">المحظورين</button>
             </div>
           </div>
           <div id="waContactsList" style="flex:1; overflow-y:auto;">
@@ -8061,22 +8070,39 @@ class AppController {
         </div>
 
         <!-- نافذة المحادثة -->
-        <div style="flex:1; display:flex; flex-direction:column; background:${bgChat};">
-          <div id="waChatHeader" style="padding:12px 18px; background:${bgHeader}; border-bottom:1px solid ${borderCol}; display:flex; align-items:center; justify-content:space-between; min-height:58px;">
+        <div style="flex:1; display:flex; flex-direction:column; background-color:${bgChat}; background-image:url(\"${doodleSvg}\");">
+          <div id="waChatHeader" style="padding:10px 16px; height:59px; box-sizing:border-box; background:${bgHeader}; border-bottom:1px solid ${borderCol}; display:flex; align-items:center; justify-content:space-between;">
             <span style="color:${textMuted}; font-size:13.5px;">اختر محادثة من القائمة لعرضها والرد عليها</span>
           </div>
-          <div id="waChatMessages" style="flex:1; overflow-y:auto; padding:18px 24px; display:flex; flex-direction:column; gap:8px;">
+          <div id="waChatMessages" style="flex:1; overflow-y:auto; padding:16px 48px; display:flex; flex-direction:column; gap:4px;">
           </div>
           <div id="waChatComposer" style="padding:10px 16px; background:${bgHeader}; border-top:1px solid ${borderCol}; display:none; align-items:center; gap:10px;">
-            <input id="waReplyInput" type="text" onkeydown="if(event.key==='Enter'){app.sendWhatsAppManualReply();}" placeholder="اكتب رسالتك للرد اليدوي..." style="flex:1; padding:11px 14px; border-radius:10px; border:none; background:${bgInput}; color:${textMain}; font-size:13.5px; outline:none;" />
-            <button type="button" id="waSendBtn" onclick="app.sendWhatsAppManualReply()" style="background:#00a884; color:#fff; border:none; border-radius:10px; padding:10px 18px; font-weight:800; cursor:pointer;">
-              <i class="fa-solid fa-paper-plane"></i> إرسال
+            <input id="waReplyInput" type="text" onkeydown="if(event.key==='Enter'){app.sendWhatsAppManualReply();}" placeholder="اكتب رسالة" style="flex:1; padding:10px 14px; border-radius:8px; border:none; background:${bgInput}; color:${textMain}; font-size:14px; outline:none;" />
+            <button type="button" id="waSendBtn" onclick="app.sendWhatsAppManualReply()" style="background:none; color:${textMuted}; border:none; width:40px; height:40px; border-radius:50%; font-size:18px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+              <i class="fa-solid fa-paper-plane" style="color:#00a884;"></i>
             </button>
           </div>
         </div>
       </div>
     `;
     await this.loadWhatsAppContacts();
+  }
+
+  renderWhatsAppFilterBtns() {
+    const dark = this._waTheme === 'dark';
+    const bgHeader = dark ? '#202c33' : '#f0f2f5';
+    const textMuted = dark ? '#8696a0' : '#667781';
+    document.querySelectorAll('[data-wafilter]').forEach(btn => {
+      const f = btn.getAttribute('data-wafilter');
+      const active = f === this._waFilter;
+      if (f === 'blocked') {
+        btn.style.background = active ? 'rgba(239,68,68,0.18)' : bgHeader;
+        btn.style.color = active ? '#ef4444' : textMuted;
+      } else {
+        btn.style.background = active ? (dark ? '#0a332c' : '#e7fce3') : bgHeader;
+        btn.style.color = active ? '#00a884' : textMuted;
+      }
+    });
   }
 
   toggleWhatsAppTheme() {
@@ -8214,21 +8240,15 @@ class AppController {
 
       const inBubbleBg = dark ? '#202c33' : '#ffffff';
       const outBubbleBg = dark ? '#005c4b' : '#d9fdd3';
+      const timeColor = dark ? 'rgba(233,237,239,0.6)' : 'rgba(17,27,33,0.55)';
       msgsEl.innerHTML = this._waMessages.length === 0
         ? `<div style="text-align:center; padding:40px; color:${textMuted};">لا توجد رسائل في هذه المحادثة</div>`
         : this._waMessages.map(m => {
             const isOut = m.dir === 'out';
-            const tStr = m.at ? new Date(m.at).toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit' }) : '';
-            return `
-              <div style="display:flex; justify-content:${isOut ? 'flex-start' : 'flex-end'};">
-                <div style="max-width:72%; padding:8px 12px; border-radius:10px; background:${isOut ? outBubbleBg : inBubbleBg}; color:${textMain}; font-size:13.5px; line-height:1.55; white-space:pre-wrap; box-shadow:0 1px 1px rgba(0,0,0,0.08);">
-                  ${this.escapeHtml(m.text)}
-                  <div style="font-size:10.5px; color:${textMuted}; text-align:left; margin-top:4px;">
-                    ${this.escapeHtml(tStr)} ${isOut ? '<i class="fa-solid fa-check-double" style="color:#53bdeb;"></i>' : ''}
-                  </div>
-                </div>
-              </div>
-            `;
+            const tStr = m.at ? new Date(m.at).toLocaleTimeString('ar-YE', { hour: 'numeric', minute: '2-digit' }) : '';
+            const cleanText = this.escapeHtml(String(m.text || '').trim());
+            const radius = isOut ? '0 8px 8px 8px' : '8px 0 8px 8px';
+            return `<div style="display:flex; justify-content:${isOut ? 'flex-start' : 'flex-end'}; margin-bottom:2px;"><div style="max-width:65%; width:fit-content; padding:6px 10px 6px 10px; border-radius:${radius}; background:${isOut ? outBubbleBg : inBubbleBg}; color:${textMain}; font-size:14.2px; line-height:1.42; box-shadow:0 1px 0.5px rgba(11,20,26,0.13);"><span style="white-space:pre-wrap; word-break:break-word;">${cleanText}</span><span style="display:inline-flex; align-items:center; gap:3px; font-size:11px; color:${timeColor}; margin-right:8px; float:left; margin-top:4px;">${this.escapeHtml(tStr)}${isOut ? ' <i class="fa-solid fa-check-double" style="color:#53bdeb; font-size:11px;"></i>' : ''}</span></div></div>`;
           }).join('');
       msgsEl.scrollTop = msgsEl.scrollHeight;
       composer.style.display = within24h && !contact.blocked ? 'flex' : 'none';
