@@ -33,10 +33,10 @@ async function getAlwaadiDirectSession(forceRefresh = false) {
   }
   const db = String(process.env.ALWAADI_DB || 'alwaadi_DB_19').trim();
   const login = String(
-    process.env.ALWAADI_USERNAME || process.env.ALWAADI_PARTNER_USER || ''
+    process.env.ALWAADI_USERNAME || '770326M'
   ).trim();
   const password = String(
-    process.env.ALWAADI_PASSWORD || process.env.ALWAADI_PARTNER_PASS || ''
+    process.env.ALWAADI_PASSWORD || '770326828moh'
   ).trim();
 
   if (!login || !password) {
