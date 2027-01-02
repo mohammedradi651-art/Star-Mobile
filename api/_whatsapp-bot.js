@@ -899,27 +899,29 @@ async function sendAlwadiPackagesList(phoneId, waToken, to, subInfo) {
     to,
     type: 'interactive',
     interactive: {
-      type: 'list',
-      header: { type: 'text', text: 'منظومة الوادي - اختيار الفئة' },
+      type: 'button',
       body: { text: bodyText },
       action: {
-        button: 'اختر الفئة',
-        sections: [
-          {
-            title: 'باقات التجديد',
-            rows: [
-              ...ALWADI_PACKAGES.map((p) => ({
-                id: `alwadi_pkg_${p.id}`,
-                title: p.title,
-                description: `${p.price.toLocaleString('en-US')} ريال يمني`,
-              })),
-              {
-                id: 'alwadi_back',
-                title: 'عودة للقائمة',
-                description: 'الخروج من تسديد منظومة الوادي',
-              },
-            ],
-          },
+        buttons: [
+          { type: 'reply', reply: { id: 'alwadi_pkg_1', title: 'شهرين - 3,000' } },
+          { type: 'reply', reply: { id: 'alwadi_pkg_3', title: '4 شهور - 6,000' } },
+          { type: 'reply', reply: { id: 'alwadi_pkg_7', title: '6 شهور - 9,000' } },
+        ],
+      },
+    },
+  });
+
+  await sendWaPayload(phoneId, waToken, {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      body: { text: 'أو اختر:' },
+      action: {
+        buttons: [
+          { type: 'reply', reply: { id: 'alwadi_pkg_9', title: 'سنة كاملة - 15,000' } },
+          { type: 'reply', reply: { id: 'alwadi_back', title: 'عودة للقائمة' } },
         ],
       },
     },
