@@ -18,6 +18,8 @@ const ALWADI_SESSION_TTL_MS = 60 * 60 * 1000; // ساعة كاملة
 
 const greetedUsers = new Map();
 const GREET_TTL_MS = 12 * 60 * 60 * 1000;
+const aiChatHistory = new Map(); // آخر 20 رسالة في الذاكرة بدون تخزين Firestore
+const MAX_AI_HISTORY = 20;
 
 function base64url(input) {
   return Buffer.from(input)
@@ -594,53 +596,200 @@ async function matchAndCreditBankDeposit({
   };
 }
 
-async function askGemini(userText, senderName) {
+async function executeGeminiTool(name, args, { waFrom, senderName }) {
+  if (name === 'check_balance') {
+    const user = await findUserByPhone(waFrom);
+    if (!user) {
+      return { ok: false, error: 'رقم الواتساب غير مسجل في تطبيق ستار موبايل.' };
+    }
+    return {
+      ok: true,
+      name: user.name || senderName,
+      phone: user.phone,
+      balance: user.balance,
+    };
+  }
+
+  if (name === 'alwadi_lookup') {
+    const cardNumber = normalizeAlwadiCard(args?.cardNumber || '');
+    if (!cardNumber || !/^\d+$/.test(cardNumber)) {
+      return { ok: false, error: 'رقم الكرت غير صحيح.' };
+    }
+    const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
+    const sub = lookup?.json?.data;
+    if (!lookup?.json?.success || !sub) {
+      return { ok: false, error: `رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.` };
+    }
+    return {
+      ok: true,
+      cardNumber: String(sub.cardNumber || cardNumber).trim(),
+      subscriberName: String(sub.name || '').trim(),
+      expiryDate: String(sub.expiryDate || '').trim(),
+      daysLeft: sub.daysLeft ?? 0,
+      packages: ALWADI_PACKAGES,
+    };
+  }
+
+  if (name === 'alwadi_start_payment') {
+    const cardNumber = normalizeAlwadiCard(args?.cardNumber || '');
+    const months = Number(args?.months || 0);
+    const pkgMap = { 2: 1, 4: 3, 6: 7, 12: 9 };
+    const pkgId = pkgMap[months] || pkgMap[2];
+    const pkg = ALWADI_PACKAGES.find((p) => p.id === pkgId);
+    if (!cardNumber || !pkg) {
+      return { ok: false, error: 'بيانات الكرت أو الفئة غير مكتملة.' };
+    }
+    const lookup = await callAlwaadiProvider('/api/v1/lookup', { cardNumber });
+    const sub = lookup?.json?.data;
+    if (!lookup?.json?.success || !sub) {
+      return { ok: false, error: `رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.` };
+    }
+    await saveAlwadiSession(waFrom, {
+      step: 'awaiting_receipt',
+      cardNumber: String(sub.cardNumber || cardNumber).trim(),
+      subscriberId: Number(sub.subscriberId || 0),
+      subscriberName: String(sub.name || '').trim(),
+      mobile: String(sub.mobile || '').trim(),
+      categoryId: pkg.id,
+      packageTitle: pkg.title,
+      packagePrice: pkg.price,
+    });
+    const banksText = await fetchDepositBanksText();
+    return {
+      ok: true,
+      cardNumber: String(sub.cardNumber || cardNumber).trim(),
+      subscriberName: String(sub.name || '').trim(),
+      packageTitle: pkg.title,
+      price: pkg.price,
+      banksText,
+      instruction: 'اطلب من العميل إرسال صورة إيصال التحويل أو PDF أو نص الإشعار بهذا المبلغ بالضبط.',
+    };
+  }
+
+  if (name === 'get_bank_accounts') {
+    const banksText = await fetchDepositBanksText();
+    return { ok: true, banksText: banksText || 'لا توجد حسابات متاحة حالياً.' };
+  }
+
+  return { ok: false, error: 'أداة غير معروفة' };
+}
+
+async function askGemini(userText, senderName, waFrom) {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
 
   const systemInstruction =
-    'أنت المساعد الرسمي لتطبيق "ستار موبايل" (Star Mobile) في اليمن لخدمات الاتصالات والرصيد والباقات والألعاب. ' +
-    'أجب باللغة العربية بأسلوب عملي ومباشر ومختصر جداً (جملة أو جملتين فقط، لا تطوّل أبداً). ' +
-    'لا تستخدم الإيموجي، ولا تطلب من العميل كتابة كلمة رصيدي.';
+    'أنت المساعد الرسمي لتطبيق "ستار موبايل" (Star Mobile) في اليمن. ' +
+    'أجب باللغة العربية بأسلوب عملي ومباشر ومختصر بدون إيموجي. ' +
+    'ممنوع تماماً ادعاء استلام طلب أو تنفيذ أي سداد أو شحن من خيالك؛ استخدم الأدوات (Tools) المتاحة فقط لتنفيذ الاستعلام أو تحضير السداد. ' +
+    'إذا أرسل العميل رقماً غامضاً بدون توضيح، اسأله هل يريد الاستعلام عنه في منظومة الوادي أو شيء آخر، ولا تدّعِ أنك نفذت له عملية.';
+
+  const tools = [
+    {
+      functionDeclarations: [
+        {
+          name: 'check_balance',
+          description: 'الاستعلام عن رصيد العميل الحالي في تطبيق ستار موبايل حسب رقم الواتساب.',
+          parameters: { type: 'OBJECT', properties: {} },
+        },
+        {
+          name: 'alwadi_lookup',
+          description: 'الاستعلام عن كرت في منظومة الوادي ومعرفة اسم المشترك وتاريخ الانتهاء والباقات المتاحة.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              cardNumber: { type: 'STRING', description: 'رقم كرت منظومة الوادي' },
+            },
+            required: ['cardNumber'],
+          },
+        },
+        {
+          name: 'alwadi_start_payment',
+          description: 'بدء طلب تسديد/تجديد كرت منظومة الوادي بفئة محددة (2 أو 4 أو 6 أو 12 شهر) وعرض حسابات البنك لإرسال الإيصال.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              cardNumber: { type: 'STRING', description: 'رقم كرت منظومة الوادي' },
+              months: { type: 'INTEGER', description: 'عدد الأشهر: 2 أو 4 أو 6 أو 12' },
+            },
+            required: ['cardNumber', 'months'],
+          },
+        },
+        {
+          name: 'get_bank_accounts',
+          description: 'عرض أرقام حسابات التحويل المعتمدة (بنك الكريمي والمشقاص للصرافة).',
+          parameters: { type: 'OBJECT', properties: {} },
+        },
+      ],
+    },
+  ];
+
+  const history = aiChatHistory.get(waFrom) || [];
+  const userTurn = {
+    role: 'user',
+    parts: [{ text: senderName ? `(${senderName}): ${userText}` : userText }],
+  };
+  const contents = [...history, userTurn];
 
   const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
   for (const model of models) {
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          tools,
+          contents,
+          generationConfig: { temperature: 0.4, maxOutputTokens: 280 },
+        }),
+      });
+
+      if (!res.ok) continue;
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const fnCallPart = parts.find((p) => p?.functionCall);
+
+      let finalReply = '';
+      if (fnCallPart?.functionCall) {
+        const { name, args } = fnCallPart.functionCall;
+        const toolResult = await executeGeminiTool(name, args || {}, { waFrom, senderName });
+        const followContents = [
+          ...contents,
+          { role: 'model', parts: [fnCallPart] },
+          {
+            role: 'user',
+            parts: [{ functionResponse: { name, response: { result: toolResult } } }],
+          },
+        ];
+        const res2 = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: senderName
-                      ? `العميل (${senderName}): ${userText}`
-                      : userText,
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.5,
-              maxOutputTokens: 180,
-            },
+            tools,
+            contents: followContents,
+            generationConfig: { temperature: 0.4, maxOutputTokens: 320 },
           }),
+        });
+        if (res2.ok) {
+          const data2 = await res2.json();
+          finalReply = data2?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
         }
-      );
-
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => '');
-        console.warn(`[whatsapp-bot] Gemini (${model}) error:`, res.status, errTxt);
-        continue;
+      } else {
+        finalReply = parts.find((p) => p?.text)?.text?.trim() || '';
       }
-      const data = await res.json();
-      const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (reply) return reply;
+
+      if (finalReply) {
+        const updated = [
+          ...history,
+          userTurn,
+          { role: 'model', parts: [{ text: finalReply }] },
+        ].slice(-MAX_AI_HISTORY);
+        aiChatHistory.set(waFrom, updated);
+        return finalReply;
+      }
     } catch (e) {
       console.warn(`[whatsapp-bot] Gemini (${model}) exception:`, e?.message || e);
     }
@@ -1485,8 +1634,8 @@ export default async function whatsappHandler(req, res) {
           replyText = 'تعذر التحقق من المرجع حالياً. يرجى المحاولة بعد قليل.';
         }
       } else {
-        // 4. الرد بالذكاء الاصطناعي (Gemini)
-        const aiReply = await askGemini(text, senderName);
+        // 4. الرد بالذكاء الاصطناعي (Gemini) مع الذاكرة والأدوات الحقيقية
+        const aiReply = await askGemini(text, senderName, from);
         if (aiReply) {
           replyText = aiReply;
         }
